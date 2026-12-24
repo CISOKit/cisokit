@@ -1,0 +1,51 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+public/storybook/
+.codemod-report/
+test-results/
+playwright-report/
+
+# Storybook build output (copied to public/storybook for the in-app viewer)
+storybook-static
+
+# Generated CI drift reports
+reports/
+.trust-center-report.json
+
+# Environment files never belong in this tree. Settings come from the process environment.
+.env.*
+!.env.example
+
+# Local coverage
+coverage/
+
+dist-selfhost/
+.env
+.terraform/
+*.tfstate*
+*.tfvars
+.local-review/
+*.cskx
+.tmp-public-release*/

@@ -1,0 +1,24 @@
+export class RequestError extends Error {
+  constructor(public status: number, public problem?: import("./components/ActionError").Problem) {
+    super("Request failed");
+  }
+}
+export async function api<T>(path: string, body?: unknown): Promise<T> {
+  if (sample && body !== undefined) throw new RequestError(405);
+  const response = await fetch(
+    (sample && path !== "config" ? "/api/sample/" : "/api/") + path,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  if (!response.ok) {
+    const problem = response.status === 409 ? await response.json().catch(()=>null) : null;
+    throw new RequestError(response.status, problem?.fix?.href?.startsWith("/") && !problem.fix.href.startsWith("//") ? problem : undefined);
+  }
+  return response.json();
+}
+export const sample = /^\/sample(?:\/|$)/.test(location.pathname);

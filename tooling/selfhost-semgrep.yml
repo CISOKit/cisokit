@@ -1,0 +1,26 @@
+rules:
+  - id: cisokit-credential-logging
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Request bodies and session credentials must never enter a log.
+    pattern-either:
+      - pattern: console.$METHOD(..., $REQ.body, ...)
+      - pattern: console.$METHOD(..., $REQ.cookies, ...)
+      - pattern: console.$METHOD(..., $REQ.headers, ...)
+      - pattern: console.$METHOD(..., process.env, ...)
+  - id: cisokit-query-text
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Bind parameters separately from query text.
+    pattern-either:
+      - pattern: $DB.query($A + $B, ...)
+      - pattern: $DB.query(`...${$VALUE}...`, ...)
+  - id: cisokit-code-execution
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Avoid string execution and raw HTML.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: $ELEMENT.innerHTML = $VALUE
+      - pattern-regex: 'dangerouslySetInnerHTML\s*='

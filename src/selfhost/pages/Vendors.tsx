@@ -1,0 +1,25 @@
+import { Questionnaire, type Round } from "./Questionnaire";
+import { api } from "../api";
+type Row = Record<string,string>;
+
+/** Vendor list status. A past review date wins, so overdue reviews stand out and filter together. */
+export function vendorStatus(r:Row, today=new Date().toISOString().slice(0,10)): string {
+  if (r["Review date"] && r["Review date"].slice(0,10) < today) return "Review overdue";
+  return r.Decision || r["Questionnaire status"] || "Pending";
+}
+
+/** Days past the review date, or 0 when it is not overdue. */
+export function reviewDaysOverdue(r:Row, today=new Date().toISOString().slice(0,10)): number {
+  const due = Date.parse((r["Review date"]||"").slice(0,10)+"T00:00:00Z"), now = Date.parse(today+"T00:00:00Z");
+  return Number.isFinite(due) && due < now ? Math.round((now-due)/86400000) : 0;
+}
+
+export function Vendors({r,evidence,writable}:{r:Row;evidence:Row[];writable:boolean}) {
+  const late = reviewDaysOverdue(r);
+  return <>
+    {late>0 && <p role="note"><strong>Review overdue by {late} {late===1?"day":"days"}.</strong> Send the next questionnaire round and record a decision.</p>}
+    {r.Tier && <p>Default review interval {r.Tier==="Critical"?180:r.Tier==="Low"?730:365} days</p>}
+    <Questionnaire rounds={(r.rounds || []) as unknown as Round[]} evidence={evidence} writable={writable}
+      save={body => api("vendors/" + r.id + "/questionnaire", {...body, updated:r.updated})} />
+  </>;
+}

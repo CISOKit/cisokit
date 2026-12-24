@@ -1,0 +1,140 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { ClipboardList, Download, FileCheck2, MessageSquareText, Shuffle, Target } from "lucide-react";
+import { EmptyState, RecordTable } from "@/components/ui/empty-state";
+import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
+import {
+  DRAW_LABELS, drawKind, groupRequests, isResponded, portalSummary, responseProblem, type AuditorRow, type AuditGroup,
+} from "@/lib/auditor-portal/requests";
+
+export interface AuditorRequestListProps {
+  rows: AuditorRow[];
+  auditTitles?: Record<string, string>;
+  onRespond?: (id: string, response: string) => void | Promise<void>;
+  fileHref?: (row: AuditorRow) => string | undefined;
+  receiptHref?: (row: AuditorRow) => string | undefined;
+  /** Only staff authorized to create requests supply this callback. */
+  onCreate?: SaveRecord;
+  statusFilter?: boolean;
+  /** Controlled create sheet, so the page header can open it. */
+  createOpen?: boolean;
+  onCreateOpenChange?: (open: boolean) => void;
+}
+
+const s = (v: unknown) => typeof v === "string" ? v : "";
+
+export function requestStatus(row: AuditorRow) {
+  if (row.Status === "Returned" || row.Status === "Accepted") return row.Status;
+  return row.Status === "Submitted" || isResponded(row) ? "Submitted" : "Open";
+}
+
+function Step({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
+  return <li className="relative grid gap-0.5 pl-9">
+    <span aria-hidden="true" className="absolute left-0 top-0 grid size-7 place-items-center rounded-full border border-border bg-card text-muted-foreground">{icon}</span>
+    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
+    <div className="text-sm [overflow-wrap:anywhere]">{children}</div>
+  </li>;
+}
+
+/** Per-request evidence thread: what was asked, what was drawn, the sealed evidence and the response. */
+function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const kind = drawKind(row);
+  const href = kind === "file" ? fileHref?.(row) : receiptHref?.(row);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const issue = responseProblem(draft);
+    setProblem(issue);
+    if (issue || !onRespond || busy) return;
+    setBusy(true);
+    try {
+      await onRespond(s(row.id), draft.trim());
+      setDraft("");
+    } catch {
+      setProblem("Could not save your response. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+    <ol aria-label="Evidence thread" className="relative grid gap-4 before:absolute before:bottom-2 before:left-3.5 before:top-2 before:border-l before:border-border">
+      {s(row["Evidence request"]) && <Step icon={<ClipboardList size={14}/>} label="Request">{s(row["Evidence request"])}</Step>}
+      {s(row.Sample) && <Step icon={<Target size={14}/>} label="Sampled item">{s(row.Sample)}</Step>}
+      {s(row.Method) && <Step icon={<Shuffle size={14}/>} label="Draw method"><span className="font-mono text-xs">{s(row.Method)}</span></Step>}
+      <Step icon={<FileCheck2 size={14}/>} label={kind === "receipt" ? "Mapping receipt" : "Sealed evidence"}>
+        {href ? <a className="inline-flex items-center gap-1.5 font-semibold text-link underline" href={href}>
+          <Download size={14} aria-hidden="true"/>{kind === "receipt" ? "Download mapping receipt" :
+            row.form === "attestation" ? "Download written attestation" : "Download sealed file"}</a> :
+          <span className="text-muted-foreground">{kind === "receipt" ? "The control owner still needs to supply a file." : "No file attached yet."}</span>}
+      </Step>
+      {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
+    </ol>
+    {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
+      <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
+        value={draft} maxLength={16000} placeholder="Describe what you reviewed or what is still needed."
+        onChange={e => setDraft(e.target.value)}/></label>
+      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">Send response</button>
+      {problem && <p role="alert">{problem}</p>}
+    </form> : <p className="!m-0 self-start rounded-lg bg-surface p-3 text-sm text-muted-foreground">
+      {requestStatus(row) === "Open" ? "Waiting for the auditor." : "Response recorded. The request is read only now."}
+    </p>}
+  </div>;
+}
+
+export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFilter, createOpen, onCreateOpenChange, ...thread }: AuditorRequestListProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = createOpen ?? ownOpen;
+  const setOpen = onCreateOpenChange ?? setOwnOpen;
+  const groups = groupRequests(rows, auditTitles);
+  const total = portalSummary(groups);
+  const create = () => setOpen(true);
+  const ordered: (AuditorRow & { group: AuditGroup })[] = groups.flatMap(group => [...group.files, ...group.receipts].map(row => ({ ...row, group })));
+  const waiting = ordered.filter(row => ["Open", "Returned"].includes(requestStatus(row)));
+  return <section className="min-w-0 space-y-3">
+    <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <h2 className="text-lg font-semibold">Evidence requests</h2>
+      {!!groups.length && <dl data-auditor-summary="" aria-label="Requests by draw mode" className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
+          <dt className="text-muted-foreground">Sealed evidence files</dt>
+          <dd className="font-semibold tabular-nums" data-draw-total="file">{total.files.open} open · {total.files.responded} responded</dd>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
+          <dt className="text-muted-foreground">Mapping receipts</dt>
+          <dd className="font-semibold tabular-nums" data-draw-total="receipt">{total.receipts.open} open · {total.receipts.responded} responded</dd>
+        </div>
+      </dl>}
+      {onCreate && !!rows.length && !onCreateOpenChange && <button type="button" className="ml-auto" onClick={create}>New request</button>}
+    </header>
+    <RecordTable rows={ordered} label="Request" status={requestStatus} statusFilter={statusFilter}
+      searchText={row => [row.group.title, row["Evidence request"]].join(" ")}
+      due={row => row["Due date"] || row["Period end"]}
+      empty={onCreate ? <EmptyState icon={ClipboardList} message="Request evidence for an audit to start the review." action="New request" onAction={create}/> :
+        <EmptyState icon={ClipboardList} message="No evidence requests in this view."/>}
+      defaultExpanded={row => waiting.length <= 5 && waiting.includes(row)}
+      renderTitle={row => <div data-auditor-request={s(row.id)} data-draw={drawKind(row)} className="grid gap-0.5">
+        <span className="font-medium">{s(row.title) || s(row["Evidence request"]) || "Evidence request"}</span>
+        <span className="text-xs text-muted-foreground">
+          <span data-audit-group={row.group.audit}>{row.group.title}</span> · {row.form === "attestation" && drawKind(row) === "file" ? "Written attestation" : DRAW_LABELS[drawKind(row)]}
+        </span>
+      </div>}
+      detail={row => <RequestThread row={row} {...thread}/>}/>
+    {groups.map(g => <p key={g.audit} className="!m-0 text-xs text-muted-foreground">
+      {g.title} · {g.files.length} sealed {g.files.length === 1 ? "file" : "files"} · {g.receipts.length} mapping {g.receipts.length === 1 ? "receipt" : "receipts"}
+    </p>)}
+    {open && onCreate && <RecordSheet title="New request" onSave={onCreate} onClose={() => setOpen(false)}>
+      <label>Title<input name="title" required/></label>
+      <label>Audit<select name="Audit" required defaultValue="">
+        <option value="">Select an audit</option>
+        {Object.entries(auditTitles).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+      </select></label>
+      <label>Auditor email<input type="email" name="Auditor email" required/></label>
+      <label>Evidence request<textarea name="Evidence request" required/></label>
+      <label>Sample<input name="Sample"/></label>
+      <label>Method<input name="Method"/></label>
+      <input type="hidden" name="Status" value="Open"/>
+    </RecordSheet>}
+  </section>;
+}
+
+export default AuditorRequestList;

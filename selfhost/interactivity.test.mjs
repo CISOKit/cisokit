@@ -1,0 +1,300 @@
+import { beforeAll, beforeEach, afterAll, it, expect, describe, vi } from "vitest";
+import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { seal, open } from "./crypto.mjs";
+import { testAddress } from "./test-address.mjs";
+import { sections, optionalChoices } from "./model.mjs";
+import { overviewLayout, mitigatingControls, bulkChanges, timelineWindow, preferenceId, playbookSteps, playbookTick, progressId, LAYOUT_LIMIT } from "./interactivity.mjs";
+
+// Real Express routes on loopback. Persistence, storage and collectors are fixtures.
+const tenant=randomUUID(), key=randomBytes(32), objects=new Map(), rows=new Map(), sessions=new Map();
+const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
+const db={
+  reserveLogin:async()=>true,
+  resetLogin:async()=>{},
+  list:async kind=>[...bucket(kind).values()],
+  lockRecord:async (kind,id)=>bucket(kind).get(id) ?? null,
+  put:async (kind,data,id=randomUUID())=>{
+    bucket(kind).set(id,{...data,id,updated:new Date()});
+    return id;
+  },
+  transaction:async work=>work(db),
+  withCollectionLock:async work=>work(db),
+  remember:async (kind,id,value)=>sessions.set(kind+id,value),
+  recall:async (kind,id,consume)=>{
+    const value=sessions.get(kind+id);
+    if (consume) sessions.delete(kind+id);
+    return value && {...value};
+  },
+};
+vi.mock("./db.mjs",()=>({
+  tenant,secret:()=>randomUUID(),
+  initialize:async()=>({version:1,key,keys:new Map([[1,key]])}),repository:()=>db,
+  tx:async work=>work({query:async (sql,args)=>({rows:[await db.lockRecord(
+    ...(sql.includes("kind='vendors'") ? ["vendors",args[0]] : args))]})}),
+}));
+vi.mock("./runtime.mjs",()=>({collectorContext:()=>({})}));
+vi.mock("./monitor.mjs",()=>({collect:async()=>{}}));
+vi.mock("./storage.mjs",()=>({
+  check:async()=>{},inspect:async()=>null,
+  upload:async (ring,id,bytes)=>objects.set(id,seal(key,[tenant,"objects",id,1],bytes)),
+  download:async (ring,id)=>open(key,[tenant,"objects",id,1],objects.get(id)),
+}));
+// Directory roles come from the synthetic address local part.
+vi.mock("./auth.mjs",async original=>({...await original(),
+  roleFor:async (env,store,email)=>email.split("@")[0]}));
+
+let server, app, base, origin;
+const sid={admin:randomUUID(),editor:randomUUID(),viewer:randomUUID()};
+const as=role=>"sid="+sid[role];
+beforeAll(async()=>{
+  server=createServer((req,res)=>app(req,res)).listen(0,"127.0.0.1");
+  await once(server,"listening");
+  origin="http://127.0.0.1:"+server.address().port;
+  base=origin+"/api/";
+  vi.stubEnv("PUBLIC_ORIGIN",origin);
+  vi.stubEnv("SAMPLE_WORKSPACE","off");
+  vi.stubEnv("TRUST_CRM_URL","");
+  vi.stubEnv("SSO_PROVIDER","local");
+  vi.stubEnv("ADMIN_HASH",["s1",randomBytes(16).toString("hex"),randomBytes(32).toString("hex")].join(":"));
+});
+beforeEach(async()=>{
+  const {createApi}=await import("./api.mjs");
+  app=await createApi();
+  rows.clear();
+  objects.clear();
+  sessions.clear();
+  await db.remember("session",sid.admin,{local:true});
+  await db.remember("session",sid.editor,{email:testAddress("editor")});
+  await db.remember("session",sid.viewer,{email:testAddress("viewer")});
+});
+afterAll(async()=>{
+  vi.unstubAllEnvs();
+  if (server) await new Promise(resolve=>server.close(resolve));
+});
+async function call(path,{body,method=body===undefined?"GET":"POST",cookie=as("admin"),status=200}={}) {
+  const response=await fetch(base+path,{method,headers:{origin,cookie,"content-type":"application/json"},
+    body:body===undefined?undefined:JSON.stringify(body)});
+  expect(response.status,method+" "+path).toBe(status);
+  return response.headers.get("content-type")?.includes("json") ? response.json() : null;
+}
+const save=async (kind,row)=>(await call("data/"+kind,{body:row})).id;
+const control=()=>save("controls",{title:"Synthetic control",Owner:"Team","Test result":"Not run",Status:"Open","Cadence days":"30"});
+
+describe("route guards", ()=>{
+  it("mounts after the session gate and names a role check on every route", ()=>{
+    const api=readFileSync(new URL("./api.mjs",import.meta.url),"utf8").replace(/\r/g,"");
+    const gate=api.indexOf("app.use((req, res, next) => (req.user ? next() : res.sendStatus(401)))");
+    expect(gate).toBeGreaterThan(0);
+    expect(api.indexOf("mountInteractivity(app")).toBeGreaterThan(gate);
+    const source=readFileSync(new URL("./interactivity.mjs",import.meta.url),"utf8").replace(/\r/g,"");
+    const routes=[...source.matchAll(/app\.(get|post|put|patch|delete|all)\(\s*"([^"]+)"/g)];
+    expect(routes.map(m=>m[1]+" "+m[2]).sort()).toEqual([
+      "get /api/controls/:id/playbook-progress","get /api/controls/:id/timeline","get /api/history/:kind/:id",
+      "get /api/preferences/overview-layout","patch /api/controls/:id/playbook-progress","post /api/actions/from-gap",
+      "post /api/bulk/:kind","post /api/controls/:id/test","put /api/controls/:id/playbook-progress",
+      "put /api/preferences/overview-layout"]);
+    for (const m of routes)
+      expect(source.slice(m.index,m.index+200),m[2]).toMatch(/staffOnly|writer\(/);
+  });
+});
+
+describe("model keys", ()=>{
+  it("adds the optional risk and auditor fields without renaming existing keys", ()=>{
+    expect(sections.risks).toContain("Mitigating controls");
+    expect(sections.risks.slice(0,9)).toEqual(["Risk register","Owner","Treatment","Response","Likelihood","Impact",
+      "Residual likelihood","Residual impact","Review date"]);
+    expect(sections.auditor).toContain("Due date");
+    expect(sections.auditor.slice(0,8)).toEqual(["Auditor Portal","Auditor email","Audit","Evidence request","Sample",
+      "Method","Response","Status"]);
+    expect(optionalChoices).not.toContain("Mitigating controls");
+  });
+  it("normalizes mitigating controls and rejects unknown IDs", ()=>{
+    const a=randomUUID(), b=randomUUID();
+    const known=[{id:a},{id:b}];
+    expect(mitigatingControls("",known)).toBe("");
+    expect(mitigatingControls(" "+a+" ,"+b+","+a+",",known)).toBe(a+", "+b);
+    expect(mitigatingControls(a+","+randomUUID(),known)).toBeNull();
+  });
+  it("saves risks with mitigating controls and auditor requests with a due date", async()=>{
+    const id=await control();
+    const risk={title:"Synthetic risk",Owner:"Team",Likelihood:"High",Impact:"Medium",Response:"Accept",Treatment:"Exception"};
+    await call("data/risks",{body:{...risk,"Mitigating controls":randomUUID()},status:400});
+    await save("risks",{...risk,"Mitigating controls":id+", "+id});
+    expect((await call("data/risks"))[0]["Mitigating controls"]).toBe(id);
+    await save("risks",{...risk,title:"Legacy risk"});
+    const audit=await save("audits",{title:"Synthetic audit","Auditor email":testAddress("auditor"),Control:id});
+    const request={title:"Synthetic request",Audit:audit,"Auditor email":testAddress("auditor"),Status:"Open"};
+    await call("data/auditor",{body:{...request,"Due date":"2099-13-01"},status:400});
+    await save("auditor",{...request,"Due date":"2099-01-31"});
+    await save("auditor",{...request,title:"Undated request"});
+    expect((await call("data/auditor")).map(r=>r["Due date"]).sort()).toEqual(["","2099-01-31"]);
+  });
+});
+
+describe("overview layout preferences", ()=>{
+  it("validates the layout shape and size", ()=>{
+    expect(overviewLayout({version:1,widgets:[{id:"readiness",visible:true}]})).toEqual({version:1,widgets:[{id:"readiness",visible:true}]});
+    for (const bad of [null,[],{version:2,widgets:[]},{version:1},{version:1,widgets:[{id:"a",visible:"yes"}]},
+      {version:1,widgets:[{id:"a",visible:true},{id:"a",visible:false}]},{version:1,widgets:[{id:"A B",visible:true}]},
+      {version:1,widgets:[],extra:1},{version:1,widgets:[{id:"a",visible:true,order:1}]}])
+      expect(overviewLayout(bad)).toBeNull();
+    const big={version:1,widgets:Array.from({length:60},(_,i)=>({id:"w".repeat(60)+i,visible:true}))};
+    expect(JSON.stringify(big).length).toBeGreaterThan(LAYOUT_LIMIT);
+    expect(overviewLayout(big)).toBeNull();
+    expect(preferenceId("A@example.test","x")).toBe(preferenceId("a@example.test","x"));
+  });
+  it("stores one layout per user for staff and refuses outside roles", async()=>{
+    expect(await call("preferences/overview-layout")).toEqual({version:1,widgets:[]});
+    const layout={version:1,widgets:[{id:"readiness",visible:false},{id:"trend",visible:true}]};
+    expect(await call("preferences/overview-layout",{method:"PUT",body:layout,cookie:as("viewer")})).toEqual(layout);
+    await call("preferences/overview-layout",{method:"PUT",body:{...layout,widgets:[]},cookie:as("viewer")});
+    expect(await call("preferences/overview-layout",{cookie:as("viewer")})).toEqual({version:1,widgets:[]});
+    expect(await call("preferences/overview-layout",{cookie:as("editor")})).toEqual({version:1,widgets:[]});
+    expect(await call("data/preferences",{status:404})).toMatchObject({code:"missing-record"});
+    await call("preferences/overview-layout",{method:"PUT",body:{version:1,widgets:"x"},status:400});
+    const huge={version:1,widgets:Array.from({length:60},(_,i)=>({id:"w".repeat(60)+i,visible:true}))};
+    await call("preferences/overview-layout",{method:"PUT",body:huge,status:413});
+    await db.remember("session","f".repeat(64),{email:testAddress("guest")});
+    await call("preferences/overview-layout",{cookie:"sid="+"f".repeat(64),status:403});
+  });
+});
+
+describe("playbook checklist progress", ()=>{
+  it("validates step lists and single ticks", ()=>{
+    expect(playbookSteps({done:["a","b","a"]})).toEqual(["a","b"]);
+    expect(playbookSteps({version:1,done:[]})).toEqual([]);
+    for (const bad of [null,[],{},{done:"a"},{done:["A B"]},{done:[1]},{done:[],x:1},{version:2,done:[]},
+      {done:Array.from({length:65},(_,i)=>"s"+i)}])
+      expect(playbookSteps(bad)).toBeNull();
+    expect(playbookTick({step:"owner",done:true})).toEqual({step:"owner",done:true});
+    for (const bad of [null,{step:"owner"},{step:"Owner!",done:true},{step:"a",done:"yes"},{step:"a",done:true,x:1}])
+      expect(playbookTick(bad)).toBeNull();
+    expect(progressId("x")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+  it("stores team ticks per control in the tenant store and keeps outside roles out", async()=>{
+    const id=await control();
+    const path="controls/"+id+"/playbook-progress";
+    expect(await call(path)).toMatchObject({version:1,control:id,done:[]});
+    expect((await call(path,{method:"PUT",body:{done:["owner","evidence"]},cookie:as("editor")})).done).toEqual(["owner","evidence"]);
+    expect((await call(path,{method:"PATCH",body:{step:"test",done:true}})).done).toEqual(["owner","evidence","test"]);
+    expect((await call(path,{method:"PATCH",body:{step:"owner",done:false}})).done).toEqual(["evidence","test"]);
+    const saved=await call(path,{cookie:as("viewer")});
+    expect(saved.done).toEqual(["evidence","test"]);
+    expect(saved.updatedBy).toBe("Operator");
+    expect([...bucket("playbook-progress").keys()]).toEqual([progressId(id)]);
+    expect((await db.list("events")).filter(e=>e.action==="checklist")).toHaveLength(3);
+    await call(path,{method:"PUT",body:{done:[]},cookie:as("viewer"),status:403});
+    await call(path,{method:"PATCH",body:{step:"x",done:true},cookie:as("viewer"),status:403});
+    await call(path,{method:"PUT",body:{done:"x"},status:400});
+    await call("controls/"+randomUUID()+"/playbook-progress",{status:404});
+    await call("controls/"+randomUUID()+"/playbook-progress",{method:"PUT",body:{done:[]},status:404});
+    expect(await call("data/playbook-progress",{status:404})).toMatchObject({code:"missing-record"});
+    await db.remember("session","e".repeat(64),{email:testAddress("guest")});
+    await call(path,{cookie:"sid="+"e".repeat(64),status:403});
+  });
+});
+
+describe("manual control tests", ()=>{
+  it("records a reviewed manual result with an event and updates the control", async()=>{
+    const id=await control();
+    const evidence=await save("evidence-vault",{title:"Synthetic evidence",Owner:"Team",Description:"Synthetic",Control:id,file:Buffer.from("x").toString("base64")});
+    await call("controls/"+id+"/test",{body:{result:"Passed",note:"  "},status:400});
+    await call("controls/"+id+"/test",{body:{result:"Error",note:"Ran it"},status:400});
+    await call("controls/"+id+"/test",{body:{result:"Passed",note:"Ran it",evidenceId:randomUUID()},status:400});
+    await call("controls/"+id+"/test",{body:{result:"Passed",note:"Ran it"},cookie:as("viewer"),status:403});
+    await call("controls/"+randomUUID()+"/test",{body:{result:"Passed",note:"Ran it"},status:404});
+    const {at}=await call("controls/"+id+"/test",{body:{result:"Failed",note:"Sample missing",evidenceId:evidence},cookie:as("editor")});
+    const [test]=await call("data/control-tests");
+    expect(test).toMatchObject({control:id,result:"Failed",note:"Sample missing",evidenceId:evidence,source:"manual",
+      recordedBy:testAddress("editor"),recordedAt:at});
+    expect((await call("data/controls"))[0]).toMatchObject({"Test result":"Failed","Last tested":at});
+    const events=await call("data/events");
+    expect(events.find(e=>e.action==="test")).toMatchObject({kind:"controls",record:id,reviewer:testAddress("editor"),at});
+  });
+});
+
+describe("bulk edits", ()=>{
+  it("validates set fields per kind", ()=>{
+    expect(bulkChanges("controls",{Owner:" Team ","Cadence days":"90"})).toEqual({Owner:"Team","Cadence days":"90"});
+    expect(bulkChanges("controls",{"Due date":"2099-01-01"})).toBeNull();
+    expect(bulkChanges("actions",{"Due date":"2099-02-30"})).toBeNull();
+    expect(bulkChanges("access",{Decision:"Maybe"})).toBeNull();
+    expect(bulkChanges("controls",{})).toBeNull();
+    expect(bulkChanges("controls",{title:"x"})).toBeNull();
+    expect(bulkChanges("risks",{Owner:"x"})).toBeNull();
+  });
+  it("updates every record atomically with history and one event each", async()=>{
+    const ids=[await control(),await control()];
+    await call("bulk/controls",{body:{ids,set:{Owner:"Platform"}},cookie:as("viewer"),status:403});
+    await call("bulk/risks",{body:{ids,set:{Owner:"Platform"}},status:404});
+    await call("bulk/controls",{body:{ids:[...ids,randomUUID()],set:{Owner:"Platform"}},status:404});
+    expect((await call("data/controls")).every(c=>c.Owner==="Team")).toBe(true);
+    await call("bulk/controls",{body:{ids:[ids[0],ids[0]],set:{Owner:"Platform"}},status:400});
+    expect(await call("bulk/controls",{body:{ids,set:{Owner:"Platform","Cadence days":"90"}},cookie:as("editor")})).toEqual({updated:2});
+    expect((await call("data/controls")).map(c=>[c.Owner,c["Cadence days"],c.title])).toEqual(
+      [["Platform","90","Synthetic control"],["Platform","90","Synthetic control"]]);
+    const events=(await call("data/events")).filter(e=>e.action==="bulk-update");
+    expect(events.map(e=>e.record).sort()).toEqual([...ids].sort());
+    // History is not a readable API kind (policy.mjs readable), so inspect the fixture store.
+    expect((await db.list("history")).filter(h=>h.kind==="controls")).toHaveLength(2);
+  });
+  it("raises a removal action when access is bulk rejected", async()=>{
+    const id=await save("access",{title:"Synthetic account",Reviewer:"Team",Account:"sample",System:"Payroll",Decision:"Pending"});
+    await call("bulk/access",{body:{ids:[id],set:{Decision:"Rejected"}}});
+    expect(await call("data/actions")).toMatchObject([{access:id,Status:"Open"}]);
+  });
+});
+
+describe("actions from gaps", ()=>{
+  it("links the gap, requires a due date and dedupes open actions per control", async()=>{
+    const id=await control();
+    const gap={control:id,title:"Upload missing evidence",Owner:"Team","Due date":"2099-01-01"};
+    await call("actions/from-gap",{body:gap,cookie:as("viewer"),status:403});
+    await call("actions/from-gap",{body:{...gap,"Due date":""},status:400});
+    await call("actions/from-gap",{body:{...gap,control:randomUUID()},status:400});
+    await call("actions/from-gap",{body:{title:"x",Owner:"Team","Due date":"2099-01-01"},status:400});
+    const first=await call("actions/from-gap",{body:gap,cookie:as("editor")});
+    expect(first.duplicate).toBe(false);
+    expect(await call("actions/from-gap",{body:{...gap,title:"Again"}})).toEqual({id:first.id,duplicate:true});
+    const [action]=await call("data/actions");
+    expect(action).toMatchObject({control:id,title:"Upload missing evidence",Status:"Open"});
+    await save("actions",{...action,Status:"Complete"});
+    expect((await call("actions/from-gap",{body:gap})).duplicate).toBe(false);
+    const [saved]=(await call("data/actions")).filter(a=>a.Status==="Complete");
+    expect(saved.control).toBe(id);
+  });
+});
+
+describe("record history and control timeline", ()=>{
+  it("projects events for one record to staff only", async()=>{
+    const id=await control();
+    await call("bulk/controls",{body:{ids:[id],set:{Owner:"Platform"}},cookie:as("editor")});
+    const history=await call("history/controls/"+id,{cookie:as("viewer")});
+    expect(history.map(h=>h.action)).toEqual(expect.arrayContaining(["create","bulk-update"]));
+    for (const row of history) expect(Object.keys(row).sort()).toEqual(["action","actor","when"]);
+    expect(history.find(h=>h.action==="bulk-update").actor).toBe(testAddress("editor"));
+    await call("history/controls/"+randomUUID(),{status:404});
+    await call("history/nothing/"+id,{status:404});
+  });
+  it("returns tests and evidence versions inside the window", async()=>{
+    const id=await control();
+    const evidence=await save("evidence-vault",{title:"Synthetic evidence",Owner:"Team",Description:"Synthetic",Control:id,file:Buffer.from("x").toString("base64")});
+    await call("controls/"+id+"/test",{body:{result:"Passed",note:"Ran it"}});
+    await db.put("control-tests",{title:"Old",control:id,result:"Failed",at:"2001-01-01T00:00:00.000Z"});
+    const today=new Date().toISOString().slice(0,10);
+    const timeline=await call("controls/"+id+"/timeline?from="+today+"&to="+today,{cookie:as("viewer")});
+    expect(timeline).toMatchObject({control:id,from:today,to:today});
+    expect(timeline.tests).toMatchObject([{result:"Passed",source:"manual",note:"Ran it"}]);
+    expect(timeline.evidence).toMatchObject([{evidence,version:1,form:"file"}]);
+    const old=await call("controls/"+id+"/timeline?from=2001-01-01&to=2001-01-01");
+    expect(old.tests).toMatchObject([{result:"Failed",source:"automated"}]);
+    expect(old.evidence).toEqual([]);
+    await call("controls/"+id+"/timeline?from=2002-01-01&to=2001-01-01",{status:400});
+    await call("controls/"+randomUUID()+"/timeline",{status:404});
+    expect(timelineWindow({to:"2020-12-31"})).toMatchObject({from:"2020-01-01",to:"2020-12-31"});
+    expect(timelineWindow({from:["2020-01-01"]})).toBeNull();
+  });
+});

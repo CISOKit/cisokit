@@ -1,0 +1,1714 @@
+import { Chart } from "./components/Chart";
+import { TrustPublic, type Status } from "./pages/TrustPublic";
+import { EvidenceVault } from "./pages/Evidence";
+import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
+import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
+import { Overview, type OverviewLists } from "./pages/Overview";
+import { AuditorShell } from "@/components/auditor-portal/AuditorShell";
+import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
+import { MyItems } from "./pages/MyItems";
+import { actionSort, linkedTo } from "@/lib/remediation";
+import { OVERVIEW_ACTIONS } from "./pages/Overview";
+import { EmptyState, RecordTable, RowButton, type RecordColumn } from "@/components/ui/empty-state";
+import { RecordSheet } from "@/components/ui/sheet";
+import type { BulkAction } from "@/components/ui/BulkBar";
+import { OnboardingStepper } from "@/components/onboarding/OnboardingStepper";
+import { reviewPeriod } from "@/components/auditor-portal/AuditorShell";
+import {
+  Building2, ClipboardCheck, FileText, Globe, Link2, ListChecks, Network, Plug, Plus, Server, ShieldAlert,
+  ShieldCheck, UserCheck, Users, type LucideIcon,
+} from "lucide-react";
+import { riskScore } from "@/lib/risk-register/scoring";
+import { ControlChip } from "./pages/Evidence";
+import { Controls, ControlPlaybookHost, RECORDS_CHANGED_EVENT, playbookRoutes } from "./pages/Controls";
+import { Audits } from "./pages/Audits";
+import { frictionFor } from "./friction";
+import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
+import { csvDocument } from "@/lib/csv-cell";
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import Surface from "@/components/primitives/Surface";
+import Stack from "@/components/primitives/Stack";
+import { RiskRegister, RiskTreatment, Score, openRiskDrawer, residualScore } from "./pages/RiskRegister";
+import { formatDay, isoDay } from "@/lib/format";
+import {
+  sampleRoutes, providers,
+  requiredConfig,
+  levels,
+  sections,
+  choices as fieldChoices,
+  optionalChoices,
+  adminKinds,
+} from "../../selfhost/model.mjs";
+import { CoverageTable } from "./pages/Crosswalk";
+import { type CoverageRow } from "../../selfhost/coverage.mjs";
+import "../index.css";
+import "./style.css";
+
+import { Vendors, vendorStatus } from "./pages/Vendors";
+import { TrustInbox } from "./pages/TrustManage";
+import { GuestAgreement } from "@/components/trust-center/GuestAgreement";
+import { GUEST_AGREEMENT_VERSION } from "../../selfhost/guest-agreement.mjs";
+import { Access } from "./pages/Access";
+import { StatusChip } from "./components/StatusChip";
+import { ActionError, type Problem } from "./components/ActionError";
+type Row = Record<string, string>;
+type Check = { id: string; label: string; collector: string; result: string; detail: string };
+type Config = {
+  sampleWorkspace?: boolean;
+  publicGuides?: boolean;
+  keyVersion?: number | null;
+  keyCreated?: string | null;
+  keyProvider?: string | null;
+  missing?: string[];
+  approvalCount?: string;
+  company?: string | null;
+  provider?: string | null;
+  protocol?: string | null;
+  scim?: boolean;
+  mapping?: Record<string,string> | null;
+  defaultRole?: string;
+  role?: string | null;
+  ndaRequired?: boolean;
+  version?: string;
+  lastExport?: string | null;
+  setup?: boolean | null;
+  callback?: string | null;
+  scimBase?: string | null;
+  hosting: string;
+  links?: Record<string, string>;
+};
+type Catalog = { questionnaire: string[]; requirements: { id: string; title: string; domain: string; text: string }[] };
+
+type Snapshot = {
+  title?: string;
+  updated?: string;
+  controls?: number;
+  untested?: number;
+  failed?: number;
+  missingFiles?: number;
+  staleFiles?: number;
+  checks?: Record<string, { result: string; detail: string; at: string }>;
+};
+const sampleSlug = location.pathname.split("/")[2] || "";
+const route = sample ? (Object.hasOwn(sampleRoutes,sampleSlug) ? sampleRoutes[sampleSlug] : "sample") : location.pathname.startsWith("/help/") ? "help" : location.pathname.slice(1) || "overview";
+// Overview deep links use plain names such as ?result=Failed. Map them onto the table URL state
+// once, before any table reads it, so a KPI tile opens an already filtered list.
+if (typeof location !== "undefined" && !["overview", "control-crosswalk"].includes(route)) {
+  const params = new URLSearchParams(location.search);
+  let changed = false;
+  for (const [from, to] of [["result", "status"], ["freshness", "status"], ["acceptance", "status"], ["due", "f.Due"]]) {
+    const value = params.get(from);
+    if (!value) continue;
+    if (!params.get(to)) params.set(to, value);
+    params.delete(from);
+    changed = true;
+  }
+  if (changed) history.replaceState(history.state, "", location.pathname + (params.toString() ? "?" + params : "") + location.hash);
+}
+const pages: Record<string, string> = {
+  ...(sample ? {sample:"Sample workspace"} : {}),
+  overview: "Overview",
+  ...(sample ? {} : { "my-items": "My open items" }),
+  setup: "Set up your workspace",
+  ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
+  public: "Public Trust Center",
+  system: "System health",
+  hosting: "Hosting and support",
+  help: "Help",
+  invite: "Open your invite",
+};
+import { api, RequestError, sample } from "./api";
+const referenceKinds: Record<string, string> = {
+  Audit: "audits",
+  Control: "controls",
+  Evidence: "evidence-vault",
+};
+const longText = ["Statement", "Policy text", "Description", "Questionnaire", "Questionnaire response", "Reason", "Response"];
+const fields = Object.prototype.hasOwnProperty.call(sections, route)
+  ? sections[route].slice(1)
+  : [];
+const day = (value?: string | null) => (value ? formatDay(value) : "Not yet");
+type Summary = {rows:CoverageRow[];totals:Record<string,number>;freshness:Record<string,number>};
+function Checks({ checks }: { checks: Check[] }) {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Check</th>
+          <th>Result</th>
+          <th>Detail</th>
+        </tr>
+      </thead>
+      <tbody>
+        {checks.map((c) => (
+          <tr key={c.id}>
+            <th>{c.collector === "directory" ? "Directory" : c.collector === "instance" ? "Instance" : c.collector === "aws" ? "AWS account" : c.collector === "idp" ? "Identity provider checks" : c.collector === "github" ? "Code hosting" : "Program"}: {c.label}</th>
+            <td>{c.result}</td>
+            <td>{c.detail}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
+
+// Sidebar groups. Keys are routes; a group renders only when one of its routes is visible.
+const navGroups: [string, string[]][] = [
+  ["Program", ["sample", "overview", "my-items", "setup"]],
+  ["Compliance", ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "policies"]],
+  ["Risk", ["risks", "vendors", "actions"]],
+  ["Audit", ["audits", "auditor", "access"]],
+  ["Inventory", ["assets", "people", "integrations"]],
+  ["Trust", ["trust"]],
+];
+const navLabels: Record<string, string> = { "control-crosswalk": "Crosswalk", trust: "Trust Center", public: "Trust Center", "my-items": "My open items" };
+// File names for the visible CSV and JSON exports on each module table.
+const exportNames: Record<string, string> = {
+  controls: "controls", policies: "policies", vendors: "vendors", risks: "risks", actions: "remediation",
+  audits: "audits", access: "access-reviews", assets: "assets", people: "people", trust: "trust-statements",
+  integrations: "integrations", "evidence-mapping": "evidence-mapping", "control-crosswalk": "control-links",
+};
+// Kinds the bulk API accepts. Server code decides access; the bar only appears for writers.
+const bulkRoutes = ["controls", "actions", "access", "evidence-mapping"];
+// The Trust Center is one nav item. Its three views are tabs on the page.
+const trustRoutes = ["trust", "trust-requests", "public"];
+const subtitles: Record<string, string> = {
+  sample: "A read-only workspace with synthetic records and replayed checks.",
+  overview: "Program status, automated checks and your next steps.",
+  "my-items": "Open actions, failed tests, stale evidence and due reviews in one queue.",
+  setup: "Connect sign-in, storage and keys, then add the starter program.",
+  controls: "Owners, test procedures and the latest result for each control.",
+  "control-crosswalk": "Map each control to the requirements it satisfies.",
+  "evidence-vault": "Sealed files and written attestations, with freshness.",
+  "evidence-mapping": "Link evidence to the controls it supports.",
+  policies: "Drafts, approvals and staff acknowledgements.",
+  vendors: "Supplier questionnaires, tiers and decisions.",
+  risks: "Likelihood, impact, treatment and review dates.",
+  actions: "Remediation work with owners and due dates.",
+  audits: "Scopes, periods, samples and auditor invites.",
+  auditor: "Evidence requests and responses for your audit.",
+  access: "Periodic account reviews and their decisions.",
+  assets: "Systems and devices in scope.",
+  people: "Staff records and their current status.",
+  integrations: "Connected systems and their review dates.",
+  trust: "Statements you publish and who can read them.",
+  "trust-requests": "Requests for restricted documents and reader rules.",
+  public: "What visitors see on your public Trust Center.",
+  system: "Storage, keys, automated checks and backups for this instance.",
+  hosting: "Compare running CISOKit yourself with CISOKit Cloud.",
+  help: "Guides for every part of the workspace.",
+  invite: "Redeem an invite link from your workspace contact.",
+};
+const roleLabels: Record<string, string> = {
+  admin: "Administrator", editor: "Editor", viewer: "Viewer", auditor: "Auditor", guest: "Trust Center reader",
+};
+// Every module opens on a populated table. These three own their tables and sheets;
+// the rest share the generic records table and record sheet below.
+const listFirst = ["evidence-vault", "trust-requests", "auditor"];
+// Specific labels for the page header create action. Never a generic "New record".
+const createLabels: Record<string, string> = {
+  controls: "New control", "evidence-vault": "New evidence", "evidence-mapping": "New mapping",
+  "control-crosswalk": "Link a control", policies: "New policy", vendors: "New vendor", risks: "New risk",
+  actions: "New action", audits: "New audit", auditor: "New request", access: "New review", assets: "New asset",
+  people: "New person", trust: "New statement", integrations: "New integration",
+};
+const nouns: Record<string, string> = {
+  controls: "control", "evidence-mapping": "mapping", "control-crosswalk": "control link", policies: "policy",
+  vendors: "vendor", risks: "risk", actions: "action", audits: "audit", access: "review", assets: "asset",
+  people: "person", trust: "statement", integrations: "integration",
+};
+const moduleIcons: Record<string, LucideIcon> = {
+  controls: ShieldCheck, "evidence-mapping": Link2, "control-crosswalk": Network, policies: FileText,
+  vendors: Building2, risks: ShieldAlert, actions: ListChecks, audits: ClipboardCheck, access: UserCheck,
+  assets: Server, people: Users, trust: Globe, integrations: Plug,
+};
+const emptyMessages: Record<string, string> = {
+  controls: "Add a control with an owner and a test procedure to start tracking results.",
+  "evidence-mapping": "Link evidence to the controls it supports so audits can sample it.",
+  "control-crosswalk": "Link a control to a requirement to start measuring coverage.",
+  policies: "Draft your first policy, then send it for review and acknowledgement.",
+  vendors: "Add a supplier to send its security questionnaire.",
+  risks: "Record a risk with likelihood and impact to see it on the matrix.",
+  actions: "Remediation work from failed tests and risk treatments appears here.",
+  audits: "Define a scope and review period to prepare your first audit.",
+  access: "Start an access review to create one decision per active person.",
+  assets: "Add the systems and devices that are in scope.",
+  people: "Add staff here, or connect directory sync to keep this list current.",
+  trust: "Publish a statement to show it on your Trust Center.",
+  integrations: "Add a connected system and the date it was last reviewed.",
+};
+const today = isoDay();
+const overdue = (date?: string) => !!date && date < today;
+const referencePrompt: Record<string, string> = {
+  Audit: "Select an audit", Control: "Select a control", Evidence: "Select evidence",
+};
+const readyKey = "cisokit.workspace-ready";
+const auditPeriod = (row: Row) => {
+  const method = String(row.Method || "");
+  const seed = /Seed (\w+)/.exec(method)?.[1];
+  const population = Number(/ of (\d+) items/.exec(method)?.[1]);
+  return {
+    id: String(row.Audit || "unassigned"),
+    title: String(row.title || "Audit").replace(/ sample \d+ of \d+$/, ""),
+    "Period start": row["Period start"] || undefined,
+    "Period end": row["Period end"] || undefined,
+    draw: seed && Number.isFinite(population) ? { seed, population, mode: String(row.mode || "") } : undefined,
+  };
+};
+const readinessKey = "cisokit.readiness";
+/** Synthetic change in points over the last 30 days, shown only in the read-only sample workspace. */
+const sampleGains: Record<string, number> = { soc2: 6, "nist-csf": 4, iso27001: 9, pci: 3 };
+/** Last saved readiness reading in this browser, used for the Overview trend delta. Saves a new one when none is stored or the stored one is 30 days old. Cleared on sign out. */
+function readinessTrend(current: Record<string, number>) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(readinessKey) || "null") as { at: string; values: Record<string, number> } | null;
+    const age = saved ? Date.now() - Date.parse(saved.at) : Infinity;
+    if (!saved || !(age < 30 * 86400000)) localStorage.setItem(readinessKey, JSON.stringify({ at: new Date().toISOString(), values: current }));
+    return saved && age >= 3600000 && age < 30 * 86400000 ? saved : null;
+  } catch { return null; }
+}
+
+/** Closes a popover when focus or a pointer leaves it, or on Escape. */
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => { if (!ref.current?.contains(event.target as Node)) close(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, close]);
+  return ref;
+}
+
+function AccountMenu({ role, company, onSignOut }: { role: string; company?: string | null; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const close = React.useCallback(() => setOpen(false), []);
+  const ref = useDismiss(open, close);
+  const label = roleLabels[role] ?? role;
+  return (
+    <div className="account-menu" ref={ref}>
+      <button type="button" className="account-trigger" aria-expanded={open} aria-controls="account-panel"
+        aria-label={"Account: " + label} onClick={() => setOpen(!open)}>
+        <span className="avatar" aria-hidden="true">{label.slice(0, 1)}</span>
+        <span>{label}</span>
+      </button>
+      {open && (
+        <div className="account-panel" id="account-panel">
+          <p>Signed in as {label}</p>
+          {company && <p className="muted">{company}</p>}
+          <button type="button" className="account-signout" onClick={onSignOut}>Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Shortcuts that work today. Add a row only when the key is wired. */
+const SHORTCUTS: [string[], string][] = [
+  [["Ctrl+K", "Cmd+K"], "Search pages, records, guides and quick actions"],
+  [["/"], "Open search"],
+  [["?"], "Open help and this list"],
+  [["Up", "Down"], "Move between search results"],
+  [["Enter"], "Open the selected result"],
+  [["Esc"], "Close search, a drawer or a dialog"],
+];
+
+/** Contextual help slide-over, opened from the ? button in the top bar or the ? key. */
+function HelpPanel({ route, title, subtitle }: { route: string; title: string; subtitle?: string }) {
+  const panel = useRef<HTMLDialogElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const show = () => { setOpen(true); if (!panel.current?.open) panel.current?.showModal(); };
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+          !(event.target as HTMLElement).closest("input,textarea,select,[contenteditable],dialog")) {
+        event.preventDefault();
+        show();
+      }
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener(SHORTCUTS_EVENT, show);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener(SHORTCUTS_EVENT, show);
+    };
+  }, []);
+  return (
+    <>
+      <button ref={button} type="button" className="icon-button" aria-label="Help for this page"
+        aria-haspopup="dialog" aria-expanded={open} onClick={show}>?</button>
+      <dialog ref={panel} className="help-panel" aria-labelledby="help-panel-title"
+        onClose={() => { setOpen(false); button.current?.focus({ preventScroll: true }); }}
+        onClick={(event) => {
+          // A click on the backdrop lands on the dialog element outside its box.
+          const box = panel.current?.getBoundingClientRect();
+          if (event.target === panel.current && box && (event.clientX < box.left || event.clientY < box.top ||
+              event.clientX > box.right || event.clientY > box.bottom)) panel.current?.close();
+        }}>
+        {open && (
+          <>
+            <header>
+              <h2 id="help-panel-title">Help: {title}</h2>
+              <button type="button" onClick={() => panel.current?.close()}>Close</button>
+            </header>
+            {subtitle && <p>{subtitle}</p>}
+            <ul>
+              <li><a href={helpFor(route)}>Read the guide for this page</a></li>
+              <li><a href="/help">Browse all guides</a></li>
+            </ul>
+            <p>Press Ctrl+K, or Cmd+K on macOS, to search pages, records and guides. Press ? to reopen this panel.</p>
+            <section aria-labelledby="keyboard-shortcuts-title" id="keyboard-shortcuts" data-shortcuts="">
+              <h3 id="keyboard-shortcuts-title">Keyboard shortcuts</h3>
+              <dl className="shortcut-list">
+                {SHORTCUTS.map(([keys, action]) => (
+                  <div key={action}>
+                    <dt>{keys.map((k, i) => <React.Fragment key={k}>{i > 0 && " or "}<kbd>{k}</kbd></React.Fragment>)}</dt>
+                    <dd>{action}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </>
+        )}
+      </dialog>
+    </>
+  );
+}
+
+function LoadingSkeleton() {
+  return (
+    <div className="skeleton" aria-hidden="true" data-skeleton="">
+      <div className="skeleton-line" />
+      <div className="skeleton-row">
+        <div className="skeleton-block" />
+        <div className="skeleton-block" />
+        <div className="skeleton-block" />
+        <div className="skeleton-block" />
+      </div>
+      <div className="skeleton-block tall" />
+    </div>
+  );
+}
+
+function download(name: string, type: string, text: string) {
+  const href = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+type Monitor = { state: string; checked: string | null };
+function Monitoring({ value }: { value: Monitor }) {
+  return <p>Monitoring: {value.state}{value.checked && ". Last checked " + value.checked}</p>;
+}
+import { AcknowledgedCount, PolicyHistory, PolicyAcknowledgements } from "./pages/Policies";
+function ExportForm({onSubmit}: {onSubmit: React.FormEventHandler<HTMLFormElement>}) {
+  return (
+    <form id="export" tabIndex={-1} onSubmit={onSubmit} className="export-form">
+      <p className="text-sm text-muted-foreground">A CSK1 archive is an encrypted copy of your workspace, including evidence history, allowlist rules and exceptions. It may contain personal and confidential information. It proves nothing about the accuracy of its contents. Only someone with the passphrase can open it, so keep the passphrase separate from the file. This release supports archives up to 32 MiB, and only administrators can create them. Your self-hosted server uses the passphrase to encrypt the archive and does not save it. Use an HTTPS connection.</p>
+      <label>
+        Separate archive passphrase, at least 24 characters
+        <input
+          required
+          type="password"
+          name="passphrase"
+          minLength={24}
+          maxLength={512}
+          autoComplete="new-password"
+        />
+      </label>
+      <button data-action="export">Download encrypted migration file</button>
+    </form>
+  );
+}
+
+export function App() {
+  const [protocol, setProtocol] = useState("oidc");
+  const [references, setReferences] = useState<Record<string, Row[]>>({});
+  const [config, setConfig] = useState<Config>();
+  const [rows, setRows] = useState<Row[]>([]);
+  const [edit, setEdit] = useState<Row>({});
+  const [problem,setProblem] = useState<Problem>();
+  const [error, setError] = useState("");
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (ready && location.hash) {
+      const target = document.getElementById(location.hash.slice(1));
+      target?.scrollIntoView();
+      if (target?.id === "export") target.focus({preventScroll:true});
+    }
+  }, [ready]);
+  const [identityCheck, setIdentityCheck] = useState<{valid:boolean; discovery?:string; signingKeys?:number; certificateExpires?:string}>();
+  const [selected, select] = useState("local");
+  const [online, setOnline] = useState(navigator.onLine);
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [available, setAvailable] = useState<Pick<Check,"id"|"collector"|"label">[]>([]);
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [status, setStatus] = useState<Status>();
+  const [summary, setSummary] = useState<Summary>();
+  const [acks, setAcks] = useState<Row[]>([]);
+  const [invites, setInvites] = useState<Row[]>([]);
+  const [link, setLink] = useState("");
+  const [notice, setNotice] = useState("");
+  // Generic record sheet: null is closed, {} is a new record, a row is an edit.
+  const [sheet, setSheet] = useState<Row | null>(null);
+  // Create sheets owned by the list-first modules, opened from the page header.
+  const [creating, setCreating] = useState(false);
+  const [campaign, setCampaign] = useState(false);
+  // Overview queue inputs. Each list loads on its own so one denied read never blanks the page.
+  const [attention, setAttention] = useState<OverviewLists>({});
+  const [myLists, setMyLists] = useState<Record<string, Row[]>>({});
+  const [workspaceReady, setWorkspaceReady] = useState(() => {
+    try { return route === "overview" && sessionStorage.getItem(readyKey) === "1"; } catch { return false; }
+  });
+  const role = config?.role ?? null;
+  const admin = role === "admin";
+  const staff = !!role && ["admin", "editor", "viewer"].includes(role);
+  const outsider = role === "auditor" || role === "guest";
+  const writable = admin || (role === "editor" && !adminKinds.includes(route));
+  const fail = (message: string) => (e: unknown) =>
+    setError(
+      e instanceof RequestError && e.status === 429
+        ? "Too many attempts. Wait 15 minutes and try again."
+        : e instanceof RequestError && e.status === 403
+          ? "Your role cannot do this. Ask an administrator."
+          : message,
+    );
+  async function probe(path: string) {
+    setNotice("Checking connection...");
+    try {
+      if (path === "identity") {
+        const result = await api<{identity:NonNullable<typeof identityCheck>}>("identity/check",{});
+        setIdentityCheck(result.identity);
+        setNotice(result.identity.valid ? "Settings checked. Test sign-in to verify the callback." : "Review your identity settings.");
+        return;
+      }
+      const { checks: bucket } = await api<{ checks?: Record<string, boolean> }>(path + "/check", {});
+      if (bucket) {
+        const missing = [
+          !bucket.encrypted && "encryption key",
+          !bucket.versioned && "versioning",
+          !bucket.privateAccess && "public access block",
+        ].filter(Boolean);
+        setNotice(
+          missing.length
+            ? "Review bucket settings: " + missing.join(", ")
+            : "Bucket encryption, versioning and public access checks passed.",
+        );
+        return;
+      }
+      setNotice("Evidence bucket reachable.");
+    } catch {
+      setNotice("Check failed. Review your server settings.");
+    }
+  }
+  async function runChecks() {
+    setNotice("Running checks...");
+    try {
+      const result = await api<{ title: string; checks: Check[] }>("cloud/check", {});
+      setChecks(result.checks);
+      setNotice(result.title + ".");
+    } catch (e) {
+      fail("Checks could not run. Review the API logs for the failed event.")(e);
+    }
+  }
+  const visible = (k: string) => sample ? !!config?.sampleWorkspace && (k==="sample" || Object.values(sampleRoutes).includes(k)) :
+    admin ||
+    (staff && !["setup", "system"].includes(k)) ||
+    (k === "help" && (outsider || (!role && !!config?.publicGuides))) ||
+    ["public", "hosting", "invite"].includes(k) ||
+    (outsider && k === "trust") || (role === "auditor" && k === "auditor");
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    if (route === "invite") {
+      const token = location.hash.slice(1);
+      if (!token) {
+        setConfig({ hosting: "/hosting" });
+        setReady(true);
+        return;
+      }
+      history.replaceState(null, "", "/invite");
+      api<{ role: string }>("invite/accept", { token })
+        .then((r) => location.assign(r.role === "auditor" ? "/auditor" : "/trust"))
+        .catch(() => {
+          setError("This invite link is not valid. Ask the sender for a new one.");
+          setConfig({ hosting: "/hosting" });
+          setReady(true);
+        });
+      return;
+    }
+    api<Config>("config")
+      .then(async (c) => {
+        if (sample) {
+          if (!c.sampleWorkspace) { location.replace("/"); return; }
+          c = {role:"sample",hosting:"/hosting",sampleWorkspace:true,publicGuides:c.publicGuides};
+        }
+        setConfig(c);
+        select(c.provider || "local");
+        const isStaff = !!c.role && ["admin", "editor", "viewer"].includes(c.role);
+        if (c.role === "admin" && ["audits","trust-requests"].includes(route))
+          setInvites(await api<Row[]>("data/invites"));
+        if (isStaff || sample) {
+          const dashboard = ["overview", "control-crosswalk"].includes(route);
+          if (dashboard) setSummary(await api<Summary>("coverage"));
+          if (!dashboard || route === "control-crosswalk") {
+            const entries = await Promise.all(
+              fields
+                .filter((f) => referenceKinds[f])
+                .map(async (f) => [f, await api<Row[]>("data/" + referenceKinds[f])] as const),
+            );
+            setReferences((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+          }
+          if (c.role==="admin" && ["setup","overview"].includes(route)) {
+            const details = await Promise.all(["controls","policies","evidence-mapping","audits"].map(async k=>[k,await api<Row[]>("data/"+k)]));
+            setReferences(Object.fromEntries(details));
+          }
+          if (route === "vendors") setCatalog(await api<Catalog>("catalog"));
+          if (!sample && ["overview","system"].includes(route)) setAvailable(await api("checks/catalog"));
+          if (route === "overview") {
+            // A list the role cannot read is left out, so its measures hide instead of showing zero.
+            const kinds = ["controls", "risks", "actions", "evidence-vault", ...(sample ? [] : ["auditor", "trust-requests"])];
+            const lists = await Promise.all(kinds.map(k =>
+              api<Row[]>("data/" + k).then(list => [k, list] as const, () => [k, undefined] as const)));
+            setAttention(Object.fromEntries(lists.filter(([, list]) => Array.isArray(list))) as OverviewLists);
+          }
+          if (route === "my-items" || route === "actions") {
+            // My open items reads every queue. Remediation reads titles for its "Linked to" column.
+            // A list the role cannot read is left out.
+            const kinds = route === "my-items" ? ["controls", "actions", "evidence-vault", "risks", "access", "auditor"]
+              : ["controls", "evidence-vault", "risks", "access"];
+            const lists = await Promise.all(kinds.map(k =>
+              api<Row[]>("data/" + k).then(list => [k, list] as const, () => [k, undefined] as const)));
+            const readable = Object.fromEntries(lists.filter(([, list]) => Array.isArray(list))) as Record<string, Row[]>;
+            if (route === "my-items") setMyLists(readable);
+            else setReferences(prev => ({ ...prev, ...Object.fromEntries(Object.entries(readable).map(([k, v]) => ["link:" + k, v])) }));
+          }
+          if (["controls","audits","evidence-vault"].includes(route)) {
+            const kinds = route==="evidence-vault" ? ["evidence-versions","control-crosswalk","evidence-mapping",...(sample?[]:["audits"])] :
+              ["evidence-vault","evidence-mapping",...(route==="controls"?["control-tests","control-crosswalk"]:sample?["controls"]:["controls","auditor"]),
+                ...(c.role==="admin"||sample?["exceptions"]:[])];
+            // Framework filter inputs on Evidence Vault are optional, so a denied read leaves the filter empty.
+            const optional = route==="evidence-vault" ? ["control-crosswalk","evidence-mapping"] : [];
+            const details = await Promise.all(kinds.map(async k=>[k,await (optional.includes(k)
+              ? api<Row[]>("data/"+k).catch(() => [] as Row[]) : api<Row[]>(k==="exceptions"?k:"data/"+k))]));
+            setReferences(prev=>({...prev,...Object.fromEntries(details)}));
+          }
+          if (route === "vendors") setReferences({ Evidence: await api<Row[]>("data/evidence-vault") });
+          if (route==="trust-requests" && c.role==="admin") setReferences({trust:await api<Row[]>("data/trust"),rules:await api<Row[]>("trust/rules"),
+            // Guest invite revocations are logged under "invites", so the access log keeps them too.
+            events:(await api<Row[]>("data/events")).filter(e => String(e.kind || "").startsWith("trust") || e.kind === "invites")});
+          if (route === "risks") {
+            // Mitigating control chips read control titles and results. A denied read leaves them as not found.
+            const [actions, controls] = await Promise.all(["actions", "controls"].map(k => api<Row[]>("data/" + k).catch(() => [] as Row[])));
+            setReferences({ actions: sample ? [] : actions, controls });
+          }
+          if (route === "policies") {
+            setAcks(await api<Row[]>("data/acknowledgements"));
+            if (!sample) setReferences({people:await api<Row[]>("data/people")});
+          }
+        }
+        if (route === "public") {
+          setRows(await api<Row[]>("public"));
+          setStatus(await api<Status>("public/status"));
+        } else if (
+          c.role &&
+          (fields.length || route === "overview" || route === "system") &&
+          (sample || isStaff || route === "trust" || (c.role === "auditor" && route === "auditor"))
+        )
+          setRows(await api<Row[]>("data/" + (["overview", "system"].includes(route) ? "snapshot" : route)));
+        setReady(true);
+      })
+      .catch(() => setError("Could not load this workspace. Check the API and reload."));
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  // The playbook drawer records tests, evidence and tasks. Reload what this page already shows,
+  // in place, instead of reloading the page. A list that fails to load keeps its last copy.
+  const loaded = useRef({ references, attention, myLists, summary });
+  loaded.current = { references, attention, myLists, summary };
+  useEffect(() => {
+    const refresh = async () => {
+      if (sample) return;
+      const read = (kind: string) => api<Row[]>("data/" + kind).then(list => Array.isArray(list) ? list : null, () => null);
+      const pick = async (keys: string[], kindOf: (key: string) => string | null) => {
+        const entries = await Promise.all(keys.map(async key => {
+          const kind = kindOf(key);
+          return [key, kind ? await read(kind) : null] as const;
+        }));
+        return Object.fromEntries(entries.filter((entry): entry is readonly [string, Row[]] => !!entry[1]));
+      };
+      const now = loaded.current;
+      const listKinds = /^[a-z][a-z-]*$/;
+      const references = await pick(Object.keys(now.references), key =>
+        referenceKinds[key] ?? (key.startsWith("link:") ? key.slice(5) : ["exceptions", "trust", "rules", "events"].includes(key) ? null : listKinds.test(key) ? key : null));
+      setReferences(prev => ({ ...prev, ...references }));
+      if (route === "overview") {
+        const attention = await pick(Object.keys(now.attention), key => key);
+        setAttention(prev => ({ ...prev, ...attention }));
+      }
+      if (route === "my-items") {
+        const lists = await pick(Object.keys(now.myLists), key => key);
+        setMyLists(prev => ({ ...prev, ...lists }));
+      }
+      if (now.summary) await api<Summary>("coverage").then(setSummary, () => {});
+      if (fields.length || route === "overview" || route === "system") {
+        const list = await read(["overview", "system"].includes(route) ? "snapshot" : route);
+        if (list) setRows(list);
+      }
+    };
+    const run = () => void refresh();
+    window.addEventListener(RECORDS_CHANGED_EVENT, run);
+    return () => window.removeEventListener(RECORDS_CHANGED_EVENT, run);
+  }, []);
+  function saveFile(file: Blob, name: string) {
+    const url = URL.createObjectURL(file);
+    const anchor = document.createElement("a");
+    anchor.download = name;
+    anchor.href = url;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  async function downloadPack(event: React.MouseEvent<HTMLAnchorElement>) {
+    event.preventDefault();
+    try {
+      const response = await fetch(event.currentTarget.href, {redirect:"error"});
+      if (response.status === 413) {
+        setError("The pack exceeds 32 MB. Split the audit into smaller scopes.");
+        return;
+      }
+      if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw Error();
+      saveFile(await response.blob(), "audit.json");
+    } catch {
+      setError("Could not download the audit pack. Check your session and try again.");
+    }
+  }
+  async function exportInstance(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    try {
+      const response = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+      });
+      if (!response.ok) throw Error();
+      const file = await response.blob();
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const checksum = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+      saveFile(file, "cisokit.cskx");
+      form.reset();
+      setNotice("cisokit.cskx, " + file.size + " bytes. SHA-256 " + checksum + ". Keep the passphrase separately. Verify the checksum before handing over the file.");
+    } catch {
+      setError("Export failed. Check the 32 MB review limit and try again.");
+    }
+  }
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const body: Record<string, unknown> = Object.fromEntries(data);
+    try {
+      if (!config?.role) {
+        await api("login", body);
+        location.assign("/setup");
+        return;
+      }
+      if (route === "setup") {
+        await api("setup", body);
+        try { sessionStorage.setItem(readyKey, "1"); } catch { /* The payoff screen is optional. */ }
+        location.assign("/");
+        return;
+      }
+      const file = data.get("file");
+      delete body.file;
+      if (file instanceof File && file.size) {
+        if (file.size > 4000000) {
+          setError("Select a file smaller than 4 MB.");
+          return;
+        }
+        body.file = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+      if (route==="risks" && edit.id) body.expectedRevision = edit.revision ?? null;
+      await api("data/" + route, { ...body, id: edit.id });
+      location.reload();
+    } catch (e) {
+      if (e instanceof RequestError && e.problem) { setProblem(e.problem); return; }
+      fail("Could not save or sign in. Check your details and try again.")(e);
+    }
+  }
+  /** Saves a record from a side sheet. Throws so the sheet keeps the form open with an error. */
+  async function saveRecord(kind: string, data: FormData) {
+    const body: Record<string, unknown> = Object.fromEntries(data);
+    const file = data.get("file");
+    delete body.file;
+    if (file instanceof File && file.size) {
+      if (file.size > 4000000) {
+        setError("Select a file smaller than 4 MB.");
+        throw new Error("File too large");
+      }
+      body.file = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+    try {
+      await api("data/" + kind, body);
+    } catch (e) {
+      if (e instanceof RequestError && e.problem) setProblem(e.problem);
+      throw e;
+    }
+    location.reload();
+  }
+  /** Saves the generic record sheet. Throws so the sheet stays open with its error. */
+  async function saveSheet(data: FormData) {
+    const body: Record<string, unknown> = Object.fromEntries(data);
+    if (route === "risks" && sheet?.id) body.expectedRevision = sheet.revision ?? null;
+    try {
+      setProblem(undefined);
+      await api("data/" + route, { ...body, id: sheet?.id });
+    } catch (e) {
+      if (e instanceof RequestError && e.problem) setProblem(e.problem);
+      else fail("Could not save the record. Check the fields and try again.")(e);
+      throw e;
+    }
+    location.reload();
+  }
+  /** Saves setup, then reads the real starter counts for the payoff screen. */
+  async function finishSetup(data: FormData) {
+    try {
+      await api("setup", Object.fromEntries(data));
+    } catch (e) {
+      fail("Setup could not be saved. Check your settings and try again.")(e);
+      throw e;
+    }
+    const [controls, policies, coverage] = await Promise.all([
+      api<Row[]>("data/controls").catch(() => [] as Row[]),
+      api<Row[]>("data/policies").catch(() => [] as Row[]),
+      api<Summary>("coverage").catch(() => undefined),
+    ]);
+    return {
+      controls: controls.length,
+      draftPolicies: policies.filter(r => r["Review state"] !== "Approved").length,
+      frameworks: coverage ? frameworkReadiness(coverage.rows).filter(f => f.total > 0).length : 0,
+    };
+  }
+  async function respond(id: string, response: string) {
+    await api("auditor/" + id + "/respond", { Response: response });
+    setRows(await api<Row[]>("data/auditor"));
+    setNotice("Response saved.");
+  }
+  async function action(path: string, body: unknown, done: string, reload = false) {
+    try {
+      setProblem(undefined);
+      const result = await api<{ link?: string; created?: number }>(path, body);
+      if (result.link) {
+        setLink(result.link);
+        setInvites(await api<Row[]>("data/invites"));
+      }
+      if (path.endsWith("/sample")) setRows(await api<Row[]>("data/audits"));
+      if (path==="access/campaign") setRows(await api<Row[]>("data/access"));
+      if (path.startsWith("trust-requests/")) setRows(await api<Row[]>("data/trust-requests"));
+      setNotice(done.replace("{n}", String(result.created ?? "")));
+      if (reload) location.reload();
+    } catch (e) {
+      if (e instanceof RequestError && e.problem) { setProblem(e.problem); return; }
+      fail("That did not work. Check the record and try again.")(e);
+    }
+  }
+  const snapshot = rows[0] as unknown as Snapshot | undefined;
+  const snapshotChecks: Check[] = Object.entries(snapshot?.checks ?? {}).map(([id, c]) => ({
+    id,
+    label: available.find(check => check.id === id)?.label ?? id.replaceAll("-", " "),
+    collector: available.find(check => check.id === id)?.collector ?? "",
+    result: c.result,
+    detail: c.detail,
+  }));
+  const failing = (checks.length ? checks : snapshotChecks).some((c) => c.result === "Failed" || c.result === "Error");
+  const exportAge = config?.lastExport ? (Date.now() - Date.parse(config.lastExport)) / 86400000 : Infinity;
+  const { controls: ownedControls, policies: policyRows, audits: auditRows } = references;
+  const mappings = references["evidence-mapping"];
+  const workspaceSteps: WorkspaceStep[] = admin && ownedControls && policyRows && auditRows && mappings ? [
+    { id: "setup", label: "Finish workspace setup", href: "/setup", done: !!config?.setup },
+    { id: "owners", label: "Controls have owners", href: "/controls",
+      done: ownedControls.length > 0 && ownedControls.every(r => r.Owner) },
+    { id: "policy", label: "Approve a policy", href: "/policies", done: policyRows.some(r => r["Review state"] === "Approved") },
+    { id: "mapping", label: "Map evidence to a control", href: "/evidence-mapping", done: mappings.length > 0 },
+    { id: "audit", label: "Prepare an audit for sampling", href: auditRows.length ? "/audits" : "/evidence-mapping",
+      done: auditRows.some(r => Number(r.eligible) > 0 && !r.blocked) },
+    { id: "export", label: "Save an encrypted export within the last day", href: "/system#export", done: exportAge <= 1,
+      detail: "Confirm your backup schedule separately in the recovery guide." },
+  ] : [];
+  const readyFrameworks = summary ? frameworkReadiness(summary.rows).filter(f => f.total > 0).length : 0;
+  // Setup offers identity support only after the initial configuration.
+  const friction = frictionFor({
+    route: route==="hosting" && location.hash==="#support" ? "hosting#support" : location.pathname.slice(1) || route,
+    signInFailed: admin && new URLSearchParams(location.search).get("test")==="failed",
+    staff: staff && (route!=="setup" || !!config?.setup), failing, exportAgeDays: exportAge, keyProvider: config?.keyProvider,
+  });
+  const pageHref = (key:string) => sample ? (key==="sample"?"/sample":"/sample/"+Object.keys(sampleRoutes).find(slug=>sampleRoutes[slug]===key)) : "/"+key;
+  // Before the config loads, keep the page title so the first paint is never "Sign in".
+  const login = !!config && !config.role && !visible(route);
+  const known = Object.prototype.hasOwnProperty.call(pages, route);
+  const title = login ? "Sign in" : known ? pages[route] : config ? "Page unavailable" : "Loading workspace";
+  const subtitle = login ? "Use the operator passphrase or your identity provider." : known ? subtitles[route] : undefined;
+  const trustNav = visible("trust") ? "trust" : visible("public") ? "public" : null;
+  const navKeys = (keys: string[]) =>
+    keys.flatMap((k): string[] => k === "trust" ? (trustNav ? [trustNav] : []) : k in pages && visible(k) ? [k] : []);
+  const trustTabs = ([["trust", admin ? "Settings" : "Statements"], ["trust-requests", "Requests"], ["public", "Public preview"]] as const)
+    .filter(([k]) => visible(k));
+  const showTrustTabs = ready && !login && trustRoutes.includes(route) && trustTabs.length > 1;
+  const canCreate = ready && !login && visible(route) && !!fields.length && writable && !!createLabels[route] &&
+    (route !== "auditor" || admin);
+  // An empty module already shows its create action in the designed empty state, so the header stays clear.
+  const emptyOwnsCreate = rows.length === 0;
+  const openCreate = () => listFirst.includes(route) ? setCreating(true) : setSheet({});
+  const signOut = () =>
+    api("logout", {})
+      .then(() => {
+        // Do not leave workspace readings behind on a shared device.
+        try { localStorage.removeItem(readinessKey); } catch { /* storage unavailable */ }
+        location.assign("/");
+      })
+      .catch(() => setError("Sign out failed."));
+  // Ctrl+K quick actions for staff. Overview actions run from a hash so they work from any page.
+  const quickActions: QuickAction[] = [
+    { title: "Customize dashboard", detail: "Show, hide and reorder Overview widgets", href: "/overview#" + OVERVIEW_ACTIONS.customize },
+    { title: "Open My open items", detail: "Open work across every module, most urgent first", href: "/my-items" },
+    { title: "Export executive summary", detail: "Download the Overview summary as Markdown", href: "/overview#" + OVERVIEW_ACTIONS.summary },
+    { title: "Go to Controls", detail: "Owners, tests and compliance playbooks", href: "/controls" },
+    { title: "Go to Crosswalk", detail: "Requirement coverage by framework", href: "/control-crosswalk" },
+    { title: "Go to Risks", detail: "Risk register and heatmap", href: "/risks" },
+    ...(visible("auditor") ? [{ title: "Go to Auditor portal", detail: "Evidence requests and responses", href: "/auditor" }] : []),
+    { title: "Keyboard shortcuts", detail: "Press ? on any page", href: "#keyboard-shortcuts", event: SHORTCUTS_EVENT },
+  ];
+  const search =
+    sample ? (config?.publicGuides ? <WorkspaceSearch pages={[]} guidesOnly /> : null)
+    : ready && !role && route === "help" && config?.publicGuides ? <WorkspaceSearch pages={[]} guidesOnly samplePages={config.sampleWorkspace ? Object.entries(sampleRoutes).map(([slug,key])=>[slug,pages[key]]) : []} />
+    : ready && outsider && route !== "public" ? <WorkspaceSearch pages={[]} guidesOnly={role === "guest"} />
+    : ready && staff && route !== "public" ? <WorkspaceSearch pages={Object.entries(pages).filter(([k]) => k !== "invite" && visible(k))} actions={quickActions} />
+    : null;
+  const helpAvailable = ready && !login && route !== "invite" && (sample ? !!config?.publicGuides : visible("help"));
+  const footer = (
+    <footer className="app-footer" data-compliance-footer="">
+      <p>{DISCLAIMER}</p>
+      <p>{LICENSE_NOTE}</p>
+    </footer>
+  );
+  // Overview trend: change in readiness against the last reading saved in this browser.
+  const trendRef = useRef<{ at: string; values: Record<string, number> } | null | undefined>(undefined);
+  if (summary && route === "overview" && !sample && trendRef.current === undefined)
+    trendRef.current = readinessTrend(Object.fromEntries(frameworkReadiness(summary.rows).map(f => [f.id, f.percent])));
+  // The sample workspace has no browser history, so it ships a synthetic reading from 30 days earlier.
+  const sampleTrend = sample && summary && route === "overview" ? {
+    at: new Date(Date.now() - 30 * 86400000).toISOString(),
+    values: Object.fromEntries(frameworkReadiness(summary.rows).map(f =>
+      [f.id, Math.max(0, f.percent - (sampleGains[f.id] ?? 0))])),
+  } : undefined;
+  const trend = sampleTrend ?? trendRef.current ?? undefined;
+
+  /* ---------------------------------------------------------------- */
+  /* Generic module records: one table template for every module.     */
+  /* ---------------------------------------------------------------- */
+  const refLink = (f: string, r: Row) => r[f]
+    ? f === "Control" ? <ControlChip control={references[f]?.find(item => item.id === r[f]) ?? { id: r[f], title: "Missing record" }}/>
+      : <a href={pageHref(referenceKinds[f]) + "#" + r[f]}>{references[f]?.find(item => item.id === r[f])?.title || "Missing record"}</a>
+    : <span className="text-muted-foreground">Not set</span>;
+  const plain = (f: string) => (r: Row) => r[f] || <span className="text-muted-foreground">Not set</span>;
+  const ackCount = (r: Row) => acks.filter(a => a.policy === r.id && String(a.version) === String(r.version)).length;
+  // A control result only counts once a test is on record, so the pill never says Passed next to "Never".
+  const lastTest = (r: Row) => r["Last tested"] ||
+    (references["control-tests"] || []).filter(t => t.control === r.id).map(t => t.recordedAt || t.at).filter(Boolean).sort().at(-1) || "";
+  const statusFor = (r: Row): string => {
+    switch (route) {
+      case "controls": return lastTest(r) ? r["Test result"] || "Not run" : "Not tested";
+      case "policies": return r["Review state"] || "Draft";
+      case "vendors": return vendorStatus(r, today);
+      case "risks": return r.acceptance || (overdue(r["Review date"]) ? "Review overdue" : r.Response || "Open");
+      case "actions": return r.Status || "Open";
+      case "audits": return r.draw ? "Sample drawn" : (r.preview as unknown as { ready?: boolean })?.ready ? "Ready to sample" : "In preparation";
+      case "access": return r.Decision || "Pending";
+      case "trust": return r.Audience || "Private";
+      case "integrations": return overdue(r["Review date"]) ? "Review overdue" : r["Review date"] ? "Current" : "Not reviewed";
+      case "evidence-mapping": return "Mapped";
+      case "control-crosswalk": return "Linked";
+      default: return r.Status || "Active";
+    }
+  };
+  const muted = (text: string) => <span className="text-muted-foreground">{text}</span>;
+  const linkSources = {
+    controls: references["link:controls"], evidence: references["link:evidence-vault"],
+    risks: references["link:risks"], access: references["link:access"],
+  };
+  const moduleColumns: Record<string, RecordColumn<Row>[]> = {
+    controls: [
+      { label: "Cadence", className: "whitespace-nowrap", render: r => r["Cadence days"] ? "Every " + r["Cadence days"] + " days" : muted("Not set") },
+      { label: "Last tested", className: "whitespace-nowrap tabular-nums", render: r => lastTest(r) ? formatDay(lastTest(r)) : muted("Never") },
+    ],
+    policies: [
+      { label: "Version", className: "tabular-nums", render: r => "v" + (r.version || 1) },
+      { label: "Acknowledged", className: "tabular-nums", sortValue: r => r["Review state"] === "Approved" ? ackCount(r) : -1,
+        render: r => r["Review state"] === "Approved" ? <AcknowledgedCount policy={r} rows={acks} people={references.people}/> : muted("After approval") },
+    ],
+    vendors: [
+      { label: "Tier", render: plain("Tier"), sortValue: r => ["Low", "Medium", "High", "Critical"].indexOf(r.Tier),
+        filter: { label: "Tier", plural: "tiers", values: r => [r.Tier || "Not set"] } },
+      { label: "Questionnaire", render: r => r["Questionnaire status"] || muted("Not started") },
+    ],
+    risks: [
+      { label: "Inherent", sortValue: r => riskScore(r.Likelihood, r.Impact), render: r => <Score score={riskScore(r.Likelihood, r.Impact)}/> },
+      { label: "Residual", sortValue: r => residualScore(r) ?? undefined, render: r => <Score score={residualScore(r)}/> },
+    ],
+    actions: [{
+      label: "Linked to",
+      sortValue: r => linkedTo(r, linkSources)?.label ?? "",
+      filter: { label: "Linked to", plural: "link types", values: r => [linkedTo(r, linkSources)?.label ?? "Standalone"] },
+      render: r => {
+        const target = linkedTo(r, linkSources);
+        if (!target) return muted("Standalone");
+        // Sample paths must match exactly, so the read-only sample shows the link as text.
+        const text = <><span className="text-muted-foreground">{target.label}:</span> {target.title === target.label ? "Open record" : target.title}</>;
+        return sample ? <span data-linked-to={target.kind}>{text}</span>
+          : <a href={target.href} data-linked-to={target.kind}>{text}</a>;
+      },
+    }],
+    audits: [
+      { label: "Review period", className: "whitespace-nowrap", render: r => reviewPeriod(r["Period start"], r["Period end"]) },
+      { label: "Auditor", render: r => r["Auditor email"] || muted("Not invited") },
+    ],
+    access: [{ label: "Account", render: plain("Account") }, { label: "System", render: plain("System") }, { label: "Reviewer", render: plain("Reviewer") }],
+    assets: [{ label: "Location", render: plain("Location") }],
+    people: [{ label: "Email", render: plain("Email") }, { label: "Team", render: plain("Team") }],
+    trust: [
+      { label: "Readers", render: r => r.Audience === "Public" ? "Everyone" : r.Readers || r["Approved email"] || muted("No reader assigned") },
+      { label: "Control", render: r => refLink("Control", r) },
+    ],
+    integrations: [{ label: "System", render: plain("System") }],
+    "evidence-mapping": [{ label: "Evidence", render: r => refLink("Evidence", r) }, { label: "Control", render: r => refLink("Control", r) }],
+    "control-crosswalk": [{ label: "Control", render: r => refLink("Control", r) }, { label: "Requirement", render: plain("Requirement") }],
+  };
+  const dueLabels: Record<string, string | null> = {
+    controls: "Next test", policies: null, vendors: "Next review", risks: "Review date", actions: "Due date", audits: "Due date",
+    access: null, assets: null, people: null, trust: null, integrations: "Next review", "evidence-mapping": null, "control-crosswalk": null,
+  };
+  const dueFor = (r: Row) => {
+    if (route === "controls") {
+      const last = Date.parse(lastTest(r));
+      const days = Number(r["Cadence days"]);
+      return Number.isFinite(last) && days > 0 ? new Date(last + days * 86400000).toISOString() : undefined;
+    }
+    return r["Due date"] || r["Review date"];
+  };
+  const subtitles2: Record<string, string> = {
+    controls: "Test procedure", policies: "Policy text", vendors: "Contact email", risks: "Treatment",
+    audits: "Scope", trust: "Statement", integrations: "System", "evidence-mapping": "Rationale", "control-crosswalk": "Rationale",
+  };
+  const subtitleFor = (r: Row) => subtitles2[route] ? r[subtitles2[route]] : undefined;
+  const ownerless = ["access", "people", "trust", "evidence-mapping", "control-crosswalk"];
+  const recordDetail = (r: Row) => <>
+    {route === "controls" && <Controls control={r} data={references} approve={admin ? body=>void action("data/exceptions",body,"Exception approved.",true) : undefined}/>}
+    {route === "audits" && <Audits audit={r} data={references} action={admin?action:undefined} downloadPack={downloadPack}/>}
+    {route === "vendors" && <Vendors r={r} evidence={references.Evidence || []} writable={writable}/>}
+    {route === "trust" && admin && r.Audience === "NDA approved" && !r["Approved email"] && r.Readers !== "Every approved reader" && <p>No reader assigned. Choose a named reader or every approved reader.</p>}
+    {route === "trust" && role === "guest" && r.download && <a href={r.download}>Download statement</a>}
+    {route === "policies" && (
+      <>
+        <PolicyAcknowledgements policy={r} rows={acks} people={references.people} />
+        <PolicyHistory id={r.id} />
+        {sample && Number(r.version)===2 && <p>Version 1 was approved with {acks.filter(a=>a.policy===r.id && Number(a.version)===1).length} of 9 acknowledgements. Version 2 is awaiting review.</p>}
+        {!sample && r["Review state"] === "Approved" && (
+          <RowButton primary onClick={() =>
+            void api("acknowledge", { id: r.id, version: r.version })
+              .then(() => api<Row[]>("data/acknowledgements"))
+              .then(list => {
+                setAcks(list);
+                setNotice("Acknowledgement saved.");
+              })
+              .catch(() => setError("Reload the current version."))
+          }>Acknowledge this version</RowButton>
+        )}
+      </>
+    )}
+    <div className="record-fields grid gap-1">
+      {(fields.length ? fields : ["Statement"]).map(
+        (f) =>
+          r[f] && (
+            <p key={f} className="record-field">
+              <b>{f.startsWith("Answer ") ? catalog?.questionnaire[Number(f.slice(7)) - 1] || f : f}</b>{" "}
+              {references[f] ? (
+                <a href={pageHref(referenceKinds[f]) + "#" + r[f]}>
+                  {references[f].find((item) => item.id === r[f])?.title ||
+                    "Missing record"}
+                </a>
+              ) : (
+                r[f]
+              )}
+            </p>
+          ),
+      )}
+    </div>
+    {route === "risks" && (
+      <RiskTreatment risk={r} actions={references.actions || []} approve={admin?()=>void action("risks/"+r.id+"/accept",{revision:r.revision},"Risk acceptance approved.",true):undefined}/>
+    )}
+    {route === "controls" && (lastTest(r)
+      ? <p>Last automated test {day(lastTest(r))}</p>
+      : r["Test result"] && r["Test result"] !== "Not run" &&
+        <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or attach evidence to record a test.</p>)}
+  </>;
+  const generic = ready && !login && visible(route) && fields.length > 0 && !listFirst.includes(route) && route !== "public";
+  // Bulk edits go through /api/bulk/:kind, which locks every record and writes history.
+  const bulkSet = (set: Record<string, string>) => async (ids: string[]) => {
+    await api("bulk/" + route, { ids, set });
+    location.reload();
+  };
+  const bulkPrompt = (field: string, question: string, check: (v: string) => boolean = v => !!v) => async (ids: string[]) => {
+    const value = window.prompt(question)?.trim();
+    if (value === undefined || value === "") return;
+    if (!check(value)) throw new Error("Invalid value");
+    await bulkSet({ [field]: value })(ids);
+  };
+  const bulkByRoute: Record<string, BulkAction[]> = {
+    controls: [
+      { label: "Assign owner", run: bulkPrompt("Owner", "Owner for the selected controls") },
+      { label: "Set test cadence", run: bulkPrompt("Cadence days", "Test every how many days? Enter 1 to 9999.", v => /^[1-9]\d{0,3}$/.test(v)) },
+    ],
+    actions: [
+      { label: "Mark done", run: bulkSet({ Status: "Done" }) },
+      { label: "Assign owner", run: bulkPrompt("Owner", "Owner for the selected actions") },
+    ],
+    access: [
+      { label: "Approve access", run: bulkSet({ Decision: "Approved" }) },
+      { label: "Reject access", run: bulkSet({ Decision: "Rejected" }) },
+    ],
+  };
+  const bulk = !sample && writable && bulkRoutes.includes(route) ? bulkByRoute[route] ?? [] : [];
+  const Icon = moduleIcons[route] ?? ListChecks;
+  const noun = nouns[route] ?? "record";
+  const records = generic ? (
+    <Surface as="section" aria-label={(navLabels[route] ?? pages[route]) + " records"} className="grid gap-3" data-list-first={route}>
+      <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
+        urlKey={route} exportName={exportNames[route]} savedViews
+        selectable={bulk.length > 0} bulkActions={bulk}
+        status={statusFor} columns={moduleColumns[route]} owner={!ownerless.includes(route)}
+        due={dueFor} dueLabel={route in dueLabels ? dueLabels[route] : "Due date"}
+        searchText={r => [subtitleFor(r), ...fields.map(f => r[f])].join(" ")}
+        toolbar={route === "audits" && !sample && rows.length > 0 ? <RowButton onClick={() =>
+          download("audits.csv", "text/csv", csvDocument([
+            ["Title", ...fields],
+            ...rows.map((r) => [r.title, ...fields.map((f) => r[f])]),
+            [],
+            ["Notice", DISCLAIMER],
+          ]))}>Download audit CSV</RowButton> : undefined}
+        empty={<EmptyState icon={Icon} message={emptyMessages[route] ?? "No records yet."}
+          action={writable ? createLabels[route] : undefined} onAction={() => setSheet({})}/>}
+        renderTitle={r => <article id={r.id} className="record-title grid gap-1">
+          <h3 className="!m-0 !text-sm !font-semibold">{r.title}</h3>
+          {subtitleFor(r) && <span className="line-clamp-1 text-xs text-muted-foreground">{subtitleFor(r)}</span>}
+          {(r.practice || (sample && r.source === "replay")) && <span className="flex flex-wrap gap-1">
+            {sample && r.source==="replay" && <StatusChip label="Recorded sample"/>}
+            {r.practice && <StatusChip label="Practice only"/>}
+          </span>}
+        </article>}
+        detail={recordDetail}
+        actions={route === "risks" ? r => <>
+          <RowButton onClick={() => openRiskDrawer(r.id)}>Details</RowButton>
+          {writable && <RowButton onClick={() => setSheet(r)}>Edit</RowButton>}
+        </> : writable ? r => <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
+    </Surface>
+  ) : null;
+  // The status breakdown sits under the list, and only once a chart has enough data to mean something.
+  const chartField = ({controls:"Test result",access:"Decision",policies:"Review state","evidence-vault":"freshness"} as Record<string,string>)[route];
+  const statusChart = ready && (sample || staff) && chartField && rows.length >= 5 ? (() => {
+    const counts: Record<string, number> = Object.create(null);
+    for (const row of rows) {
+      const label = row[chartField] || "Unassigned";
+      counts[label] = (counts[label] || 0) + 1;
+    }
+    return <Chart title={pages[route] + " by " + chartField.toLowerCase()} counts={counts}/>;
+  })() : null;
+  const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
+    : route === "evidence-mapping" ? <p>Add a file or written attestation in <a href="/evidence-vault">Evidence Vault</a> before sampling. Mapping a record without either seals a receipt for follow-up requests only.</p>
+    : route === "vendors" ? <p>Save a vendor to start a questionnaire. Review each answer and choose a decision to finish.</p>
+    : undefined;
+  const recordFields = (edit: Row) => ["title", ...fields].map((f) => {
+    if (route === "vendors" && (f.startsWith("Answer ") || f === "Questionnaire status")) return null;
+    if (f==="Public subprocessor" && !admin)
+      return <input key={f} type="hidden" name={f} value={edit[f] || ""}/>;
+    const base = ["Likelihood", "Impact"].includes(f)
+      ? levels
+      : ["Residual likelihood", "Residual impact"].includes(f)
+        ? levels
+        : f === "Audience"
+          ? ["Private", "Public", "NDA approved"]
+          : (fieldChoices[f] ?? null);
+    const choices = base && optionalChoices.includes(f) ? ["", ...base] : base;
+    const initial =
+      edit[f] ??
+      (f === "Questionnaire" && !edit.id && catalog ? catalog.questionnaire.join("\n") : undefined);
+    return (
+      <label key={f}>
+        {f === "title" ? "Title" : f.startsWith("Answer ") ? catalog?.questionnaire[Number(f.slice(7)) - 1] || f : f}
+        {references[f] ? (
+          <select name={f} defaultValue={edit[f]} required={route !== "trust"}>
+            <option value="">{referencePrompt[f] ?? "Select a record"}</option>
+            {references[f].map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.title}
+              </option>
+            ))}
+          </select>
+        ) : choices ? (
+          <select name={f} defaultValue={edit[f]}>
+            {choices.map((c) => (
+              <option key={c} value={c}>
+                {c || "Not set"}
+              </option>
+            ))}
+          </select>
+        ) : longText.includes(f) || f.startsWith("Answer ") ? (
+          <textarea name={f} defaultValue={initial} />
+        ) : (
+          <input type={f.startsWith("Period ") || f==="Review date" || f==="Due date"?"date":"text"} name={f} required={f === "title"} defaultValue={initial} />
+        )}
+      </label>
+    );
+  });
+  // Public Trust Center: a standalone guest page with no workspace navigation.
+  if (route === "public" && !sample) return (
+    <div className="guest-layout" data-guest-layout="">
+      {staff && <div className="guest-bar">
+        <a href="/trust">Back to workspace</a>
+      </div>}
+      <main className="guest-main" data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
+        {!ready && !error && <LoadingSkeleton />}
+        {error && <p role="alert">{error}</p>}
+        {ready && <TrustPublic status={status} company={config?.company || undefined}
+          documents={rows as unknown as React.ComponentProps<typeof TrustPublic>["documents"]} />}
+      </main>
+      <footer className="app-footer"><p>{LICENSE_NOTE}</p></footer>
+    </div>
+  );
+  // Outside auditors get a lighter portal scoped to their audit.
+  if (ready && role === "auditor" && route === "auditor") return (
+    <div className="auditor-layout" data-testid="page-ready">
+      <AuditorShell audit={rows.length ? auditPeriod(rows[0]) : { id: "unassigned", title: "Your audit" }}
+        rows={rows} onRespond={respond} onSignOut={signOut} />
+      <div className="auditor-tools">
+        {notice && <p role="status">{notice}</p>}
+        {error && <p role="alert">{error}</p>}
+        <button type="button" onClick={() => window.print()}>Print report</button>
+      </div>
+      {footer}
+    </div>
+  );
+  return (
+    <div className="review">
+      <aside className="sidebar">
+        <div className="brand">
+          <strong>CISOKit</strong>
+          <small>{sample ? "Sample workspace" : config?.company || "Self-hosted"}</small>
+        </div>
+        <nav aria-label="Workspace">
+          {navGroups.map(([group, keys]) => {
+            const items = navKeys(keys);
+            if (!items.length) return null;
+            const id = "nav-" + group.toLowerCase();
+            return (
+              <div key={group} className="nav-group" role="group" aria-labelledby={id}>
+                <span className="nav-heading" id={id}>{group}</span>
+                {items.map(k => (
+                  <a key={k} href={pageHref(k)}
+                    aria-current={route === k || (k === trustNav && trustRoutes.includes(route)) ? "page" : undefined}>
+                    {navLabels[k] ?? pages[k]}
+                  </a>
+                ))}
+              </div>
+            );
+          })}
+          <div className="sidebar-foot">
+            {["help", "system"].filter(k => !sample && visible(k)).map(k => (
+              <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{pages[k]}</a>
+            ))}
+          </div>
+        </nav>
+      </aside>
+      <div className="shell">
+        <header className="topbar">
+          {search}
+          <div className="topbar-end">
+            {helpAvailable && <HelpPanel route={route} title={title} subtitle={subtitle} />}
+            {sample ? <a href="/">Leave sample</a> : role ? (
+              <AccountMenu role={role} company={config?.company} onSignOut={signOut} />
+            ) : (
+              route !== "overview" && <a href="/">Sign in</a>
+            )}
+          </div>
+        </header>
+      <main data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
+        <Stack gap="lg">
+          {sample && <p data-sample="" className="sample-banner">Sample workspace. Read only. Results come from synthetic records and replayed checks.</p>}
+          {/* The sample Trust Center renders its own public heading. */}
+          {!(ready && route === "public") && <div className="page-header">
+            <div>
+              <h1 data-page-header>{title}</h1>
+              {subtitle && <p className="page-subtitle">{subtitle}</p>}
+            </div>
+            <div className="page-actions">
+              {route === "access" && admin && ready && !login && (
+                <button type="button" className="btn-secondary" onClick={() => setCampaign(true)}>Start a review campaign</button>
+              )}
+              {canCreate && route !== "control-crosswalk" && !emptyOwnsCreate && (
+                <button type="button" data-create="" className="inline-flex items-center gap-2" onClick={openCreate}>
+                  <Plus size={16} aria-hidden="true"/>{createLabels[route]}
+                </button>
+              )}
+              {ready && admin && route === "overview" && !config?.setup && <a className="action-link" href="/setup">Finish setup</a>}
+            </div>
+          </div>}
+          {showTrustTabs && (
+            <nav className="tabs" aria-label="Trust Center views">
+              {trustTabs.map(([k, label]) => (
+                <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{label}</a>
+              ))}
+            </nav>
+          )}
+          {!ready && !error && <LoadingSkeleton />}
+          {friction==="sso" && <p role="alert">Sign-in test failed. Check the provider assignment, callback and group mapping.</p>}
+          {notice && <p role="status">{notice}</p>}
+          {problem && <ActionError problem={problem}/>}
+          {error && <p role="alert">{error}</p>}
+          {link && (
+            <Surface>
+              <h2>Invite link</h2>
+              <p>This link is shown once. Send it to the invited person over a channel you trust.</p>
+              <input readOnly aria-label="Invite link" value={link} />
+              <button type="button" onClick={() => navigator.clipboard?.writeText(link)}>
+                Copy link
+              </button>
+            </Surface>
+          )}
+          {ready &&
+            (login ? (
+              <Surface>
+                <form onSubmit={submit}>
+                  <label>
+                    Operator passphrase
+                    <input
+                      required
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                    />
+                  </label>
+                  <button>Sign in</button>
+                  {config?.provider && (
+                    <a href="/sso/start">Continue with {providers[config.provider]}</a>
+                  )}
+                </form>
+                <ul className="link-row !mt-4 text-sm" aria-label="Explore without signing in">
+                  <li><a href="/public">Trust Center</a></li>
+                  {config?.sampleWorkspace && <li><a href="/sample">Sample workspace</a></li>}
+                  {config?.publicGuides && <><li><a href="/help">Guides</a></li><li><a href="/help/getting-started">Getting started</a></li></>}
+                </ul>
+              </Surface>
+            ) : !visible(route) ? (
+              role === "guest" ? <a href="/trust">Open the Trust Center</a> : <a href={outsider ? "/auditor" : "/"}>{outsider ? "Open your Auditor Portal" : "Return to the overview"}</a>
+            ) : route === "invite" ? (
+              <p>Ask the person who invited you for a new link.</p>
+            ) : (
+              <>
+                {sample && route==="sample" && <>
+                  <h2>Explore a quarterly review</h2>
+                  <p>Start with Overview, then follow a failed test from Controls to Remediation.</p>
+                  <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
+                </>}
+                {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
+                {route === "setup" && (
+                  <OnboardingStepper className="setup-stepper" finishLabel="Check and finish" onFinish={finishSetup}
+                    next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}
+                    steps={[
+                    { title: "Company", summary: config?.company || undefined, done: !!config?.company, content: <>
+                      <p className="muted">Eight short steps. You can come back and change any of them later.</p>
+                      <label>
+                        Company name
+                        <input required name="title" defaultValue={config?.company ?? undefined} />
+                      </label>
+                    </> },
+                    { title: "Sign-in", summary: providers[selected] || "Local operator", done: !!config?.setup && !config?.missing?.length, content: <>
+                      <label>
+                        Sign-in provider
+                        <select
+                          name="provider"
+                          value={selected}
+                          onChange={(e) => select(e.target.value)}
+                        >
+                          <option value="local">Local operator</option>
+                          {Object.entries(providers).map(([k, v]) => (
+                            <option value={k} key={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {!!config?.missing?.length && <p role="alert">Server configuration is incomplete: {config.missing.join(", ")}</p>}
+                      {selected !== (config?.provider || "local") ? (
+                        <div>
+                          {selected !== "local" && <label>Protocol
+                            <select name="protocol" aria-label="Protocol" value={protocol} onChange={event => setProtocol(event.target.value)}>
+                              <option value="oidc">OIDC</option><option value="saml">SAML</option>
+                            </select>
+                          </label>}
+                          {selected !== "local" && (
+                            <p data-identity-settings>
+                              Server settings for {providers[selected]} with {protocol.toUpperCase()}{" "}
+                              ({selected === "google_workspace" ? "first sign-in provisioning" : "SCIM provisioning"}).{" "}
+                              <code>{requiredConfig(selected, protocol, selected === "google_workspace").join(", ")}</code>
+                              {selected === "google_workspace" && ". Set SSO_JIT to true for assigned accounts, or use a trusted SCIM bridge with first sign-in provisioning off."}
+                            </p>
+                          )}
+                          Run scripts/configure.ps1 with -Provider {selected}
+                          {selected !== "local" && " -Protocol " + protocol}{" "}
+                          or use <code>source scripts/configure.sh {selected} {selected !== "local" && protocol}</code> in Bash. Restart the API. Test sign-in and deactivation before admitting staff. Keep client secrets and certificates in the server
+                          secret store.
+                          <p>{selected === "google_workspace" ? "Use assigned accounts or configure a SCIM bridge with SCIM_TOKEN_HASH and SCIM_SOURCE_CIDRS." :
+                            selected !== "local" && "Enable SCIM for assigned people and groups. Allow only provider egress networks and test session revocation."}</p>
+                        </div>
+                      ) : config?.provider ? (
+                        <>
+                          <p>
+                            Protocol {String(config.protocol).toUpperCase()}. Callback URL{" "}
+                            <code>{config.callback}</code>
+                            {config.scimBase && (
+                              <>
+                                . Directory sync base URL <code>{config.scimBase}</code>
+                                {config.scim ? " The token hash and source networks are configured. Confirm provisioning and deactivation with a test user before admitting staff." : " Directory sync is off. Configure SCIM_TOKEN_HASH and SCIM_SOURCE_CIDRS to enable it."}
+                              </>
+                            )}
+                            .
+                          </p>
+                          <p>Default role is {config.defaultRole}. Change group assignments in server configuration.</p>
+                          {config.mapping ? (
+                            <table>
+                              <thead><tr><th>Provider group</th><th>Workspace role</th></tr></thead>
+                              <tbody>{Object.entries(config.mapping).map(([group,role]) =>
+                                <tr key={group}><td>{group}</td><td>{role}</td></tr>)}</tbody>
+                            </table>
+                          ) : <p>Group mapping could not be read. The default role applies.</p>}
+                          {identityCheck && <ul>
+                            {config.protocol === "oidc" ? <>
+                              <li>Discovery {identityCheck.discovery === "ok" ? "passed" : "failed"}</li>
+                              <li>Signing keys found {identityCheck.signingKeys ?? 0}</li>
+                            </> : <li>Certificate {identityCheck.valid ? "passed" : "failed"} {identityCheck.certificateExpires}</li>}
+                            <li>Test sign-in opens a separate tab and keeps your current session.</li>
+                          </ul>}
+                          <button type="button" onClick={() => probe("identity")}>
+                            Check identity settings
+                          </button>
+                          <a href="/sso/start?test=1" target="_blank" rel="noreferrer">
+                            Test sign-in
+                          </a>
+                        </>
+                      ) : (
+                        <p>Local mode has one operator. Connect an identity provider to add your team.</p>
+                      )}
+                      <details>
+                        <summary>Before admitting staff</summary>
+                        <p>After a shell restart, reload protected settings and run the configuration check. Check the default role, confirm group mappings, test sign-in and verify that a deactivated account loses access.</p>
+                        {Object.entries(providers).map(([key, name]) => (
+                          <p key={key}><a href={"/help/identity#" + name.toLowerCase().replaceAll(" ", "-")}>{name}</a>
+                            {" "}Use OIDC or SAML. Run <code>./scripts/configure.ps1 -Provider {key} -Protocol oidc</code> for OIDC.</p>
+                        ))}
+                        <button type="button" onClick={async () => {
+                          try {
+                            const next = await api<Config>("config");
+                            setConfig(next);
+                            select(next.provider || "local");
+                          } catch { setError("Could not refresh identity settings."); }
+                        }}>Check again</button>
+                      </details>
+                    </> },
+                    { title: "Directory", summary: config?.scim ? "Directory sync configured" : "Directory sync off", done: !!config?.setup, content: <>
+                      <p>{config?.scim ? "Directory sync is configured. Verify a test account can be provisioned and deactivated." : "Directory sync is off. Confirm who can sign in before inviting staff."}</p>
+                      {config?.provider && <button type="button" onClick={runChecks}>Run directory checks now</button>}
+                    </> },
+                    { title: "Storage and keys", summary: config?.keyProvider ? "Key provider: " + config.keyProvider : undefined, done: !!config?.setup && !!config?.keyProvider, content: <>
+                      <p>Key provider: {config?.keyProvider}</p>
+                      <p>
+                        CISOKit checks evidence storage, encryption keys and exports now. With an AWS
+                        deployment it also reads bucket and key settings through the task role. Checks
+                        only read settings.
+                      </p>
+                      <button type="button" onClick={() => probe("storage")}>
+                        Check evidence storage
+                      </button>
+                    </> },
+                    { title: "Cloud checks (optional)", summary: checks.length ? checks.length + " checks run" : "Optional", done: !!config?.setup, content: <>
+                      <button type="button" onClick={runChecks}>
+                        Run starter checks
+                      </button>
+                      {checks.length > 0 && <Checks checks={checks} />}
+                    </> },
+                    { title: "Starter program", summary: "Essentials controls and draft policies", done: !!config?.setup, content: <>
+                      {config?.sampleWorkspace && <a href="/sample/overview" target="_blank" rel="noreferrer">See how a populated workspace looks</a>}
+                      <label>Policy approvals required
+                        <select name="approvalCount" defaultValue={config?.approvalCount || "1"}><option>1</option><option>2</option></select>
+                      </label>
+                      <p className="muted">Two approvals require two different administrators. The operator counts once.</p>
+                      <label>
+                        <input type="checkbox" name="starter" defaultChecked /> Add the Essentials set:
+                        18 controls with test steps, mapped to 18 requirements, and 10 draft policies
+                      </label>
+                      <label><input type="checkbox" name="practice" /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>
+                      <label>Evidence for a new practice audit
+                        <select name="practiceFormat">
+                          <option value="attestation">Synthetic written attestation</option>
+                          <option value="file">Sealed CSV with synthetic access decisions</option>
+                        </select>
+                      </label>
+                    </> },
+                    { title: "Admit staff", summary: "Check default role, groups, sign-in and deactivation", done: !!config?.setup, content: <>
+                      <p>
+                        {config?.scim
+                          ? "Assign the CISOKit app in your identity provider. Directory sync adds people and removes them when they leave."
+                          : config?.provider
+                            ? "Assign the app to a test account first. Check first sign-in access before adding your team."
+                            : "Auditors and Trust Center readers get invite links from Audit Manager and Trust Center requests."}
+                      </p>
+                      {selected === "google_workspace" && <p>The optional directory reader checks for suspended or missing accounts every 15 minutes. Use a provisioning bridge for immediate sign out.</p>}
+                      {selected === "okta" && <p>Optional directory checks use a separate read-only connection. Sign-in alone does not check factor enrollment.</p>}
+                      <p>Before admitting staff, confirm the default role, provider groups, one test sign-in and one deactivation.</p>
+                    </> },
+                    { title: "Finish", blocked: !!config?.missing?.length || selected !== (config?.provider || "local"), content: <>
+                      <p>Check and finish saves these settings and adds the starter program. Your workspace opens with real counts.</p>
+                      {(!!config?.missing?.length || selected !== (config?.provider || "local")) &&
+                        <p role="alert">Finish the sign-in step first: apply the provider settings on the server and restart the API.</p>}
+                    </> },
+                  ]} />
+                )}
+                {route === "overview" && workspaceReady && (
+                  <Surface as="section" aria-labelledby="workspace-ready-title" className="workspace-ready" data-workspace-ready="">
+                    <h2 id="workspace-ready-title">Your workspace is ready</h2>
+                    <ul className="workspace-ready-stats">
+                      <li><strong>{ownedControls?.length ?? attention.controls?.length ?? 0}</strong> controls</li>
+                      <li><strong>{policyRows?.filter(r => r["Review state"] !== "Approved").length ?? 0}</strong> draft policies</li>
+                      <li><strong>{readyFrameworks}</strong> frameworks mapped</li>
+                    </ul>
+                    <p>Start with the queue below, then follow a control from evidence to audit.</p>
+                    <button type="button" onClick={() => {
+                      try { sessionStorage.removeItem(readyKey); } catch { /* Nothing to clear. */ }
+                      setWorkspaceReady(false);
+                    }}>Dismiss</button>
+                  </Surface>
+                )}
+                {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
+                {route === "overview" && (
+                  <Overview sample={sample} admin={admin} staff={staff} company={config?.company}
+                    setupDone={!!config?.setup} summary={summary} lists={attention}
+                    checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
+                    trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
+                )}
+                {route === "my-items" && <MyItems lists={myLists} today={today} href={pageHref} />}
+                {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
+                {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost rowClicks={route === "controls"} />}
+                {route === "system" && (
+                  <>
+                    <Surface>
+                      <h2>Storage and keys</h2>
+                      <p>
+                        Wrapping key provider: {config?.keyProvider}. Active data key version{" "}
+                        {config?.keyVersion}, created {day(config?.keyCreated)}.
+                      </p>
+                      <p>Rotate data keys at least once a year with the key maintenance steps in the runbook.</p>
+                      <button onClick={() => probe("storage")}>Check evidence storage</button>
+                    </Surface>
+                    <Surface>
+                      <h2>Automated checks</h2>
+                      <p>The worker runs these every minute. Results update linked controls.</p>
+                      <button onClick={runChecks}>Run checks now</button>
+                      <Checks checks={(checks.length ? checks : snapshotChecks).filter(c=>c.collector!=="instance")} />
+                      <h2>Platform health</h2>
+                      <Checks checks={(checks.length ? checks : snapshotChecks).filter(c=>c.collector==="instance")} />
+                    </Surface>
+                    <Surface>
+                      <h2>Backups and upgrades</h2>
+                      <p>
+                        Last encrypted export: {day(config?.lastExport)}. Release {config?.version}.
+                        Before upgrading, save an encrypted export and test recovery on an isolated
+                        instance.
+                      </p>
+                      {admin && <><p>Before a backup, key rotation or upgrade, keep an encrypted copy for recovery or transfer.</p>
+                      <a href="/system#export" data-migrate="">Migrate this instance</a>
+                      <ExportForm onSubmit={exportInstance} /></>}
+                    </Surface>
+                  </>
+                )}
+                {route === "control-crosswalk" && <CoverageTable rows={summary?.rows || []}>
+                  <section aria-labelledby="control-links-title" className="grid gap-3 border-t border-border pt-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="grid gap-0.5">
+                        <h3 id="control-links-title" className="!m-0">Control links</h3>
+                        <p className="!m-0 text-sm text-muted-foreground">Each link counts one control toward one requirement.</p>
+                      </div>
+                      {canCreate && <RowButton primary onClick={() => setSheet({})}>Link a control</RowButton>}
+                    </div>
+                    {records}
+                  </section>
+                </CoverageTable>}
+                {route === "help" && <Guides />}
+                {(route==="system" || location.pathname==="/help") && <a href="/hosting">Hosting and support</a>}
+                {route === "hosting" && (
+                  <Surface as="section" aria-labelledby="hosting-compare-title" className="grid gap-4" data-hosting-compare="">
+                    <div className="grid gap-1">
+                      <h2 id="hosting-compare-title" className="!m-0">Who runs each service?</h2>
+                      <p className="!m-0 text-sm text-muted-foreground">Both editions share the core readiness and evidence workflows. Features, scoring calibration, integrations, support and who operates the service differ by edition.</p>
+                    </div>
+                    <div className="overflow-x-auto rounded-xl border border-border bg-card">
+                    <table className="record-table hosting-table w-full border-separate border-spacing-0 text-left text-sm">
+                      <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th scope="col">Service</th>
+                          <th scope="col">Self-hosted</th>
+                          <th scope="col">CISOKit Cloud</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["Backups", "You schedule them. This instance creates encrypted exports on demand.", "Confirm retention and recovery points."],
+                          ["Restore testing", "You run the restore drill in the runbook.", "Confirm the drill schedule."],
+                          ["Upgrades", "You apply new images using the upgrade guide.", "Agree on a maintenance window."],
+                          ["Sign-in", "You maintain the provider app, certificates and directory token.", "Confirm provider support and who monitors expiry."],
+                          ["Keys", "Local key file or your own cloud key service.", "Confirm key ownership and rotation."],
+                          ["Monitoring", "Health endpoint and your own alerting.", "Confirm alerts and incident coverage."],
+                          ["Support", "Docs and issue tracker. No support, uptime or response-time commitment.", "Support with a response time in your agreement."],
+                          ["Data location", "Wherever you deploy it.", "Confirm available regions before migration."],
+                          ["Leaving", "Administrators can create an encrypted export on demand, within this release's size and rate limits.", "Confirm export options and deletion timelines."],
+                        ].map(([k, self, cloud]) => (
+                          <tr key={k} id={({Backups:"backups", Keys:"keys", "Sign-in":"sso", Upgrades:"upgrade",
+                            Monitoring:"health", Support:"support", Leaving:admin ? "leaving" : "export"} as Record<string,string>)[k]}>
+                            <th scope="row">{k}</th>
+                            <td>{self}</td>
+                            <td>{cloud}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    </div>
+                    <ul className="link-row text-sm" aria-label="Migration guides">
+                      <li><a href="/help/managed-hosting">Review the archive format and migration checks</a></li>
+                      <li><a href="/help/archive-format">Archive format CSK1</a></li>
+                    </ul>
+                    {admin && (
+                      <div className="grid gap-2 border-t border-border pt-4">
+                        <h3 className="!m-0">Encrypted migration file</h3>
+                        <ExportForm onSubmit={exportInstance} />
+                      </div>
+                    )}
+                  </Surface>
+                )}
+                {route === "risks" && (
+                  <RiskRegister rows={rows} actions={references.actions} controls={references.controls}
+                    controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}>{records}</RiskRegister>
+                )}
+                {route === "access" && admin && campaign && <Access action={action} onClose={() => setCampaign(false)}/>}
+                {route==="trust" && config?.ndaRequired && <Surface>
+                  <GuestAgreement company={config.company} />
+                  <button onClick={()=>action("trust/acknowledge",{version:GUEST_AGREEMENT_VERSION},"Agreement recorded.",true)}>I agree to the confidentiality terms</button>
+                </Surface>}
+                {/* Only the sample Trust Center renders inside the shell. The live page uses the guest layout. */}
+                {route === "public" && (
+                  <TrustPublic status={status} documents={rows as unknown as React.ComponentProps<typeof TrustPublic>["documents"]} />
+                )}
+                {route === "evidence-vault" && (
+                  <EvidenceVault rows={rows} controls={references.Control || []} versions={references["evidence-versions"] || []}
+                    audits={references.audits || []} crosswalk={references["control-crosswalk"] || []}
+                    mappings={references["evidence-mapping"] || []} onSave={writable ? data => saveRecord(route, data) : undefined}
+                    createOpen={creating} onCreateOpenChange={setCreating} />
+                )}
+                {route === "trust-requests" && (admin ? (
+                  <TrustInbox action={action} onCreate={data => saveRecord(route, data)} requests={rows}
+                    createOpen={creating} onCreateOpenChange={setCreating}
+                    statements={references.trust || []} rules={references.rules || []} invites={invites.filter(i => i.role === "guest")}
+                    events={references.events || []} />
+                ) : (
+                  <Surface>
+                    <h2>Access requests</h2>
+                    <RecordTable rows={rows} label="Requester" status={r => r.Status || "Pending review"}
+                      searchText={r => [r.Email, r.Reason].join(" ")}
+                      empty={<p role="status">No access requests yet. Requests from the public Trust Center appear here.</p>}
+                      renderTitle={r => <><span className="font-medium">{r.title}</span><br />{r.Email}</>} />
+                  </Surface>
+                ))}
+                {route === "auditor" && (
+                  <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">
+                    <AuditorRequestList rows={rows}
+                      auditTitles={Object.fromEntries((references.Audit || []).map(a => [a.id, a.title]))}
+                      onRespond={admin || role === "editor" ? respond : undefined}
+                      fileHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
+                      receiptHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
+                      onCreate={admin ? data => saveRecord(route, data) : undefined}
+                      createOpen={creating} onCreateOpenChange={setCreating} />
+                    <div className="flex justify-end border-t border-border pt-3">
+                      <button type="button" className="btn-secondary !w-auto !rounded-md !border !border-border !bg-card !px-3 !py-1.5 !text-sm !font-semibold !text-foreground" onClick={() => window.print()}>Print report</button>
+                    </div>
+                  </Surface>
+                )}
+                {records && !["risks", "control-crosswalk"].includes(route) && records}
+                {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor") && (
+                  <Surface as="section" aria-label="Issued invitations">
+                    <h2>Issued invitations</h2>
+                    <ul className="divide-y divide-border">
+                      {invites.filter(i => i.role === "auditor").map(i => (
+                        <li key={i.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
+                          <span className="font-medium">{i.email}</span>
+                          {i.audit && <span className="text-muted-foreground">{rows.find(row => row.id === i.audit)?.title || "Earlier audit"}</span>}
+                          {i.revoked ? <StatusChip label="Revoked"/> : Date.parse(i.expires) <= Date.now() ? <StatusChip label="Expired"/> : <>
+                            <span className="text-muted-foreground">Expires {formatDay(i.expires)}</span>
+                            <span className="ml-auto"><RowButton onClick={() => action("invite/" + i.id + "/revoke", {}, "Access revoked.", true)}>Revoke access</RowButton></span>
+                          </>}
+                        </li>
+                      ))}
+                    </ul>
+                  </Surface>
+                )}
+                {statusChart}
+                {sheet && fields.length > 0 && (
+                  <RecordSheet title={sheet.id ? "Edit " + (nouns[route] ?? "record") : createLabels[route] ?? "New " + (nouns[route] ?? "record")}
+                    onClose={() => setSheet(null)} onSave={saveSheet} description={sheetNote}>
+                    {recordFields(sheet)}
+                  </RecordSheet>
+                )}
+                {!sample && friction && config && <HostingPrompt route={route} config={config} friction={friction} online={online}>
+                  {route === "help" && !["support","sso"].includes(friction) && (admin
+                    ? <ExportForm onSubmit={exportInstance} />
+                    : <p>Ask an administrator to create an encrypted export.</p>)}
+                </HostingPrompt>}
+              </>
+            ))}
+        </Stack>
+      </main>
+        {footer}
+      </div>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

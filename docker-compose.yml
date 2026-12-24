@@ -1,0 +1,151 @@
+name: cisokit-review
+x-node: &node
+  image: cisokit-review:${REVIEW_IMAGE_TAG:-local}
+  build: .
+  restart: on-failure
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  pids_limit: 256
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700"]
+services:
+  # Only initialization writes configuration. Postgres and object storage retain writable data volumes.
+  init:
+    <<: *node
+    network_mode: none
+    restart: "no"
+    command: [node, selfhost/init.mjs]
+    volumes: [local:/run/local, database:/run/database, storage:/run/store, objects:/run/objects]
+  postgres:
+    networks: [database]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: "70:70"
+    read_only: true
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,uid=70,gid=70,mode=0770
+      - /docker-entrypoint-initdb.d:rw,noexec,nosuid,nodev,uid=70,gid=70,mode=0700
+    # The upstream entrypoint sources non-executable scripts. Normalize Windows checkouts.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        tr -d '\r' < /opt/cisokit/postgres.sh > /docker-entrypoint-initdb.d/init.sh
+        exec docker-entrypoint.sh postgres
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/database/root
+      POSTGRES_DB: cisokit
+    volumes:
+      - database:/run/database:ro
+      - pg:/var/lib/postgresql/data
+      - ./selfhost/migrations:/opt/cisokit/migrations:ro
+      - ./selfhost/postgres.sh:/opt/cisokit/postgres.sh:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, cisokit]
+      interval: 3s
+      retries: 30
+  store:
+    networks: [evidence]
+    user: "1000:1000"
+    read_only: true
+    pids_limit: 512
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    image: chrislusf/seaweedfs:3.85@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+    depends_on:
+      init: {condition: service_completed_successfully}
+    command: server -dir=/data -ip=store -s3 -s3.config=/run/store/config.json -volume.max=5
+    volumes:
+      - type: volume
+        source: objects
+        target: /data
+        volume:
+          nocopy: true
+      - storage:/run/store:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9333/cluster/status"]
+      interval: 4s
+      retries: 30
+  api:
+    networks: [default, database, evidence]
+    <<: *node
+    depends_on:
+      postgres: {condition: service_healthy}
+      store: {condition: service_healthy}
+    volumes: [local:/run/local:ro]
+    environment:
+      - ADMIN_HASH
+      - SAMPLE_WORKSPACE=${SAMPLE_WORKSPACE:-on}
+      - PUBLIC_ORIGIN
+      - PUBLIC_GUIDES
+      - MANAGED_HOSTING_URL
+      - SSO_PROVIDER
+      - SSO_PROTOCOL
+      - SSO_DOMAIN
+      - SSO_JIT
+      - SSO_GROUPS_CLAIM
+      - SSO_GROUP_ROLES
+      - SSO_DEFAULT_ROLE
+      - OKTA_ISSUER
+      - ENTRA_TENANT_ID
+      - OIDC_CLIENT_ID
+      - OIDC_CLIENT_SECRET
+      - SAML_ISSUER
+      - SAML_ENTRY_POINT
+      - SAML_CERT
+      - SCIM_TOKEN_HASH
+      - SCIM_SOURCE_CIDRS
+      - TRUST_CRM_PROVIDER
+      - TRUST_CRM_URL
+      - TRUST_CRM_TOKEN
+      - TRUST_QUALIFIED_STAGE
+      - OKTA_CHECKS_TOKEN
+      - IDP_MAX_ADMINS
+      - GITHUB_ORG
+      - GITHUB_REPOS
+      - GITHUB_TOKEN
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(+!r.ok))"]
+      interval: 4s
+      retries: 25
+  worker:
+    networks: [outbound, database, evidence]
+    <<: *node
+    command: [node, selfhost/worker.mjs]
+    environment: [SSO_PROVIDER, SSO_DOMAIN, GOOGLE_DIRECTORY_TOKEN, OKTA_ISSUER, OKTA_CHECKS_TOKEN, IDP_MAX_ADMINS, GITHUB_ORG, GITHUB_REPOS, GITHUB_TOKEN]
+    depends_on:
+      api: {condition: service_healthy}
+    volumes: [local:/run/local:ro]
+    healthcheck:
+      test: [CMD, node, -e, "process.exit(+(Date.now()-Number(require('fs').readFileSync('/tmp/heartbeat'))>100000))"]
+      interval: 10s
+      retries: 4
+  web:
+    environment: ["SAMPLE_WORKSPACE=${SAMPLE_WORKSPACE:-on}", PUBLIC_ORIGIN, PUBLIC_GUIDES]
+    <<: *node
+    command: [node, selfhost/web.mjs]
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:${REVIEW_PORT:-8080}:8080"]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(+!r.ok))"]
+      interval: 4s
+      retries: 10
+volumes:
+  local:
+  database:
+  storage:
+  objects:
+  pg:
+networks:
+  database:
+    internal: true
+  evidence:
+    internal: true
+  outbound: {}
+

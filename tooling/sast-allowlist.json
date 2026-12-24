@@ -1,0 +1,33 @@
+[
+  {
+    "file": "scripts/selfhost-e2e.mjs",
+    "rule": "queryConcat",
+    "expires": "2027-03-01",
+    "reason": "Only the fixed tenant table names in the SQL isolation test are interpolated."
+  },
+  {
+    "file": "scripts/selfhost-e2e.mjs",
+    "rule": "subprocess",
+    "expires": "2027-03-01",
+    "reason": "Local review uses fixed commands and argument arrays without a shell."
+  },
+  {
+    "file": "scripts/selfhost-review.mjs",
+    "rule": "subprocess",
+    "expires": "2027-03-01",
+    "reason": "Local review uses fixed commands and argument arrays without a shell."
+  },
+  {
+    "file": "scripts/envelope-probe.mjs",
+    "rule": "subprocess",
+    "expires": "2027-03-01",
+    "reason": "The disposable API probe starts only its own Node executable with fixed restore and verification arguments. Synthetic data travels on stdin with child output disabled."
+  },
+  {
+    "file": "dist-selfhost/assets/index-*.js",
+    "rule": "rawHtml",
+    "expires": "2027-03-01",
+    "source": "node_modules/react-dom/cjs/react-dom.production.min.js",
+    "reason": "React DOM implements the raw HTML prop internally. The application never sets it. Verify every generated occurrence against the pinned dependency and scan all application sources separately."
+  }
+]

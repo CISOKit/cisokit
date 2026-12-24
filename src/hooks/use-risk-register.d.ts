@@ -1,0 +1,47 @@
+export interface RiskRegisterItem {
+  id: string;
+  organization_id: string;
+  created_by: string;
+  title: string;
+  description: string | null;
+  category: string;
+  source_type: string;
+  source_ids: string[];
+  source_summary: string | null;
+  inherent_likelihood: string;
+  inherent_impact: string;
+  residual_likelihood: string | null;
+  residual_impact: string | null;
+  treatment: string;
+  treatment_justification: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  owner_title: string | null;
+  status: string;
+  priority: string;
+  due_date: string | null;
+  review_date: string | null;
+  acceptance_approved_by: string | null;
+  acceptance_expires_at: string | null;
+  cost_estimate: string | null;
+  implementation_time: string | null;
+  framework_references: string[] | null;
+  mitre_references: string[] | null;
+  policy_references: string[] | null;
+  governance_status: string;
+  committee_reviewed_at: string | null;
+  committee_reviewed_by: string | null;
+  committee_notes: string | null;
+  review_cycle_days: number | null;
+  last_reviewed_at: string | null;
+  notes: string | null;
+  risk_tier: number;
+  parent_risk_id: string | null;
+  /** Applied weighted score from the practitioner's own scoring model. */
+  weighted_score?: number | null;
+  weighted_level?: string | null;
+  weighted_coverage?: number | null;
+  scoring_model_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}

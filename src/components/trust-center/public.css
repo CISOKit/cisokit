@@ -1,0 +1,38 @@
+/* The existing route also renders the staff shell and generic record editor. */
+.review:has(> aside a[aria-current][href="/public"]),
+.review:has([data-public-trust]) {
+  display: block;
+}
+.review > aside:has(a[aria-current][href="/public"]),
+.review:has([data-public-trust]) > aside,
+.review main > :has(> [data-public-trust]) > :not([data-public-trust], [data-sample], [role=alert]) {
+  display: none;
+}
+.review:has([data-public-trust]) > main {
+  width: min(100%, 72rem);
+  padding-block: 1.5rem;
+}
+[data-public-trust] .trust-hero h1 {
+  font-size: clamp(2rem, 4vw, 3rem);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  max-width: 20ch;
+}
+[data-public-trust] [data-public-areas] tr {
+  display: grid;
+  gap: .5rem;
+  padding: 1.25rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: .875rem;
+  background: rgb(var(--card));
+}
+[data-public-trust] table[data-public-areas] tr > * {
+  padding: 0;
+  border: 0;
+  text-align: left;
+}
+[data-public-trust] [data-public-areas] tbody {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr));
+  gap: .75rem;
+}

@@ -1,0 +1,15 @@
+{
+  "exact": [
+    "example.com",
+    "example.org",
+    "example.net",
+    "example.test",
+    "cloud.example.test"
+  ],
+  "suffix": [
+    ".test",
+    ".example",
+    ".invalid",
+    ".localhost"
+  ]
+}

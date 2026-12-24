@@ -1,0 +1,269 @@
+import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
+import pg from "pg";
+import { requireRestrictedRole } from "./database-role.mjs";
+import { readFileSync, readdirSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { wrapper, seal, open, index, log } from "./crypto.mjs";
+import { contact, indexedKinds } from "./keyring.mjs";
+export { contact };
+const env = process.env;
+export const secret = (name) => readFileSync("/run/local/" + name, "utf8").trim();
+export const tenant = env.TENANT_ID || secret("tenant");
+const pool = new pg.Pool(
+  env.DATABASE_URL
+    ? { connectionString: env.DATABASE_URL }
+    : { host: "postgres", database: "cisokit", user: "app", password: secret("db") },
+);
+pool.on("error", () => log("failed"));
+export async function tx(work) {
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT set_config('app.tenant',$1,true)", [tenant]);
+    const result = await work(c);
+    await c.query("COMMIT");
+    return result;
+  } catch (e) {
+    await c.query("ROLLBACK");
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+export const wrappingKey = (version) =>
+  wrapper(
+    tenant,
+    version,
+    env.KMS_KEY_ID ? null : Buffer.from(secret("key"), "hex"),
+    env.KMS_KEY_ID,
+  );
+export async function initialize() {
+  return tx(async (c) => {
+    await c.query("SELECT pg_advisory_xact_lock(728161)");
+    await requireRestrictedRole(c);
+    // Fresh Compose databases apply DDL under a separate non-login owner at initialization.
+    // Existing operator-managed and legacy databases retain their migration path.
+    const { rows: [privileges] } = await c.query(
+      "SELECT has_schema_privilege(current_user,'public','CREATE') AS migrate",
+    );
+    if (privileges.migrate) {
+      const dir = new URL("./migrations/", import.meta.url);
+      for (const file of readdirSync(dir).filter(f=>/^\d+-[a-z-]+\.sql$/.test(f)).sort())
+        await c.query(readFileSync(new URL(file,dir),"utf8"));
+    }
+    const { rows: [tables] } = await c.query(
+      `SELECT count(*)::int AS secured FROM pg_class
+       WHERE relnamespace='public'::regnamespace AND relname IN ('records','tenant_keys','transient')
+         AND relrowsecurity AND relforcerowsecurity AND row_security_active(pg_class.oid)
+         AND EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=pg_class.oid AND polname='tenant_scope'
+                     AND polpermissive AND polcmd='*' AND polqual IS NOT NULL AND polwithcheck IS NOT NULL)
+         AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=pg_class.oid
+                         AND polpermissive AND polname<>'tenant_scope')`,
+    );
+    if (tables.secured !== 3) throw Error("Database migration required");
+    const { rows } = await c.query(
+      "SELECT version,wrapped,created FROM tenant_keys WHERE tenant=$1 ORDER BY version DESC",
+      [tenant],
+    );
+    const keys = new Map();
+    for (const row of rows)
+      keys.set(row.version, await wrappingKey(row.version).unwrap(row.wrapped));
+    let created = rows[0]?.created;
+    if (!keys.size) {
+      const key = randomBytes(32);
+      await c.query("INSERT INTO tenant_keys(tenant,version,wrapped) VALUES ($1,1,$2)", [
+        tenant,
+        await wrappingKey(1).wrap(key),
+      ]);
+      keys.set(1, key);
+      created = new Date();
+    }
+    const version = rows[0]?.version ?? 1;
+    const key = keys.get(version);
+    // Backfill older exports and existing installations under the migration lock.
+    const missing = await c.query(
+      "SELECT kind,id,version,ciphertext FROM records WHERE tenant=$1 AND kind=ANY($2) AND (search_terms IS NULL OR NOT (search_terms @> $3::text[])) FOR UPDATE",
+      [tenant, searchable, indexMarker(key)],
+    );
+    for (const r of missing.rows) {
+      const data = JSON.parse(open(keys.get(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext));
+      await c.query("UPDATE records SET search_terms=$1 WHERE tenant=$2 AND kind=$3 AND id=$4",
+        [recordTerms(key, r.kind, data), tenant, r.kind, r.id]);
+    }
+    const pending = await c.query(
+      "SELECT kind,id,version,ciphertext FROM records WHERE tenant=$1 AND lookup IS NULL AND kind = ANY($2)",
+      [tenant, indexedKinds.filter((k) => k !== "Users" && k !== "Groups")],
+    );
+    for (const r of pending.rows) {
+      const value = contact(
+        r.kind,
+        JSON.parse(open(keys.get(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext)),
+      );
+      if (value)
+        await c.query("UPDATE records SET lookup=$1 WHERE tenant=$2 AND kind=$3 AND id=$4", [
+          index(key, value),
+          tenant,
+          r.kind,
+          r.id,
+        ]);
+    }
+    return { keys, version, key, created: new Date(created).toISOString() };
+  });
+}
+export function repository(ring, txFor = tx) {
+  const { key, keys, version: v } = ring;
+  const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
+  return {
+    async transaction(work) {
+      return txFor(c => work(repository(ring, fn => fn(c))));
+    },
+    // Keep all collection writes on the locked connection, including manual runs.
+    async withCollectionLock(work) {
+      return txFor(async c => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [tenant]);
+        return work(repository(ring, fn => fn(c)));
+      });
+    },
+    async reserveScim(source) {
+      return txFor(async c => {
+        await c.query("DELETE FROM transient WHERE tenant=$1 AND purpose='scim-limit' AND expires<=now()", [tenant]);
+        // Lock the tenant counter first so replicas take row locks in the same order.
+        const increment = async (scope, cap) => {
+          const {rows} = await c.query(
+            "INSERT INTO transient(tenant,purpose,lookup,ciphertext,expires) VALUES ($1,'scim-limit',$2,'1',now()+interval '1 minute') ON CONFLICT (tenant,purpose,lookup) DO UPDATE SET ciphertext=least(transient.ciphertext::int+1,$3::int)::text RETURNING ciphertext::int AS attempts",
+            [tenant,index(key,scope),cap],
+          );
+          return rows[0].attempts;
+        };
+        const total = await increment("scim:tenant",602);
+        if (total > 600) return total === 601 ? 61 : 62;
+        return increment("scim:"+source,62);
+      });
+    },
+    // Count before verifying the passphrase. Limit each source and the whole instance.
+    async reserveLogin(source) {
+      const own = bucket(source);
+      return txFor(async (c) => {
+        await c.query("SELECT pg_advisory_xact_lock(728162)");
+        const {
+          rows: [r],
+        } = await c.query(
+          "SELECT count(*) FILTER (WHERE purpose=$2)::int AS mine, count(*)::int AS total FROM transient WHERE tenant=$1 AND purpose LIKE 'login:%' AND expires>now()",
+          [tenant, own],
+        );
+        if (r.mine >= 5 || r.total >= 20) return false;
+        await c.query(
+          "INSERT INTO transient VALUES ($1,$2,$3,'',now()+interval '15 minutes')",
+          [tenant, own, randomUUID()],
+        );
+        return true;
+      });
+    },
+    async resetLogin(source) {
+      await txFor((c) =>
+        c.query("DELETE FROM transient WHERE tenant=$1 AND purpose=$2", [tenant, bucket(source)]),
+      );
+    },
+    async remember(purpose, token, value, seconds) {
+      const hash = index(key, token);
+      await txFor(async (c) => {
+        await c.query("DELETE FROM transient WHERE expires<=now()");
+        await c.query("INSERT INTO transient VALUES ($1,$2,$3,$4,now()+$5*interval '1 second')", [
+          tenant,
+          purpose,
+          hash,
+          seal(key, [tenant, purpose, hash], JSON.stringify(value)),
+          seconds,
+        ]);
+      });
+    },
+    // consume deletes the row; touch extends an idle session by 30 minutes; neither leaves it as is.
+    async recall(purpose, token, consume = false, touch = true) {
+      if (typeof token !== "string" || !/^[a-f0-9-]{36,64}$/.test(token)) return;
+      const hash = index(key, token);
+      const sql = consume
+        ? "DELETE FROM transient WHERE tenant=$1 AND purpose=$2 AND lookup=$3 AND expires>now() RETURNING ciphertext"
+        : touch
+          ? "UPDATE transient SET expires=least(started+interval '12 hours',now()+interval '30 minutes') WHERE tenant=$1 AND purpose=$2 AND lookup=$3 AND expires>now() AND started+interval '12 hours'>now() RETURNING ciphertext"
+          : "SELECT ciphertext FROM transient WHERE tenant=$1 AND purpose=$2 AND lookup=$3 AND expires>now()";
+      const {
+        rows: [row],
+      } = await txFor((c) => c.query(sql, [tenant, purpose, hash]));
+      if (row) return JSON.parse(open(key, [tenant, purpose, hash], row.ciphertext));
+    },
+    async signedInAccounts() {
+      const {rows} = await txFor(c=>c.query(
+        "SELECT lookup,ciphertext FROM transient WHERE tenant=$1 AND purpose='session' AND expires>now()", [tenant]));
+      const accounts = new Set();
+      for (const row of rows) {
+        const user = JSON.parse(open(key,[tenant,"session",row.lookup],row.ciphertext));
+        if (!user.local && !user.invite && user.email) accounts.add(user.email.toLowerCase());
+      }
+      return accounts;
+    },
+    async purgeSessions(userName) {
+      await txFor(async c => {
+        const { rows } = await c.query("SELECT lookup,ciphertext FROM transient WHERE tenant=$1 AND purpose='session' AND expires>now() FOR UPDATE", [tenant]);
+        for (const row of rows) {
+          const user = JSON.parse(open(key, [tenant, "session", row.lookup], row.ciphertext));
+          if (!user.local && !user.invite && user.email?.toLowerCase() === userName.toLowerCase())
+            await c.query("DELETE FROM transient WHERE tenant=$1 AND purpose='session' AND lookup=$2", [tenant, row.lookup]);
+        }
+      });
+    },
+    async forget(purpose, token) {
+      if (typeof token !== "string") return;
+      await txFor((c) =>
+        c.query("DELETE FROM transient WHERE tenant=$1 AND purpose=$2 AND lookup=$3", [
+          tenant,
+          purpose,
+          index(key, token),
+        ]),
+      );
+    },
+    async search(tokens) {
+      const { rows } = await txFor(c => c.query(
+        "SELECT kind,id,version,ciphertext FROM records WHERE tenant=$1 AND kind=ANY($2) AND search_terms @> $3::text[] ORDER BY updated DESC,id LIMIT 50",
+        [tenant, searchable, queryTerms(key, tokens)],
+      ));
+      return rows.map(r => ({
+        kind: r.kind, id: r.id,
+        data: JSON.parse(open(keys.get(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext)),
+      }));
+    },
+    // Use inside transaction() so a decision and any resulting grant commit together.
+    async lockRecord(kind, id) {
+      const { rows: [r] } = await txFor(c => c.query(
+        "SELECT version,ciphertext FROM records WHERE tenant=$1 AND kind=$2 AND id=$3 FOR UPDATE",
+        [tenant, kind, id],
+      ));
+      if (!r) return null;
+      return { ...JSON.parse(open(keys.get(r.version), [tenant, kind, id, r.version], r.ciphertext)), id };
+    },
+    async list(kind, lookup = null) {
+      const { rows } = await txFor((c) =>
+        c.query(
+          "SELECT * FROM records WHERE tenant=$1 AND kind=$2 AND ($3::text IS NULL OR lookup=$3) ORDER BY updated DESC",
+          [tenant, kind, lookup ? index(key, lookup) : null],
+        ),
+      );
+      return rows.map((r) => ({
+        ...JSON.parse(open(keys.get(r.version), [tenant, kind, r.id, r.version], r.ciphertext)),
+        id: r.id,
+        updated: r.updated,
+      }));
+    },
+    async put(kind, data, id = randomUUID(), lookup = null) {
+      lookup ??= contact(kind, data);
+      const ciphertext = seal(key, [tenant, kind, id, v], JSON.stringify(data));
+      await txFor((c) =>
+        c.query(
+          "INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant,kind,id) DO UPDATE SET ciphertext=excluded.ciphertext,lookup=excluded.lookup,updated=now(),version=excluded.version,search_terms=excluded.search_terms",
+          [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)],
+        ),
+      );
+      log("write");
+      return id;
+    },
+  };
+}

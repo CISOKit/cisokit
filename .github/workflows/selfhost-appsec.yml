@@ -1,0 +1,87 @@
+name: Self-host review
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - name: Select the self-host source package
+        run: |
+          if test -f scripts/selfhost-release.mjs; then
+            echo "REVIEW_DIR=$(node scripts/selfhost-release.mjs)" >> "$GITHUB_ENV"
+          else
+            echo "REVIEW_DIR=." >> "$GITHUB_ENV"
+          fi
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm ci --ignore-scripts --no-audit
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: node scripts/selfhost-check.mjs --copy-report
+      - name: Lint shell scripts, container and workflow
+        working-directory: ${{ env.REVIEW_DIR }}
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f -S warning /src/scripts/preflight.sh /src/scripts/configure.sh /src/scripts/bootstrap.sh /src/selfhost/postgres.sh
+          docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" hadolint/hadolint@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569 hadolint --failure-threshold warning /src/Dockerfile
+          docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 /src/.github/workflows/selfhost-appsec.yml
+      - name: Validate infrastructure with mocked AWS plans
+        working-directory: ${{ env.REVIEW_DIR }}/deploy/aws
+        env:
+          CHECKPOINT_DISABLE: "1"
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: docker run --rm --network none -v "$PWD:/src:ro" --entrypoint semgrep semgrep/semgrep@sha256:4372a1de903521f9f10f877b6caf15d150d17e1ca592582682c8d02b77cbd4f6 scan --disable-version-check --metrics off --error --config /src/tooling/selfhost-semgrep.yml /src/selfhost /src/src
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm run typecheck
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm run test:selfhost
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm run build
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm audit --audit-level=high
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npm audit --omit=dev --audit-level=high
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: |
+          npm sbom --sbom-format cyclonedx > "$RUNNER_TEMP/cisokit.cdx.json"
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: |
+          docker compose config --quiet
+          docker compose pull postgres store
+          docker compose build --build-arg SOURCE_DIGEST="$(node scripts/source-digest.mjs)" api
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: |
+          docker run --rm --network none --read-only --pull=never \
+            -v "$RUNNER_TEMP/cisokit.cdx.json:/full.cdx.json:ro" \
+            -v "$PWD/scripts/runtime-sbom.mjs:/runtime-sbom.mjs:ro" \
+            --entrypoint node cisokit-review:local /runtime-sbom.mjs > "$RUNNER_TEMP/cisokit-runtime.cdx.json"
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: npx --no-install playwright install chromium && node scripts/selfhost-e2e.mjs
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: docker run --rm -v "$PWD:/scan:ro" ghcr.io/trufflesecurity/trufflehog@sha256:47a84bc18a0d04a165498bbbd3bacfd84176661cbc91f8e0f85467f6a771e99a filesystem /scan --no-verification --fail --no-update > /dev/null 2>&1
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: docker run --rm -v "$PWD:/scan:ro" aquasec/trivy@sha256:91bcccab7cb503127b0d792db7c652c4e556c9ff30eeb0908b6ae1980d7727ad config --severity HIGH,CRITICAL --exit-code 1 /scan/deploy/aws
+      - working-directory: ${{ env.REVIEW_DIR }}
+        run: |
+          docker image save cisokit-review:local -o "$RUNNER_TEMP/review.tar"
+          docker run --rm -v "$RUNNER_TEMP:/input:ro" aquasec/trivy@sha256:91bcccab7cb503127b0d792db7c652c4e556c9ff30eeb0908b6ae1980d7727ad image --input /input/review.tar --severity HIGH,CRITICAL --exit-code 1
+
+

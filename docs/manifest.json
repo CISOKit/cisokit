@@ -1,0 +1,142 @@
+[
+  {
+    "group": "Start here",
+    "slug": "workspace",
+    "file": "WORKSPACE.md"
+  },
+  {
+    "group": "Start here",
+    "slug": "archive-format",
+    "file": "ARCHIVE_FORMAT.md"
+  },
+  {
+    "group": "Start here",
+    "slug": "search",
+    "file": "SEARCH_AND_DOCS.md"
+  },
+  {
+    "group": "Start here",
+    "slug": "self-hosting",
+    "file": "SELF_HOSTING.md"
+  },
+  {
+    "group": "Start here",
+    "slug": "deploy",
+    "file": "../DEPLOY_WITH_CLAUDE.md"
+  },
+  {
+    "group": "Start here",
+    "slug": "getting-started",
+    "file": "guides/getting-started.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "controls-and-evidence",
+    "file": "guides/controls-and-evidence.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "policies",
+    "file": "guides/policies.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "vendors-and-risks",
+    "file": "guides/vendors-and-risks.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "written-evidence",
+    "file": "guides/written-evidence.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "first-audit-sample",
+    "file": "guides/first-audit-sample.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "audits-and-auditors",
+    "file": "guides/audits-and-auditors.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "access-and-people",
+    "file": "guides/access-and-people.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "trust-center",
+    "file": "guides/trust-center.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "integrations-and-ingest",
+    "file": "guides/integrations-and-ingest.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "glossary",
+    "file": "guides/glossary.md"
+  },
+  {
+    "group": "Operating your instance",
+    "slug": "runbook",
+    "file": "RUNBOOK.md"
+  },
+  {
+    "group": "Operating your instance",
+    "slug": "backup",
+    "file": "BACKUP_AND_DR.md"
+  },
+  {
+    "group": "Operating your instance",
+    "slug": "upgrade",
+    "file": "UPGRADE.md"
+  },
+  {
+    "group": "Operating your instance",
+    "slug": "managed-hosting",
+    "file": "MANAGED_HOSTING.md"
+  },
+  {
+    "group": "Operating your instance",
+    "slug": "terraform",
+    "file": "TERRAFORM.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "identity",
+    "file": "SSO_SETUP.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "okta-setup",
+    "file": "OKTA_SETUP.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "hardening",
+    "file": "HARDENING.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "threat-model",
+    "file": "THREAT_MODEL.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "architecture",
+    "file": "ARCHITECTURE.md"
+  },
+  {
+    "group": "Security and identity",
+    "slug": "security",
+    "file": "../SECURITY.md"
+  },
+  {
+    "group": "Using CISOKit",
+    "slug": "automated-checks",
+    "file": "guides/automated-checks.md"
+  }
+]
