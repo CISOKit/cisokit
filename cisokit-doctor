@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+set -eu
+cd "$(dirname "$0")"
+[ ! -e STOP ] || { echo "STOP file present" >&2; exit 1; }
+exec node "scripts/cisokit-doctor.mjs" "$@"

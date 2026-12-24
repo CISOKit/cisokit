@@ -24,6 +24,20 @@ export const packageFiles = [
   ".env.example",
   "Dockerfile",
   "docker-compose.yml",
+  "docker-compose.prod.yml",
+  "deploy/caddy/Caddyfile",
+  "cisokit-setup",
+  "cisokit-setup.ps1",
+  "cisokit-doctor",
+  "cisokit-doctor.ps1",
+  "cisokit-upgrade",
+  "cisokit-upgrade.ps1",
+  "cisokit-restore-drill",
+  "cisokit-restore-drill.ps1",
+  "scripts/cisokit-setup.mjs",
+  "scripts/cisokit-doctor.mjs",
+  "scripts/cisokit-upgrade.mjs",
+  "scripts/cisokit-restore-drill.mjs",
   ".dockerignore",
   "tailwind.config.ts",
   "postcss.config.js",
@@ -102,9 +116,10 @@ export const packageFiles = [
   "src/hooks/use-risk-register.d.ts",
 ];
 // Windows checkouts can contain CRLF. Ship exactly the bytes the Unix shell will run.
+export const shellWrapper = file => file.endsWith(".sh") || /^cisokit-(setup|doctor|upgrade|restore-drill)$/.test(file);
 export function packageBytes(file, root=".") {
   const bytes = readFileSync(root+"/"+file);
-  return file.endsWith(".sh") ? Buffer.from(bytes.toString("utf8").replaceAll("\r\n","\n")) : bytes;
+  return shellWrapper(file) ? Buffer.from(bytes.toString("utf8").replaceAll("\r\n","\n")) : bytes;
 }
 export function sourceDigest(root=".") {
   const hash = createHash("sha256");

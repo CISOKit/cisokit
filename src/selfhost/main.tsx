@@ -1,3 +1,4 @@
+import { InstancePosture } from "./components/InstancePosture";
 import { Chart } from "./components/Chart";
 import { TrustPublic, type Status } from "./pages/TrustPublic";
 import { EvidenceVault } from "./pages/Evidence";
@@ -701,8 +702,10 @@ export function App() {
         setError("The pack exceeds 32 MB. Split the audit into smaller scopes.");
         return;
       }
-      if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw Error();
-      saveFile(await response.blob(), "audit.json");
+      if (!response.ok || !response.headers.get("content-type")?.includes("application/zip")) throw Error();
+      const pack = await response.blob();
+      saveFile(pack, "audit-pack.zip");
+      setNotice(`Audit pack downloaded (${pack.size} bytes). Pack SHA-256: ${response.headers.get("X-Pack-SHA256") || "unavailable"}`);
     } catch {
       setError("Could not download the audit pack. Check your session and try again.");
     }
@@ -1555,6 +1558,7 @@ export function App() {
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
                 {route === "system" && (
                   <>
+                    {admin && <Surface><InstancePosture /></Surface>}
                     <Surface>
                       <h2>Storage and keys</h2>
                       <p>

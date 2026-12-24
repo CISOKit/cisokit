@@ -5,7 +5,7 @@ import { pack, unpack, verifyAttachments } from "./archive.mjs";
 import { seal, open, index, wrapper, log, redact } from "./crypto.mjs";
 import { adapter, scim, digest, hosting, hostingLink, presets, roleFor, inviteRole } from "./auth.mjs";
 import { encode, verify } from "./operator.mjs";
-import { inspectBucket } from "./bucket-checks.mjs";
+import { inspectBucket, policyEnforcesSse } from "./bucket-checks.mjs";
 import { frictions, release } from "./model.mjs";
 
 // In-memory stand-in for the repository: kind-aware, with blind-index style lookups.
@@ -466,9 +466,11 @@ it("checks the configured key, versioning and all public access blocks", async (
       },
     })
     .mockResolvedValueOnce({ Status: "Enabled" })
-    .mockResolvedValueOnce({ PublicAccessBlockConfiguration: { BlockPublicPolicy: true } });
+    .mockResolvedValueOnce({ PublicAccessBlockConfiguration: { BlockPublicPolicy: true } })
+    .mockResolvedValueOnce({});
   expect(await inspectBucket({ send }, "synthetic", "selected")).toEqual({
     encrypted: false,
+    sseEnforced: false,
     versioned: true,
     privateAccess: false,
   });
@@ -478,4 +480,14 @@ it("checks the configured key, versioning and all public access blocks", async (
 it("redacts embedded credentials, URL parameters and identifying field names", () => {
   const fields = redact({message:"failed Bearer synthetic", detail:"/callback?code=synthetic", [testAddress("user")]:42});
   expect(JSON.stringify(fields)).not.toMatch(/synthetic|example.test/);
+});
+
+it("requires both unqualified bucket encryption denies", () => {
+  const statement = (field, value) => ({ Effect: "Deny", Principal: "*", Action: "s3:PutObject", Resource: "arn:aws:s3:::synthetic/*", Condition: { StringNotEquals: { [field]: value } } });
+  const a = statement("s3:x-amz-server-side-encryption", "aws:kms");
+  const b = statement("s3:x-amz-server-side-encryption-aws-kms-key-id", "key");
+  expect(policyEnforcesSse(JSON.stringify({Statement:[a,b]}), "synthetic", "key")).toBe(true);
+  expect(policyEnforcesSse(JSON.stringify({Statement:[a]}), "synthetic", "key")).toBe(false);
+  b.Condition.Null = { "example": "false" };
+  expect(policyEnforcesSse(JSON.stringify({Statement:[a,b]}), "synthetic", "key")).toBe(false);
 });

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createSiemEmitter } from "./siem-audit.mjs";
 import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
 import pg from "pg";
 import { requireRestrictedRole } from "./database-role.mjs";
@@ -15,13 +17,18 @@ const pool = new pg.Pool(
     : { host: "postgres", database: "cisokit", user: "app", password: secret("db") },
 );
 pool.on("error", () => log("failed"));
+const auditContext = new AsyncLocalStorage();
+const auditSink = createSiemEmitter(env);
+export const auditDelivery = () => ({ failed: auditSink.failed, dropped: auditSink.dropped });
 export async function tx(work) {
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
     await c.query("SELECT set_config('app.tenant',$1,true)", [tenant]);
-    const result = await work(c);
+    const pending = [];
+    const result = await auditContext.run(pending, () => work(c));
     await c.query("COMMIT");
+    for (const event of pending) { try { auditSink.emit(event); } catch { log("failed"); } }
     return result;
   } catch (e) {
     await c.query("ROLLBACK");
@@ -262,6 +269,11 @@ export function repository(ring, txFor = tx) {
           [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)],
         ),
       );
+      if (kind === "events") {
+        const pending = auditContext.getStore();
+        if (pending) pending.push(data);
+        else { try { auditSink.emit(data); } catch { log("failed"); } }
+      }
       log("write");
       return id;
     },

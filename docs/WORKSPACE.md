@@ -41,3 +41,5 @@ Choose a task or open [Search records and guides](SEARCH_AND_DOCS.md). Press Ctr
 ## Track a risk
 
 [Risk assessment and treatment](guides/vendors-and-risks.md#track-a-risk)
+
+To verify an extracted audit pack, run `sh verify-pack.sh` on macOS or Linux, or `powershell -ExecutionPolicy Bypass -File .\verify-pack.ps1` on Windows. Compare the download SHA-256 with the recorded pack event using a separate trusted channel. Mapping receipts are kept in the receipts folder.

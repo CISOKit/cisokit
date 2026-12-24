@@ -467,7 +467,7 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matri
     await page.locator('[data-heatmap="residual"] [data-score="6"] button').first().waitFor();
     await page.getByText("Overdue treatment actions (1)").waitFor();
     await page.getByText("Compare assessed risks (1)").click();
-    await page.getByText("1 decreased · 0 unchanged · 0 increased",{exact:true}).waitFor();
+    await page.getByText("1 decreased Â· 0 unchanged Â· 0 increased",{exact:true}).waitFor();
     await page.locator("article").getByRole("link",{name:"Run regional drill"}).click();
     await page.getByRole("link",{name:"View linked risk"}).click();
     const risk=page.locator("article").filter({hasText:"Recovery exercise"});
@@ -581,3 +581,16 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matri
     await browser.close();
   }
 },120000);
+
+
+it("requires a different evidence uploader to accept a response", async () => {
+  const evidence = randomUUID(), request = randomUUID(), object = randomUUID();
+  await db.put("evidence-vault", {title:"Evidence", object, uploadedBy:"Operator"}, evidence);
+  await db.put("auditor", {title:"Review", Status:"Responded", evidenceId:evidence, objectId:object}, request);
+  await call("auditor/"+request+"/accept", {}, admin, 400);
+  await call("auditor/"+request+"/accept", {reason:"Reviewed"}, admin, 403);
+  await db.put("evidence-vault", {title:"Evidence", object, uploadedBy:"other@example.test"}, evidence);
+  await call("auditor/"+request+"/accept", {reason:"Reviewed"}, admin);
+  expect(bucket("auditor").get(request)).toMatchObject({Status:"Accepted", acceptedBy:"Operator"});
+  expect(bucket("auditor").get(request).acceptedAt).toBeTruthy();
+});

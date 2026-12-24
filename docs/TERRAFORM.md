@@ -23,7 +23,7 @@ Run `terraform -chdir=deploy/aws test` after provider initialization. The eight 
 
 The mock runs check selected configuration and input guards. They cannot establish whether provisioning succeeds in a real account. Treat the operator's first plan in a new account as the first real test, and use [First account checks](#first-account-checks) and [First plan in a new account](#first-plan-in-a-new-account) before enabling the service.
 
-The module has 68 resource blocks. The four backup policy attachments share one block. A new network adds 19 resources. Each optional subscription or vault lock adds one. Review every deletion, replacement and unexpected public endpoint.
+The module has 70 resource blocks. The four backup policy attachments share one block. A new network adds 19 resources. Each optional subscription or vault lock adds one. Review every deletion, replacement and unexpected public endpoint.
 
 ### Walk the network before ordering capacity
 
@@ -205,3 +205,5 @@ These read-only checks are for the operator in the intended account and region. 
 | Key policy rejects a principal | `aws iam get-role --role-name ROLE_NAME` | Verify the role exists and the account and role path match. |
 | Database version is unavailable | `aws rds describe-db-engine-versions --engine postgres` | Select an available version and repeat the compatibility test. |
 | Certificate remains pending | `aws acm describe-certificate --certificate-arn CERTIFICATE_ARN` | Ask the DNS owner to verify validation records. Wait for issued status. |
+
+Evidence objects use a separate rotating KMS key. The bucket policy requires explicit SSE-KMS headers naming that key. Existing objects can remain encrypted under the earlier data key; an operator should inventory their encryption keys and plan a copy-in-place re-encryption, preserving versions and validating recovery before removing old-key access. The operator must also test an AWS Backup restore into the original bucket, because its compatibility with the enforcement policy has not been verified.

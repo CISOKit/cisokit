@@ -104,7 +104,7 @@ resource "aws_cloudwatch_event_rule" "key_changes" {
     detail = {
       eventName = ["PutKeyPolicy", "DisableKey", "ScheduleKeyDeletion", "DisableKeyRotation"]
       requestParameters = {
-        keyId = [aws_kms_key.data.arn, aws_kms_key.backup.arn, aws_kms_key.data.key_id, aws_kms_key.backup.key_id]
+        keyId = [aws_kms_key.data.arn, aws_kms_key.backup.arn, aws_kms_key.evidence.arn, aws_kms_key.data.key_id, aws_kms_key.backup.key_id, aws_kms_key.evidence.key_id]
       }
     }
   })

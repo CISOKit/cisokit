@@ -1,6 +1,7 @@
 import { auditPeriodCoverage } from "@/lib/audit-period-coverage";
 import { AuditorPacketButton } from "@/components/audit/AuditorPacketButton";
 import { useEffect, useState } from "react";
+import { api } from "../api";
 import { choices } from "../../../selfhost/model.mjs";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
@@ -50,7 +51,51 @@ function PeriodReport({ audit, data, eligible }: {
   </section>;
 }
 
+type Comparison = { summary: Record<string, number>; priorAudit: Row; rows: {controlId:string; controlTitle:string; framework:string; priorStatus:string; currentStatus:string; delta:string; openRequests:{id:string; title:string}[]; priorAcceptedEvidence:{requestId:string; filename:string; capturedAt:string; owner:string; sha256:string}[]}[] };
+type CollectionPlaybook = {id:string; auditId:string; controlId:string; title:string; sourceSystem:string; owner:string; cadence:string; steps:string[]; cliSnippet:string; expectedFormat:string; revision:number; author?:string};
+function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]; writable:boolean}) {
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [playbooks, setPlaybooks] = useState<CollectionPlaybook[]>([]);
+  const [message, setMessage] = useState("");
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let active = true;
+    if (audit.prior_audit_id) api<Comparison>("audits/" + encodeURIComponent(audit.id) + "/yoy").then(r => {if (active) setComparison(r);}, () => {if (active) setMessage("Comparison unavailable.");});
+    api<CollectionPlaybook[]>("collection-playbooks").then(r => {if (active) setPlaybooks(r.filter(p => p.auditId === audit.id));}, () => {if (active) setMessage("Collection playbooks unavailable.");});
+    return () => {active = false;};
+  }, [audit.id, audit.prior_audit_id, version]);
+  return <section className="grid gap-3" aria-label="Year-over-year comparison">
+    <h4>Year-over-Year Comparison</h4>
+    {!audit.prior_audit_id && <p>Edit this audit to link a prior audit period.</p>}
+    {comparison && <><p>Compared with {comparison.priorAudit.title}</p>
+      <div className="flex flex-wrap gap-2">{(["Regressed","Improved","Unchanged","New","Removed"] as const).map(label => <StatusChip key={label} label={`${label}: ${comparison.summary[label.toLowerCase()] || 0}`} tone={{Regressed:"danger",Improved:"success",Unchanged:"neutral",New:"info",Removed:"neutral"}[label] as "danger" | "success" | "neutral" | "info"}/>)}</div>
+      {[...comparison.rows].sort((a,b) => Number(b.delta === "Regressed") - Number(a.delta === "Regressed")).map(row => <article key={row.controlId} className="rounded border p-3">
+        <strong>{row.controlTitle}</strong> {row.framework} <StatusChip label={row.delta}/>
+        <p>{row.priorStatus || "Not in prior audit"} to {row.currentStatus || "Not in current audit"}</p>
+        {row.openRequests.map(request => <p key={request.id}>Open request: {request.title}</p>)}
+        <h5>Prior accepted evidence</h5>
+        {row.priorAcceptedEvidence.length ? <ul>{row.priorAcceptedEvidence.map(file => <li key={file.requestId}><a href={`/api/auditor/${encodeURIComponent(file.requestId)}/file`}>{file.filename}</a><dl><dt>Captured</dt><dd>{file.capturedAt ? new Date(file.capturedAt).toLocaleDateString() : "Unknown"}</dd><dt>Owner</dt><dd>{file.owner || "Unknown"}</dd><dt>SHA-256</dt><dd><code title={file.sha256}>{file.sha256.slice(0,12)}</code> <button type="button" aria-label={`Copy SHA-256 for ${file.filename}`} onClick={() => void navigator.clipboard.writeText(file.sha256)}>Copy</button></dd></dl></li>)}</ul> : <p>No accepted evidence recorded.</p>}
+      </article>)}
+    </>}
+    <h4>Collection playbooks</h4>
+    {playbooks.map(p => <article key={p.id} className="rounded border p-3"><strong>{p.title}</strong> (revision {p.revision})
+      <p>{p.sourceSystem} | {p.owner} | {p.cadence} | {p.expectedFormat}</p><ol>{p.steps.map((step,i) => <li key={i}>{step}</li>)}</ol>
+      {p.cliSnippet && <><p>Review before running. Author: {p.author || "Unknown"}. Revision: {p.revision}.</p><pre className="overflow-x-auto rounded bg-muted p-3 font-mono">{p.cliSnippet}</pre><button type="button" aria-label={"Copy CLI snippet for " + p.title} onClick={() => navigator.clipboard.writeText(p.cliSnippet).then(() => setMessage("Snippet copied."), () => setMessage("Could not copy snippet."))}>Copy CLI snippet</button></>}
+    </article>)}
+    {writable && audit.prior_audit_id && <button type="button" onClick={() => api<{created:number;skipped:number}>("audits/" + encodeURIComponent(audit.id) + "/carry-forward-playbooks", {}).then(r => {setMessage(`Carried forward ${r.created}; skipped ${r.skipped}.`); setVersion(v => v + 1);}, () => setMessage("Could not carry forward playbooks."))}>{`Copy playbooks from ${comparison?.priorAudit.title || "prior audit"}`}</button>}
+    {writable && <details><summary>Add collection playbook</summary><form onSubmit={e => {e.preventDefault(); const form = new FormData(e.currentTarget); const value = (key:string) => String(form.get(key) || ""); api("collection-playbooks", {auditId:audit.id, controlId:value("controlId"), title:value("title"), sourceSystem:value("sourceSystem"), owner:value("owner"), cadence:value("cadence"), expectedFormat:value("expectedFormat"), cliSnippet:value("cliSnippet"), steps:value("steps").split("\n").map(s => s.trim()).filter(Boolean)}).then(() => {setMessage("Playbook saved."); setVersion(v => v + 1);}, () => setMessage("Could not save playbook."));}}>
+      <label>Title<input name="title" required/></label><label>Control<select name="controlId" defaultValue={audit.Control} required>{controls.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+      {[["sourceSystem","Source system"],["owner","Owner"],["expectedFormat","Expected format"]].map(([name,label]) => <label key={name}>{label}<input name={name}/></label>)}
+      <label>Cadence<select name="cadence"><option value="">Select cadence</option>{choices.Frequency.map(f => <option key={f}>{f}</option>)}</select></label>
+      <label>Steps, one per line<textarea name="steps"/></label><label>CLI snippet<textarea name="cliSnippet"/></label><button type="submit">Save playbook</button>
+    </form></details>}
+    {message && <p role={/^(Could not|Comparison unavailable|Collection playbooks unavailable)/.test(message) ? "alert" : "status"}>{message}</p>}
+  </section>;
+}
+
 export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<string,Row[]>;action?:(path:string,body:unknown,done:string,reload?:boolean)=>void;downloadPack:React.MouseEventHandler<HTMLAnchorElement>}) {
+  const [acceptError, setAcceptError] = useState("");
+  const [acceptNotice, setAcceptNotice] = useState("");
   const preview = audit.preview as unknown as (Problem & {ready:boolean; population:{id:string;title:string;version:number;form:string}[]; excluded?:{id:string;reason:string}[]; requestPopulation?:{id:string;title:string}[]}) | undefined;
   const draw = audit.draw as unknown as {seed:string; selected:string[]; population:number; mode?:string} | undefined;
   const scope = (r:Row)=>r.Control===audit.Control;
@@ -60,7 +105,10 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
   const requests = (data.auditor||[]).filter(r=>r.Audit===audit.id && r.Status==="Open");
   const control = (data.controls||[]).find(c=>c.id===audit.Control);
   const exceptions = (data.exceptions||[]).filter(e=>scope(e)&&e.State==="Approved"&&Date.parse(e.Expires)+86400000>Date.now());
-  return <Surface><h4>Audit readiness</h4>
+  return <Surface><h3>Audit readiness</h3>
+    {action && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded").map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
+    {acceptError && <p role="alert">{acceptError}</p>}{acceptNotice && <p role="status">{acceptNotice}</p>}
+    <ComparisonPanel audit={audit} controls={data.controls || []} writable={!!action}/>
     <PeriodReport audit={audit} data={data} eligible={preview?.population ?? []}/>
     {preview && (preview.ready ? <>
       <StatusChip label="Ready to sample"/>
@@ -71,26 +119,26 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
     {!!preview?.requestPopulation?.length && <section>
       <p>Request missing files from the control owner. The auditor will receive only the selected mapping receipts. Evidence is still missing.</p>
       <ul>{preview.requestPopulation.map(r=><li key={r.id}>{r.title}</li>)}</ul>
-      {action && <button onClick={()=>action("audits/"+audit.id+"/sample",{mode:"requests"},"Missing file requests added to the Auditor Portal.")}>Sample requests for missing files</button>}
+      {action && <button type="button" onClick={()=>action("audits/"+audit.id+"/sample",{mode:"requests"},"Missing file requests added to the Auditor Portal.")}>Sample requests for missing files</button>}
     </section>}
     {draw && Array.isArray(draw.selected) && <details><summary>Recorded sample of {draw.selected.length} from {draw.population} {draw.mode==="requests"?(draw.population===1?"mapping receipt":"mapping receipts"):(draw.population===1?"evidence item":"evidence items")}</summary>
       <p>Selection seed <code>{draw.seed}</code></p>
-      <ol>{draw.selected.map(id=><li key={id}>{data["evidence-vault"]?.find(file=>file.id===id)?.title}</li>)}</ol>
+      <ol>{draw.selected.map(id=><li key={id}>{data[draw.mode === "requests" ? "evidence-mapping" : "evidence-vault"]?.find(file=>file.id===id)?.title || "Earlier version (" + id.slice(0,8) + ")"}</li>)}</ol>
     </details>}
-    <p>{requests.length} open requests · Control test: {control?.["Test result"] || "Not run"} · {exceptions.length} active exceptions</p>
-    <p>{audit["Period end"] ? expiring.length+" files expire during the period" : "Set both period dates to check file expiry."}</p>
+    <p>{requests.length} open {requests.length === 1 ? "request" : "requests"} · Control test: {control?.["Test result"] || "Not run"} · {exceptions.length} active exceptions</p>
+    <p>{audit["Period end"] ? expiring.length+(expiring.length === 1 ? " file expires during the period" : " files expire during the period") : "Set both period dates to check file expiry."}</p>
     {action && (
       <>
-        <button disabled={!preview?.ready} title={audit.guidance}
+        <button type="button" disabled={!preview?.ready} title={audit.guidance}
           onClick={() =>
             action("audits/" + audit.id + "/sample", {mode:"files"}, "Sample added to the Auditor Portal.")
           }
         >
           Draw a reproducible sample
         </button>
-        <a href={"/api/pack/" + audit.id} onClick={downloadPack}>Download audit pack</a>
+        <a href={"/api/pack/" + audit.id + "?format=zip"} onClick={downloadPack}>Download audit pack</a>
         {audit["Auditor email"] && (
-          <button
+          <button type="button"
             onClick={() =>
               action(
                 "invite",
@@ -111,6 +159,7 @@ export function AuditList({ rows, onSave, ...props }: Omit<React.ComponentProps<
   rows: Row[]; onSave?: SaveRecord;
 }) {
   const [edit, setEdit] = useState<Row>();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const create = () => setEdit({});
   const controls = props.data.controls ?? props.data.Control ?? [];
   return <section className="min-w-0 space-y-4">
@@ -123,12 +172,12 @@ export function AuditList({ rows, onSave, ...props }: Omit<React.ComponentProps<
         (audit.preview as unknown as {ready?: boolean})?.ready ? "Ready to sample" : "In preparation")}
       searchText={audit => [audit.Scope, audit["Auditor email"]].join(" ")}
       empty={onSave && <EmptyState message="Define a review period to prepare your first audit." action="New audit" onAction={create}/>}
-      renderTitle={audit => <details id={audit.id}>
+      renderTitle={audit => <details id={audit.id} onToggle={event => setOpen(current => ({...current, [audit.id]:event.currentTarget.open}))}>
         <summary className="cursor-pointer font-medium">{audit.title}</summary>
         <p>{audit.Scope}</p>
         <p>{[audit["Auditor email"], audit.Frequency].filter(Boolean).join(" · ")}</p>
         <p>{audit["Period start"] || "Start pending"} to {audit["Period end"] || "End pending"}</p>
-        <Audits audit={audit} {...props}/>
+        {open[audit.id] && <Audits audit={audit} {...props}/>}
       </details>}
       actions={onSave && (row => <button type="button" onClick={() => setEdit(row)}>Edit</button>)}/>
     {edit && onSave && <RecordSheet title={edit.id ? "Edit audit" : "New audit"} onClose={() => setEdit(undefined)} onSave={onSave}>
@@ -140,6 +189,7 @@ export function AuditList({ rows, onSave, ...props }: Omit<React.ComponentProps<
         <option value="">Select a control</option>
         {controls.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
       </select></label>
+      <label>Prior audit<select name="prior_audit_id" defaultValue={edit.prior_audit_id || ""}><option value="">No prior audit</option>{rows.filter(a => a.id !== edit.id).map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
       <label>Frequency<select name="Frequency" defaultValue={edit.Frequency}>
         <option value="">Select frequency</option>
         {choices.Frequency.map(f => <option key={f}>{f}</option>)}

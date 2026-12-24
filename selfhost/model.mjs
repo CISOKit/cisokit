@@ -34,7 +34,7 @@ export const sections = {
     "Mitigating controls",
   ],
   actions: ["Remediation", "Owner", "Due date", "Status"],
-  audits: ["Audit Manager", "Auditor email", "Scope", "Control", "Frequency", "Due date", "Period start", "Period end"],
+  audits: ["Audit Manager", "Auditor email", "Scope", "Control", "Frequency", "Due date", "Period start", "Period end", "prior_audit_id"],
   auditor: [
     "Auditor Portal",
     "Auditor email",
@@ -55,7 +55,7 @@ export const sections = {
   integrations: ["Integrations", "Owner", "System", "Review date"],
 };
 // Records the worker and API write that people read but never edit through the generic form.
-export const derived = ["evidence-versions", "snapshot", "observations", "control-tests", "acknowledgements", "events"];
+export const derived = ["evidence-versions", "snapshot", "observations", "control-tests", "acknowledgements", "events", "collection-playbooks"];
 // Kinds an editor may not change. Admins only.
 export const adminKinds = ["audits", "auditor", "trust", "trust-requests", "integrations"];
 export { presets as providers, requiredConfig } from "./sso-presets.mjs";

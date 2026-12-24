@@ -1,0 +1,23 @@
+{
+  admin 127.0.0.1:2019
+  http_port 8080
+  https_port 8443
+}
+
+{$PUBLIC_DOMAIN:localhost} {
+  {$CADDY_TLS_DIRECTIVE}
+  header {
+    defer
+    Strict-Transport-Security "max-age=63072000"
+    Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "no-referrer"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    X-Frame-Options "DENY"
+    Cross-Origin-Opener-Policy "same-origin"
+    -Server
+  }
+  reverse_proxy web:8080 {
+    header_up X-Forwarded-For {remote_host}
+  }
+}

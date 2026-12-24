@@ -1,5 +1,5 @@
 # CISOKit Self-Hosted Edition
-Source-available under PolyForm Shield 1.0.0: free forever to self-host for your own internal security program; you just cannot resell it as a competing SaaS.
+Source-available under PolyForm Shield 1.0.0: free to self-host for your own internal security program, with restrictions against offering a competing product or service.
 
 CISOKit brings **22 built-in compliance frameworks plus Essentials** into one workspace. Search the **Framework Picker** for SOC 2 and ISO 27001, then open the **unified crosswalk** or filter it to one framework. Live **Satisfies N frameworks** badges show where a single control does double duty.
 
@@ -272,3 +272,18 @@ Required notices and third-party attributions are in [NOTICE](NOTICE) and [THIRD
 CISOKit helps you prepare for audits and organize evidence. It does not provide legal advice or an accredited audit.
 
 Outside code contributions are paused for now. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Enterprise lifecycle
+
+Use the lifecycle tools from the repository root. Supply credentials through the protected operator environment and review each command's help before use.
+
+- `./cisokit-setup` prepares instance configuration.
+- `./cisokit-doctor` checks configuration and instance readiness.
+- `./cisokit-upgrade --to v1.2.3 --dry-run` prints the upgrade plan. Execution is disabled in this release.
+- `./cisokit-restore-drill` decrypts and integrity-checks a backup. For a full restore use `scripts/restore-local.ps1`.
+
+The operator controls upgrades and production deployment. Check the scripts for supported options and exit status. For production, combine `docker-compose.yml` with `docker-compose.prod.yml` and set `PUBLIC_DOMAIN` to the public hostname. Caddy obtains a public certificate automatically; set `CADDY_TLS_DIRECTIVE` to `tls internal` for an internal enterprise certificate authority. Trust that authority on client devices. Provide DNS and network access before starting the proxy.
+
+Set `SIEM_AUDIT_STDOUT=on` to stream structured JSON audit events to container stdout. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET`; protect the secret in the operator environment. In System, administrators can use Instance Security & Lockdown to review readiness and remediation steps.
+
+On Windows, use `Unblock-File .\cisokit-doctor.ps1` if the download is blocked, then run `powershell -ExecutionPolicy Bypass -File .\cisokit-doctor.ps1`.

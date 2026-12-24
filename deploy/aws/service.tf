@@ -43,7 +43,7 @@ data "aws_region" "current" {}
 locals {
   trust         = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ecs-tasks.amazonaws.com" } }] })
   sample_mode   = "off"
-  common        = { SAMPLE_WORKSPACE = local.sample_mode, TENANT_ID = var.tenant_id, KMS_KEY_ID = aws_kms_key.data.arn, EVIDENCE_BUCKET = aws_s3_bucket.evidence.id, AWS_REGION = data.aws_region.current.name }
+  common        = { SAMPLE_WORKSPACE = local.sample_mode, TENANT_ID = var.tenant_id, KMS_KEY_ID = aws_kms_key.data.arn, EVIDENCE_KMS_KEY_ID = aws_kms_key.evidence.arn, EVIDENCE_BUCKET = aws_s3_bucket.evidence.id, AWS_REGION = data.aws_region.current.name }
   google_bridge = lookup(var.identity, "SSO_PROVIDER", "") == "google_workspace" && contains(keys(var.identity), "SCIM_SOURCE_CIDRS")
   secret_names  = concat(["DATABASE_URL", "ADMIN_HASH"], lookup(var.identity, "SSO_PROTOCOL", "") == "oidc" ? ["OIDC_CLIENT_SECRET"] : [], lookup(var.identity, "SSO_PROTOCOL", "") == "saml" ? ["SAML_CERT"] : [], contains(["okta", "entra_id"], lookup(var.identity, "SSO_PROVIDER", "")) || local.google_bridge ? ["SCIM_TOKEN_HASH"] : [])
 }
@@ -72,19 +72,17 @@ resource "aws_iam_role_policy" "data" {
       StringEquals = { "kms:EncryptionContext:tenant" = var.tenant_id, "kms:EncryptionContext:purpose" = "cisokit-data" }
       StringLike   = { "kms:EncryptionContext:version" = "?*" }
     } },
-    { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = aws_kms_key.data.arn, Condition = {
+    { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = aws_kms_key.evidence.arn, Condition = {
+      StringEquals = { "kms:ViaService" = "s3.${data.aws_region.current.name}.amazonaws.com" }
+      StringLike   = { "kms:EncryptionContext:aws:s3:arn" = "${aws_s3_bucket.evidence.arn}/${var.tenant_id}/*" }
+    } },
+    # Existing objects may still use the previous key and object-level context.
+    { Effect = "Allow", Action = "kms:Decrypt", Resource = aws_kms_key.data.arn, Condition = {
       StringEquals = { "kms:ViaService" = "s3.${data.aws_region.current.name}.amazonaws.com" }
       StringLike   = { "kms:EncryptionContext:aws:s3:arn" = "${aws_s3_bucket.evidence.arn}/${var.tenant_id}/*" }
     } },
     { Effect = "Deny", Action = "s3:*", Resource = [aws_s3_bucket.evidence.arn, "${aws_s3_bucket.evidence.arn}/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } },
-    # Normal uploads omit both headers and inherit the bucket default. Prevent overrides.
-    { Effect = "Deny", Action = "s3:PutObject", Resource = "${aws_s3_bucket.evidence.arn}/*", Condition = {
-      Null = { "s3:x-amz-server-side-encryption" = "false" }
-    } },
-    { Effect = "Deny", Action = "s3:PutObject", Resource = "${aws_s3_bucket.evidence.arn}/*", Condition = {
-      Null = { "s3:x-amz-server-side-encryption-customer-algorithm" = "false" }
-    } },
-    { Effect = "Allow", Action = ["s3:ListBucket", "s3:GetEncryptionConfiguration", "s3:GetBucketVersioning", "s3:GetBucketPublicAccessBlock"], Resource = aws_s3_bucket.evidence.arn },
+    { Effect = "Allow", Action = ["s3:ListBucket", "s3:GetEncryptionConfiguration", "s3:GetBucketVersioning", "s3:GetBucketPublicAccessBlock", "s3:GetBucketPolicy"], Resource = aws_s3_bucket.evidence.arn },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${aws_s3_bucket.evidence.arn}/${var.tenant_id}/*" },
     { Effect = "Allow", Resource = "*", Action = [
       "cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus", "iam:GetAccountSummary", "iam:GetCredentialReport",
@@ -93,7 +91,7 @@ resource "aws_iam_role_policy" "data" {
       "ec2:GetEbsEncryptionByDefault", "ec2:DescribeSecurityGroups", "guardduty:ListDetectors",
       "guardduty:GetDetector", "rds:DescribeDBInstances"
     ] },
-    { Effect = "Allow", Action = ["kms:GetKeyRotationStatus", "kms:DescribeKey"], Resource = aws_kms_key.data.arn }
+    { Effect = "Allow", Action = ["kms:GetKeyRotationStatus", "kms:DescribeKey"], Resource = [aws_kms_key.data.arn, aws_kms_key.evidence.arn] }
   ] })
 }
 resource "aws_ecs_task_definition" "review" {
@@ -199,7 +197,7 @@ resource "aws_iam_role_policy_attachment" "backup" {
 resource "aws_iam_role_policy" "backup_keys" {
   role = aws_iam_role.backup.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"], Resource = [aws_kms_key.data.arn, aws_kms_key.backup.arn] }
+    { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"], Resource = [aws_kms_key.data.arn, aws_kms_key.backup.arn, aws_kms_key.evidence.arn] }
   ] })
 }
 variable "backup_retention_days" {

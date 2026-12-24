@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { classify } from "./copy-addresses.mjs";
-import { packageFiles, packageBytes } from "./source-digest.mjs";
+import { packageFiles, packageBytes, shellWrapper } from "./source-digest.mjs";
 import {
   readFileSync,
   mkdirSync,
@@ -24,7 +24,7 @@ if (existsSync(out)) {
 function copy(file, target = file) {
   const dest = join(out, target);
   mkdirSync(dirname(dest), { recursive: true });
-  if (file.endsWith(".sh")) writeFileSync(dest, packageBytes(file), {flag:"wx",mode:0o755});
+  if (shellWrapper(file)) writeFileSync(dest, packageBytes(file), {flag:"wx",mode:0o755});
   else cpSync(file, dest, { errorOnExist: true, force: false });
 }
 const excludedPrefixes = ["docs/claude-design", "docs/design", "docs/xai-reviews", "docs/ollama-drafts",

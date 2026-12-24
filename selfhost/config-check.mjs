@@ -16,6 +16,7 @@ export function checkConfig(env, selection) {
   const provider = env.SSO_PROVIDER || "local";
   const protocol = provider === "local" ? null : env.SSO_PROTOCOL;
   const missing = requiredConfig(provider, protocol, env.SSO_JIT === "true").filter(k=>!env[k]?.trim());
+  if (env.EVIDENCE_BUCKET && !env.EVIDENCE_KMS_KEY_ID?.trim()) missing.push("EVIDENCE_KMS_KEY_ID");
   if (scimProviders.includes(provider) && env.SCIM_TOKEN_HASH && !scimConfigured(env)) missing.push("SCIM_TOKEN_HASH");
   if (scimProviders.includes(provider) && (env.SCIM_TOKEN_HASH || env.SCIM_SOURCE_CIDRS)) {
     try {

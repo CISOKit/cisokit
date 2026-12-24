@@ -35,7 +35,7 @@ jobs:
       - name: Lint shell scripts, container and workflow
         working-directory: ${{ env.REVIEW_DIR }}
         run: |
-          docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f -S warning /src/scripts/preflight.sh /src/scripts/configure.sh /src/scripts/bootstrap.sh /src/selfhost/postgres.sh
+          docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f -S warning /src/cisokit-setup /src/cisokit-doctor /src/cisokit-upgrade /src/cisokit-restore-drill /src/scripts/preflight.sh /src/scripts/configure.sh /src/scripts/bootstrap.sh /src/selfhost/postgres.sh
           docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" hadolint/hadolint@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569 hadolint --failure-threshold warning /src/Dockerfile
           docker run --rm --network none --read-only --cap-drop ALL -v "$PWD:/src:ro" rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 /src/.github/workflows/selfhost-appsec.yml
       - name: Validate infrastructure with mocked AWS plans

@@ -90,6 +90,12 @@ resource "aws_kms_key" "data" {
   deletion_window_in_days = 30
   lifecycle { prevent_destroy = true }
 }
+resource "aws_kms_key" "evidence" {
+  description             = "CISOKit evidence objects"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  lifecycle { prevent_destroy = true }
+}
 resource "aws_kms_key" "backup" {
   description             = "CISOKit recovery"
   enable_key_rotation     = true
@@ -118,13 +124,23 @@ resource "aws_s3_bucket_versioning" "evidence" {
 resource "aws_s3_bucket_server_side_encryption_configuration" "evidence" {
   bucket = aws_s3_bucket.evidence.id
   rule {
-    # The runtime KMS grant requires the tenant object ARN in the encryption context.
     bucket_key_enabled = false
     apply_server_side_encryption_by_default {
       sse_algorithm     = "aws:kms"
-      kms_master_key_id = aws_kms_key.data.arn
+      kms_master_key_id = aws_kms_key.evidence.arn
     }
   }
+}
+locals {
+  evidence_policy_statements = [
+    { Sid = "DenyIncorrectEncryption", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "${aws_s3_bucket.evidence.arn}/*", Condition = { StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" } } },
+    { Sid = "DenyIncorrectKey", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "${aws_s3_bucket.evidence.arn}/*", Condition = { StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = aws_kms_key.evidence.arn } } },
+    { Sid = "DenyInsecureTransport", Effect = "Deny", Principal = "*", Action = "s3:*", Resource = [aws_s3_bucket.evidence.arn, "${aws_s3_bucket.evidence.arn}/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } }
+  ]
+}
+resource "aws_s3_bucket_policy" "evidence" {
+  bucket = aws_s3_bucket.evidence.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.evidence_policy_statements })
 }
 resource "aws_secretsmanager_secret" "config" {
   name       = "${var.name}/runtime"

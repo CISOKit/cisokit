@@ -29,8 +29,20 @@ run "existing_network_before_migration" {
     error_message = "Evidence needs versioning and per-object KMS encryption context."
   }
   assert {
+    condition     = aws_kms_key.evidence.enable_key_rotation
+    error_message = "Evidence key rotation must be enabled."
+  }
+  assert {
     condition     = one([for rule in aws_wafv2_web_acl.edge.rule : rule.statement[0].rate_based_statement[0].limit if rule.name == "sign-in-rate"]) == 300
     error_message = "The shared office sign-in limit must reach the scoped WAF rule."
+  }
+  assert {
+    condition = alltrue([
+      local.evidence_policy_statements[0].Sid == "DenyIncorrectEncryption" && local.evidence_policy_statements[0].Effect == "Deny" && local.evidence_policy_statements[0].Condition.StringNotEquals["s3:x-amz-server-side-encryption"] == "aws:kms",
+      local.evidence_policy_statements[1].Sid == "DenyIncorrectKey" && local.evidence_policy_statements[1].Effect == "Deny" && contains(keys(local.evidence_policy_statements[1].Condition.StringNotEquals), "s3:x-amz-server-side-encryption-aws-kms-key-id"),
+      local.evidence_policy_statements[2].Sid == "DenyInsecureTransport" && local.evidence_policy_statements[2].Effect == "Deny" && local.evidence_policy_statements[2].Condition.Bool["aws:SecureTransport"] == "false"
+    ])
+    error_message = "Evidence writes require the designated KMS key and secure transport."
   }
   command = plan
   assert {

@@ -49,6 +49,7 @@ function eligibleFiles(audit, vault, links, history) {
   const excluded = [], population = [], files = [];
   const mapped = new Set(links.filter(l => l.Control === audit.Control && l.source!=="replay").map(l => l.Evidence));
   for (const file of vault) {
+    if (file.supersededBy) continue;
     if (file.source==="replay" || !!file.practice !== !!audit.practice) continue;
     if (file.Control !== audit.Control && !mapped.has(file.id)) continue;
     const chosen = atPeriodEnd(file, history, audit["Period end"]);
@@ -101,4 +102,46 @@ export async function populationReader(store) {
   const links = await store.list("evidence-mapping");
   const history = await store.list("history");
   return audit => explainPopulation(audit, vault, links, history);
+}
+
+// Audit links are resolved only against the current tenant's records.
+export function validPriorAudit(id, priorId, audits) {
+  const seen = new Set([id]);
+  while (priorId) {
+    if (seen.has(priorId)) return false;
+    seen.add(priorId);
+    const prior = audits.find(a => a.id === priorId);
+    if (!prior) return false;
+    priorId = prior.prior_audit_id || prior.priorAuditId;
+  }
+  return true;
+}
+
+export function yearOverYear(current, prior, controls, requests, evidence, history = []) {
+  const relevant = audit => requests.filter(r => r.Audit === audit.id);
+  const controlId = (request, audit) => request.Control || audit.Control;
+  const currentRequests = relevant(current), priorRequests = relevant(prior);
+  const ids = new Set([...currentRequests.map(r => controlId(r,current)), ...priorRequests.map(r => controlId(r,prior)), current.Control, prior.Control].filter(Boolean));
+  const rank = status => ({open:0, pending:0, rejected:0, submitted:1, answered:1, responded:1, approved:2, accepted:2})[(status || '').toLowerCase()] ?? 0;
+  const statusFor = (audit, rows, id) => {
+    const matching = rows.filter(r => controlId(r,audit) === id);
+    if (matching.length) return matching.reduce((a,b) => rank(a.Status) <= rank(b.Status) ? a : b).Status || 'Open';
+    return audit.Control === id ? (audit.Status || 'Open') : null;
+  };
+  const rows = [...ids].map(id => {
+    const oldStatus = statusFor(prior, priorRequests, id), newStatus = statusFor(current, currentRequests, id);
+    const delta = !oldStatus ? 'New' : !newStatus ? 'Removed' : rank(newStatus) > rank(oldStatus) ? 'Improved' : rank(newStatus) < rank(oldStatus) ? 'Regressed' : 'Unchanged';
+    const control = controls.find(c => c.id === id);
+    const accepted = priorRequests.filter(r => controlId(r,prior) === id && /^(approved|accepted)$/i.test(r.Status || '') && r.evidenceId);
+    const priorAcceptedEvidence = accepted.flatMap(r => {
+      const file = [...evidence, ...history.filter(h => h.kind === "evidence-vault").map(h => h.previous)].find(f => f?.id === r.evidenceId && f.object === r.objectId);
+      if (!file || !r.objectId) return [];
+      return [{requestId:r.id, filename:file.title, capturedAt:file.uploadedAt || file.updated, owner:file.Owner || '', sha256:r.evidenceDigest || file.digest || ''}];
+    });
+    return {controlId:id, controlTitle:control?.title || id, framework:control?.Framework || control?.framework || '', priorStatus:oldStatus, currentStatus:newStatus, delta, priorAcceptedEvidence, openRequests:currentRequests.filter(r => controlId(r,current) === id && /^(open|pending)$/i.test(r.Status || 'Open')).map(r => ({id:r.id,title:r['Evidence request'] || r.title}))};
+  });
+  const summary = {improved:0, regressed:0, unchanged:0, new:0, removed:0};
+  for (const row of rows) summary[row.delta.toLowerCase()]++;
+  const auditView = a => ({id:a.id, title:a.title, "Period start":a["Period start"], "Period end":a["Period end"], Control:a.Control});
+  return {currentAudit:auditView(current), priorAudit:auditView(prior), summary, rows};
 }

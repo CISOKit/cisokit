@@ -17,7 +17,7 @@ app.use((req, res, next) => {
   });
   if (!/^\/(api|scim|sso)(\/|$)/.test(req.url)) return next();
   // Only the private AWS web task behind the append-mode ALB trusts its last hop.
-  const source = process.env.TRUST_ALB === "true"
+  const source = (process.env.TRUST_PROXY === "true" || process.env.TRUST_ALB === "true")
     ? req.headers["x-forwarded-for"]?.split(",").at(-1).trim() || "unknown"
     : req.socket.remoteAddress;
   const upstream = request(

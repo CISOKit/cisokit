@@ -99,7 +99,7 @@ For a scripted check, run the following in PowerShell or use `sh scripts/bootstr
 
 Expected: `AWS module validated. No AWS resources changed.` It then runs the eight mocked plan tests in `deploy/aws/review.tftest.hcl` and prints the plan, migrate and apply commands for your operator. The tests cover an existing network before migration, a new network after migration, origin validation in a public zone, a missing certificate and zone, the disabled AWS sample workspace, missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. They use no credentials and no account.
 
-The module has 68 resource blocks. Mock tests check zero optional network resources for an existing network and 19 for a new network. Mocked plans cannot catch account-specific problems such as certificate status, service quotas or a missing zone. No plan or apply against a real account has been run as part of this release's review, so the first plan in a new account is the operator's first real test of the module. Work through the [first plan checklist](docs/TERRAFORM.md#before-your-first-plan) before it.
+The module has 70 resource blocks. Mock tests check zero optional network resources for an existing network and 19 for a new network. Mocked plans cannot catch account-specific problems such as certificate status, service quotas or a missing zone. No plan or apply against a real account has been run as part of this release's review, so the first plan in a new account is the operator's first real test of the module. Work through the [first plan checklist](docs/TERRAFORM.md#before-your-first-plan) before it.
 
 The operator starts with `enable_service=false`, provisions the database roles and schema, fills `runtime_secret` in Secrets Manager and publishes to `repository_url`. Set `image` to the reviewed digest reference and apply the updated disabled plan. Run a reviewed revision of the `migrate_task` family in `cluster` using `private_subnets` and `app_security_group`. Only after exit zero should the operator enable the service. Check both targets before routing traffic to `load_balancer_dns` and verify alerts through `alert_topic`. [Terraform](docs/TERRAFORM.md) lists every input and check.
 
@@ -118,3 +118,9 @@ Run from the repository root in Bash or Zsh. Get the tree with `git clone` on th
 In step 2, substitute local, okta or entra_id, and saml for SAML. Set SSO_JIT explicitly for Google Workspace. The same rollbacks apply.
 
 `sh scripts/bootstrap.sh aws` runs the same eight mocked plans as PowerShell. Look for `Success! 8 passed, 0 failed.` followed by `Validation only.` and a pointer to the Terraform guide.
+
+## Enterprise lifecycle
+
+The operator can use `./cisokit-setup`, `./cisokit-doctor`, `./cisokit-upgrade --to v1.2.3 --dry-run`, and `./cisokit-restore-drill` for setup, checks, upgrade planning, and archive verification. Upgrade execution is disabled. For a full restore use `scripts/restore-local.ps1`. Review the scripts and available options before running them. Production startup and upgrades remain operator actions.
+
+For production, use `docker-compose.prod.yml` with the base Compose file. Set `PUBLIC_DOMAIN` for Caddy automatic HTTPS, or set `CADDY_TLS_DIRECTIVE` to `tls internal` for an internal certificate authority. Set `SIEM_AUDIT_STDOUT=on` for JSON audit streaming. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET` from protected configuration. Administrators can review the Instance Security & Lockdown panel in System.

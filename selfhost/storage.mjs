@@ -25,6 +25,7 @@ const client = new S3Client(
 );
 export const CANARY = "00000000-0000-4000-8000-0000000000c1";
 export async function check() {
+  if (!local && !process.env.EVIDENCE_KMS_KEY_ID) throw Error("EVIDENCE_KMS_KEY_ID is required for S3 evidence storage");
   try {
     await client.send(new HeadBucketCommand({ Bucket }));
   } catch (e) {
@@ -34,7 +35,7 @@ export async function check() {
 }
 export async function inspect() {
   await check();
-  return local ? null : inspectBucket(client, Bucket, process.env.KMS_KEY_ID);
+  return local ? null : inspectBucket(client, Bucket, process.env.EVIDENCE_KMS_KEY_ID);
 }
 // Objects are stored as "<key version>.<sealed box>" so a rotated ring can still open older objects.
 export async function upload({ key, version }, id, data) {
@@ -42,6 +43,7 @@ export async function upload({ key, version }, id, data) {
     new PutObjectCommand({
       Bucket,
       Key: tenant + "/" + id,
+      ...(process.env.EVIDENCE_KMS_KEY_ID ? { ServerSideEncryption: "aws:kms", SSEKMSKeyId: process.env.EVIDENCE_KMS_KEY_ID } : {}),
       Body: version + "." + seal(key, [tenant, "objects", id, version], data),
     }),
   );

@@ -15,6 +15,7 @@ export const kinds = [
   "acknowledgements",
   "control-tests",
   "audit-samples",
+  "collection-playbooks",
   // Loaded framework packs and their requirement links to shared controls.
   "frameworks",
   "framework-requirements",

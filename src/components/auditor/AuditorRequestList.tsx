@@ -1,5 +1,5 @@
 import { AuditorPortal } from "@/selfhost/pages/AuditorPortal";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardList, Download, FileCheck2, MessageSquareText, Shuffle, Target } from "lucide-react";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
@@ -41,6 +41,9 @@ function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRe
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [auditor, setAuditor] = useState(false);
+  useEffect(() => { let active = true; fetch("/api/config").then(response => response.json()).then(config => { if (active) setAuditor(config.role === "auditor"); }).catch(() => {}); return () => { active = false; }; }, []);
   const kind = drawKind(row);
   const href = kind === "file" ? fileHref?.(row) : receiptHref?.(row);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -71,6 +74,8 @@ function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRe
       </Step>
       {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
     </ol>
+    {auditor && row.Status === "Responded" && !accepted && <button type="button" disabled={busy} onClick={async () => { setBusy(true); setProblem(null); try { const response = await fetch(`/api/auditor/${encodeURIComponent(s(row.id))}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}); if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAccepted(true); } catch (error) { setProblem(error instanceof Error ? error.message : "Could not accept evidence."); } finally { setBusy(false); } }}>Accept evidence</button>}
+    {accepted && <p role="status">Evidence accepted.</p>}{problem && <p role="alert">{problem}</p>}
     {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
       <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
         value={draft} maxLength={16000} placeholder="Describe what you reviewed or what is still needed."

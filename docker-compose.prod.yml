@@ -1,0 +1,75 @@
+x-limits: &limits
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+services:
+  init:
+    <<: *limits
+  postgres:
+    <<: *limits
+    restart: unless-stopped
+  store:
+    <<: *limits
+    restart: unless-stopped
+  api:
+    networks: [default, database, evidence, application]
+    <<: *limits
+    restart: unless-stopped
+    environment:
+      REVIEW_IMAGE_TAG: ${REVIEW_IMAGE_TAG:-local}
+      KMS_KEY_ID: ${KMS_KEY_ID:-}
+      EVIDENCE_KMS_KEY_ID: ${EVIDENCE_KMS_KEY_ID:-}
+      SIEM_AUDIT_STDOUT: ${SIEM_AUDIT_STDOUT:-off}
+      SIEM_SINK: ${SIEM_SINK:-off}
+      SIEM_WEBHOOK_URL: ${SIEM_WEBHOOK_URL:-}
+      SIEM_WEBHOOK_SECRET: ${SIEM_WEBHOOK_SECRET:-}
+      SIEM_HMAC_KEY: ${SIEM_HMAC_KEY:-}
+      LOCAL_PASSWORD_LOGIN: ${LOCAL_PASSWORD_LOGIN:-}
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+      TRUST_PROXY: "true"
+      SAMPLE_WORKSPACE: "off"
+  worker:
+    <<: *limits
+    restart: unless-stopped
+  web:
+    <<: *limits
+    restart: unless-stopped
+    ports: !reset []
+    networks: [application, edge]
+    environment:
+      TRUST_PROXY: "true"
+      SAMPLE_WORKSPACE: "off"
+  caddy:
+    <<: *limits
+    image: caddy:2.10.2-alpine@sha256:d8c17a862962def15cde69863a3a463f25a2664942eafd7bdbf050e9c3116b83
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,uid=1000,gid=1000"]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-localhost}
+      CADDY_TLS_DIRECTIVE: ${CADDY_TLS_DIRECTIVE:-}
+    ports: ["80:8080", "443:8443"]
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on:
+      web: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  caddy_data:
+  caddy_config:
+networks:
+  edge: {}
+  application:
+    internal: true

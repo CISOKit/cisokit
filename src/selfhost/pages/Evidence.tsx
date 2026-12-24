@@ -1,9 +1,10 @@
 import { useRef, useState, type DragEvent } from "react";
-import { FileLock2, FileText, ShieldCheck, UploadCloud } from "lucide-react";
+import { FileLock2, FileText, Lock, ShieldCheck, UploadCloud } from "lucide-react";
 import { EmptyState, RecordTable, RowButton } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
 import { formatDay } from "@/lib/format";
 import { frameworkExamples } from "../../../selfhost/coverage.mjs";
+import { StatusChip } from "../components/StatusChip";
 type Row = Record<string,string>;
 
 export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:Row[]}) {
@@ -64,6 +65,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
   const [edit, setEdit] = useState<Row>();
   const [upload, setUpload] = useState<File>();
   const [problem, setProblem] = useState("");
+  const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
   // The page header "New evidence" button opens a blank record through createOpen.
   const current = edit ?? (createOpen ? {} : undefined);
@@ -122,6 +124,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     </div>}
     {onSave && !!rows.length && <p className="text-xs text-muted-foreground">Review marks apply to this version in this browser tab only. They do not change evidence freshness.</p>}
     {problem && <p role="alert">{problem}</p>}
+    {notice && <p role="status">{notice}</p>}
     <RecordTable label="Evidence" rows={rows} status={row => row.freshness || (!row.object ? "Missing" : row.Status || "Unreviewed")}
       urlKey="evidence-vault" exportName="evidence" savedViews
       searchText={row => [row.Description, byId.get(row.Control)?.title].join(" ")}
@@ -139,7 +142,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       empty={<EmptyState icon={UploadCloud} message="Add a file or written attestation to start your vault."
         action={onSave ? "New evidence" : undefined} onAction={() => start()}/>}
       renderTitle={file => <article id={file.id} className="record-title grid gap-0.5">
-        <h3 className="!m-0 !text-sm !font-semibold">{file.title}</h3>
+        <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <span className="inline-flex items-center gap-1"><Lock size={14} aria-hidden="true"/><StatusChip label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></span>}</h3>
         {file.Description && <span className="line-clamp-1 text-xs text-muted-foreground">{file.Description}</span>}
       </article>}
       detail={file => <>
@@ -147,8 +150,8 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         <Evidence file={file} versions={versions} audits={audits}/>
       </>}
       actions={onSave && (row => <>
-        <RowButton onClick={() => start(row)}>Edit</RowButton>
-        {controls.some(c => !controlsOf(row).includes(c.id)) && <RowButton onClick={() => setLink(row)}>Link to control</RowButton>}
+        {String(row.locked) !== "true" && <RowButton onClick={() => start(row)}>Edit</RowButton>}
+        {String(row.locked) !== "true" && controls.some(c => !controlsOf(row).includes(c.id)) && <RowButton onClick={() => setLink(row)}>Link to control</RowButton>}
         <RowButton onClick={() => toggleReview(row)}>{reviewed.has(reviewKey(row)) ? "Reviewed (undo)" : "Mark reviewed"}</RowButton>
         <RowButton onClick={() => { start(row); setVersion(true); }}>Upload new version</RowButton>
       </>)}/>
@@ -168,15 +171,30 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     {current && onSave && <RecordSheet title={version ? "Upload new version" : current.id ? "Edit evidence" : "New evidence"} onClose={close}
       onSave={async data => {
         if (upload) data.set("file", upload);
-        await onSave(data);
+        if (version && current.id) {
+          const selected = data.get("file");
+          if (!(selected instanceof File) || !selected.size) throw Error("Choose a file");
+          const encoded = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(selected);
+          });
+          const { api } = await import("../api");
+          const result = await api<{version:number}>("evidence/" + encodeURIComponent(current.id) + "/version", {file:encoded, title:String(data.get("title") || ""), Description:String(data.get("Description") || "")});
+          setNotice(`Version ${result.version} saved`);
+          window.dispatchEvent(new Event("cisokit:records-changed"));
+        } else await onSave(data);
       }}>
       {current.id && <input type="hidden" name="id" value={current.id}/>}
       <label>Title<input required name="title" defaultValue={current.title || upload?.name}/></label>
-      <label>Owner<input name="Owner" defaultValue={current.Owner}/></label>
+      {version && <p>The current version stays on file for audits that already used it.</p>}
+      {!version && <><label>Owner<input name="Owner" defaultValue={current.Owner}/></label>
       <label>Control<select name="Control" defaultValue={current.Control}>
         <option value="">Select a control</option>
         {controls.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
       </select></label>
+      </>}
       <label>Description<textarea name="Description" defaultValue={current.Description}/></label>
       {upload ? <p className="flex items-center gap-2">{upload.name}
         <button type="button" onClick={() => setUpload(undefined)}
@@ -185,11 +203,11 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
           const file = e.target.files?.[0];
           e.target.setCustomValidity(file && (!file.size || file.size > 4000000) ? "Choose a nonempty file up to 4 MB." : "");
         }}/></label>}
-      {(!current.object || current.form === "attestation") && <label className="!flex items-start gap-2 !font-normal">
+      {!version && (!current.object || current.form === "attestation") && <label className="!flex items-start gap-2 !font-normal">
         <input type="checkbox" name="form" value="attestation" defaultChecked={current.form === "attestation"}/>
         Seal the description as a written attestation. Auditors may see the title, owner, description, control and editor if sampled.
       </label>}
-      <p className="text-sm text-muted-foreground">A file takes precedence over the attestation. <a href="/help/written-evidence">When to use written evidence</a></p>
+      {!version && <p className="text-sm text-muted-foreground">A file takes precedence over the attestation. <a href="/help/written-evidence">When to use written evidence</a></p>}
     </RecordSheet>}
   </section>;
 }

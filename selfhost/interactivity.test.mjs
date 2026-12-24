@@ -298,3 +298,24 @@ describe("record history and control timeline", ()=>{
     expect(timelineWindow({from:["2020-01-01"]})).toBeNull();
   });
 });
+
+
+describe("audit evidence locks", () => {
+  it("closes an audit and blocks subsequent edits", async () => {
+    const id = await db.put("audits", {title:"Review", Control:"control", "Auditor email":testAddress("auditor")});
+    await call("audits/" + id + "/close", {body:{}});
+    expect((await db.list("audits"))[0].closedAt).toBeTruthy();
+    await call("audits/" + id + "/close", {body:{}, status:409});
+    await call("data/audits", {body:{id,title:"Review",Control:"control","Auditor email":testAddress("auditor")}, status:400});
+  });
+  it("blocks approved requests and forks of a new evidence version", async () => {
+    const audit = await db.put("audits", {title:"Review"});
+    const evidence = await db.put("evidence-vault", {title:"Evidence", form:"file", object:"old", digest:"old-digest"});
+    const request = await db.put("auditor", {title:"Request", Audit:audit, evidenceId:evidence, Status:"Approved"});
+    await call("auditor/" + request + "/respond", {body:{Response:"change"}, status:409});
+    const result = await call("evidence/" + evidence + "/version", {body:{file:Buffer.from("new").toString("base64"), title:"New title"}});
+    expect(result.version).toBe(2);
+    expect((await db.list("evidence-vault")).find(r => r.id === evidence).supersededBy).toBe(result.id);
+    await call("evidence/" + evidence + "/version", {body:{file:Buffer.from("other").toString("base64")}, status:409});
+  });
+});
