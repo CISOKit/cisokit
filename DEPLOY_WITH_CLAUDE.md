@@ -1,16 +1,22 @@
 # Deploy CISOKit with Claude
 
+By the end of this guide you will have a CISOKit workspace running on loopback, signed in with your own operator passphrase, health checked and ready for the eight Setup steps. If AWS is your target, you will also have an offline-validated Terraform module and a checklist your operator can follow.
+
+On timing: with cached images the sample tour is up in under 2 minutes, and the first download and build take longer. The three setup steps are one sitting at the keyboard, a bit longer if you are wiring up single sign-on for the first time and still gathering provider settings.
+
 Choose Docker Compose for a workstation or VPS, or [prepare AWS for your operator](#prepare-aws-for-your-operator). You can check the Terraform module independently of Docker.
 
 ## Try Docker Compose
 
-From the repository root with Docker Compose v2 running:
+Start with the sample. It is the quickest way to see what you are about to deploy. From the repository root with Docker Compose v2 running:
 
 ```sh
 docker compose up
 ```
 
 Open the [sample workspace](http://127.0.0.1:8080/sample) for a read-only tour with synthetic data. No sign-in needed. On a VPS, forward port 8080 with `ssh -N -L 8080:127.0.0.1:8080 user@your-vps` from your laptop. Compose listens on loopback.
+
+If you want Claude to walk you through it, paste this prompt:
 
 **Deploy with Claude (Docker)**
 
@@ -24,9 +30,11 @@ I'll handle secrets privately. Never read or print them. Keep volumes intact.
 
 ## Set up your own workspace
 
-Stop the tour with Ctrl+C. Use the same PowerShell session for all three steps below. For Bash or Zsh, follow [macOS and Linux](#macos-and-linux). Keep credentials in your protected shell and handle hidden prompts yourself.
+Once you have seen the sample, stop the tour with Ctrl+C. Use the same PowerShell session for all three steps below. For Bash or Zsh, follow [macOS and Linux](#macos-and-linux). Keep credentials in your protected shell and handle hidden prompts yourself.
 
 Before step 2, pick your sign-in: local operator only, Okta, Google Workspace or Microsoft Entra ID, using OIDC or SAML. Load the provider settings into the shell from your secret manager. The names are in [.env.example](.env.example) and each provider has a section in [SSO setup](docs/SSO_SETUP.md). Keep optional directory inventory separate from sign-in. The [Okta inventory guide](docs/SSO_SETUP.md#optional-okta-directory-checks) covers permissions and request volume.
+
+Each step below prints one expected line. If you see it, move on. If you do not, the notes under that step cover what to check and how to roll back.
 
 ## 1. Check the workstation
 
@@ -42,6 +50,8 @@ On repeat runs, preflight checks the previously selected provider and protocol. 
 
 Rollback: no infrastructure changes. Local files are limited to the provider cache and review reports.
 
+With the workstation confirmed, the next step tells CISOKit how people will sign in.
+
 ## 2. Choose sign-in and set the operator passphrase
 
 ```powershell
@@ -53,6 +63,8 @@ Use `-Provider local`, `okta`, `google_workspace` or `entra_id`, and `-Protocol 
 Expected: `Configuration ready for okta in this shell.` with your provider in place of okta.
 
 Rollback: close the shell. The local review folder retains the provider, protocol and names of configured admission settings. Run step 2 again to replace that selection. No credentials are saved there.
+
+Your shell now holds the sign-in choice and the passphrase verifier. Stay in this same shell for the last step, which builds and starts everything.
 
 ## 3. Start and verify
 
@@ -68,6 +80,8 @@ Open http://127.0.0.1:8080, sign in with the passphrase and follow the eight Set
 
 Rollback: `docker compose down` stops the stack and keeps all named volumes.
 
+That is the workspace up and running. Before anyone else signs in, take a few minutes on the checks below.
+
 ## Before admitting staff
 
 - Confirm the default role and group mappings with a test account.
@@ -77,6 +91,8 @@ Rollback: `docker compose down` stops the stack and keeps all named volumes.
 See the [sign-in guide](docs/SSO_SETUP.md) for each provider.
 
 ## Prepare AWS for your operator
+
+If AWS is your target, this section gets the Terraform module checked offline and hands your operator a clear sequence. Nothing here touches a real account. You can paste this prompt:
 
 **Deploy with Claude (AWS + Terraform)**
 
@@ -99,15 +115,15 @@ For a scripted check, run the following in PowerShell or use `sh scripts/bootstr
 
 Expected: `AWS module validated. No AWS resources changed.` It then runs the eight mocked plan tests in `deploy/aws/review.tftest.hcl` and prints the plan, migrate and apply commands for your operator. The tests cover an existing network before migration, a new network after migration, origin validation in a public zone, a missing certificate and zone, the disabled AWS sample workspace, missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. They use no credentials and no account.
 
-The module has 70 resource blocks. Mock tests check zero optional network resources for an existing network and 19 for a new network. Mocked plans cannot catch account-specific problems such as certificate status, service quotas or a missing zone. No plan or apply against a real account has been run as part of this release's review, so the first plan in a new account is the operator's first real test of the module. Work through the [first plan checklist](docs/TERRAFORM.md#before-your-first-plan) before it.
+A word of caution from experience: mocked plans are a good first gate, not the last one. The module has 70 resource blocks. Mock tests check zero optional network resources for an existing network and 19 for a new network. Mocked plans cannot catch account-specific problems such as certificate status, service quotas or a missing zone. No plan or apply against a real account has been run as part of this release's review, so the first plan in a new account is the operator's first real test of the module. Work through the [first plan checklist](docs/TERRAFORM.md#before-your-first-plan) before it.
 
-The operator starts with `enable_service=false`, provisions the database roles and schema, fills `runtime_secret` in Secrets Manager and publishes to `repository_url`. Set `image` to the reviewed digest reference and apply the updated disabled plan. Run a reviewed revision of the `migrate_task` family in `cluster` using `private_subnets` and `app_security_group`. Only after exit zero should the operator enable the service. Check both targets before routing traffic to `load_balancer_dns` and verify alerts through `alert_topic`. [Terraform](docs/TERRAFORM.md) lists every input and check.
+Once the checks pass, the hand-off to your operator looks like this. The operator starts with `enable_service=false`, provisions the database roles and schema, fills `runtime_secret` in Secrets Manager and publishes to `repository_url`. Set `image` to the reviewed digest reference and apply the updated disabled plan. Run a reviewed revision of the `migrate_task` family in `cluster` using `private_subnets` and `app_security_group`. Only after exit zero should the operator enable the service. Check both targets before routing traffic to `load_balancer_dns` and verify alerts through `alert_topic`. [Terraform](docs/TERRAFORM.md) lists every input and check.
 
 Rollback on AWS: confirm schema compatibility, then set `image` back to the previous digest and apply that plan. Never destroy the database, bucket or keys to roll back.
 
 ## macOS and Linux
 
-Run from the repository root in Bash or Zsh. Get the tree with `git clone` on the Mac or Linux machine itself. A copy or zip of a Windows working tree can carry Windows line endings, and the shell scripts then fail with `$'\r': command not found`. To check, run `grep -c "$(printf '\r')" scripts/*.sh`; every count should be 0. To repair a copied tree, run `perl -pi -e 's/\r$//' scripts/*.sh` and check again. Load ADMIN_HASH and any provider settings from your protected environment. Use a salted verifier generated by selfhost/operator.mjs. Never paste a passphrase into a command.
+The same three steps work in Bash or Zsh. Run from the repository root. Get the tree with `git clone` on the Mac or Linux machine itself. A copy or zip of a Windows working tree can carry Windows line endings, and the shell scripts then fail with `$'\r': command not found`. To check, run `grep -c "$(printf '\r')" scripts/*.sh`; every count should be 0. To repair a copied tree, run `perl -pi -e 's/\r$//' scripts/*.sh` and check again. Load ADMIN_HASH and any provider settings from your protected environment. Use a salted verifier generated by selfhost/operator.mjs. Never paste a passphrase into a command.
 
 | Step | Command | Expected |
 | --- | --- | --- |
@@ -121,6 +137,6 @@ In step 2, substitute local, okta or entra_id, and saml for SAML. Set SSO_JIT ex
 
 ## Enterprise lifecycle
 
-The operator can use `./cisokit-setup`, `./cisokit-doctor`, `./cisokit-upgrade --to v1.2.3 --dry-run`, and `./cisokit-restore-drill` for setup, checks, upgrade planning, and archive verification. Upgrade execution is disabled. For a full restore use `scripts/restore-local.ps1`. Review the scripts and available options before running them. Production startup and upgrades remain operator actions.
+When you move past a single workstation, these tools help with day-two work. The operator can use `./cisokit-setup`, `./cisokit-doctor`, `./cisokit-upgrade --to v1.2.3 --dry-run`, and `./cisokit-restore-drill` for setup, checks, upgrade planning, and archive verification. Upgrade execution is disabled. For a full restore use `scripts/restore-local.ps1`. Review the scripts and available options before running them. Production startup and upgrades remain operator actions.
 
 For production, use `docker-compose.prod.yml` with the base Compose file. Set `PUBLIC_DOMAIN` for Caddy automatic HTTPS, or set `CADDY_TLS_DIRECTIVE` to `tls internal` for an internal certificate authority. Set `SIEM_AUDIT_STDOUT=on` for JSON audit streaming. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET` from protected configuration. Administrators can review the Instance Security & Lockdown panel in System.
