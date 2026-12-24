@@ -355,6 +355,18 @@ export function ControlPlaybookDrawer({
       </section>
 
       {/* 2. What is missing */}
+      <Section icon={ShieldCheck} title="Evidence and audit preparation" label="Audit preparation">
+        {str(control["Test procedure"]) && <p className="!m-0 text-sm">{str(control["Test procedure"])}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([["Evidence that works", playbook.evidence], ["Auditor questions", playbook.auditorQuestions]] as const).map(([heading, items]) => (
+            <div key={heading} className="grid content-start gap-2 rounded-lg bg-surface/70 p-3">
+              <h4 className="!m-0 text-sm font-semibold">{heading}</h4>
+              <ul className="!m-0 grid list-disc gap-2 !pl-4 text-sm text-muted-foreground">{items.map(item => <li key={item}>{item}</li>)}</ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+
       <Section icon={ShieldAlert} title="What is missing" label="What is missing"
         aside={<span className="text-xs tabular-nums text-muted-foreground">{report.score.met} of {report.score.total} in place</span>}>
         <div className="h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Control readiness"
@@ -431,11 +443,7 @@ export function ControlPlaybookDrawer({
               (progressMeta?.updatedAt ? " on " + formatDay(progressMeta.updatedAt) : "") + "."
             : canWrite ? "Checklist saved in this browser until the server confirms." : "Ticks you make here stay in this browser."}
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="grid content-start gap-1.5 rounded-lg bg-surface/70 p-3">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground"><ShieldCheck size={13} aria-hidden="true"/>Evidence that works</span>
-            <ul className="!m-0 grid gap-1 !pl-4 text-sm text-muted-foreground">{playbook.evidence.map(e => <li key={e}>{e}</li>)}</ul>
-          </div>
+        <div>
           <div className="grid content-start gap-1.5 rounded-lg bg-surface/70 p-3">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground"><Lightbulb size={13} aria-hidden="true"/>Common pitfalls</span>
             <ul className="!m-0 grid gap-1 !pl-4 text-sm text-muted-foreground">{playbook.pitfalls.map(p => <li key={p}>{p}</li>)}</ul>

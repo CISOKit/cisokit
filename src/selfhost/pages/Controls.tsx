@@ -10,6 +10,7 @@ import { useDrawerParam, writeDrawerParam } from "@/components/ui/drawer";
 import { ControlPlaybookDrawer, healthTone, type PlaybookClient, type PlaybookProgress, type TimelineData } from "@/components/controls/ControlPlaybookDrawer";
 import { ControlInfoPopover } from "@/components/controls/ControlInfoPopover";
 import { ui } from "@/components/controls/ManualTestForm";
+import { OverlapBadge } from "./Crosswalk";
 import { StatusChip } from "../components/StatusChip";
 import { api, RequestError, sample } from "../api";
 type Row = Record<string,string>;
@@ -38,7 +39,7 @@ const frameworksFor = (requirements: string[]) => {
   return [...new Set(frameworkExamples.filter(e => linked.has(e.requirement)).map(e => e.library))];
 };
 
-export function Controls({control,data,approve}:{control:Row;data:Record<string,Row[]>;approve?: (body:unknown)=>void}) {
+export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:number;control:Row;data:Record<string,Row[]>;approve?: (body:unknown)=>void}) {
   const role = useSyncExternalStore(roleStore.subscribe, roleStore.get, () => undefined);
   const linked = (kind:string)=>(data[kind]||[]).filter(r=>r.Control===control.id);
   const ids = new Set(linked("evidence-mapping").map(m=>m.Evidence));
@@ -57,6 +58,7 @@ export function Controls({control,data,approve}:{control:Row;data:Record<string,
     : "Nothing missing. " + (report.nextDue ? "Next test due " + formatDay(report.nextDue) + "." : "Keep testing on schedule.");
   return <>
     <div data-control-gaps={report.health} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5">
+      {frameworkCount !== undefined && <OverlapBadge count={frameworkCount} />}
       <StatusChip label={report.health} tone={healthTone[report.health]}/>
       <span className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{summary}</span>
       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -141,7 +143,7 @@ export function linkedControl(href: string, origin = "http://localhost"): string
  * Hosts the Control Compliance Playbook drawer. Overview, Crosswalk and My open items
  * open it in place from any control link. Controls also opens it from a row click.
  */
-export function ControlPlaybookHost({ rowClicks = true }: { rowClicks?: boolean }) {
+export function ControlPlaybookHost({ rowClicks = true, frameworkNames }: { rowClicks?: boolean; frameworkNames?: Map<string, string[]> }) {
   const [id, show, hide] = useDrawerParam("control");
   const [panel, setPanel] = useState<Panel>(null);
   const [role, setRole] = useState<string | null | undefined>(undefined);
@@ -214,6 +216,18 @@ export function ControlPlaybookHost({ rowClicks = true }: { rowClicks?: boolean 
   }, [open, version]);
 
   const control = (id && records?.controls.find(c => c.id === id)) || null;
+  // Wide screens dock the drawer: the list reserves its width (frameworks.css), so columns reflow
+  // beside the drawer instead of hiding under it. Keep the opened row in view after the reflow.
+  const docked = open && !!control;
+  useEffect(() => {
+    if (!docked) return;
+    const root = document.documentElement;
+    root.setAttribute("data-playbook-open", "");
+    const frame = requestAnimationFrame(() => {
+      if (id) document.querySelector<HTMLElement>("[data-record-list] tbody[data-record=\"" + CSS.escape(id) + "\"]")?.scrollIntoView({ block: "nearest" });
+    });
+    return () => { cancelAnimationFrame(frame); root.removeAttribute("data-playbook-open"); };
+  }, [docked, id]);
   // A link to a control that no longer exists closes quietly.
   useEffect(() => {
     if (id && records && !control) hide();
@@ -238,7 +252,7 @@ export function ControlPlaybookHost({ rowClicks = true }: { rowClicks?: boolean 
       onChanged={() => { setDirty(true); setVersion(v => v + 1); }}
       data={{
         tests: records?.["control-tests"], evidence: records?.["evidence-vault"], mappings: records?.["evidence-mapping"],
-        policies: records?.policies, actions: records?.actions, requirements, frameworks: frameworksFor(requirements),
+        policies: records?.policies, actions: records?.actions, requirements, frameworks: frameworkNames && control ? frameworkNames.get(control.id) ?? [] : frameworksFor(requirements),
       }}/>
   </>;
 }

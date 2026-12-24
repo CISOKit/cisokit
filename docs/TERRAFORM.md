@@ -1,6 +1,15 @@
 # AWS deployment kit
 
-`deploy/aws` deploys CISOKit into your own AWS account. Run `./scripts/bootstrap.ps1 -Target aws` to validate the module and test mock plans. Your AWS operator reviews and runs plan and apply with credentials from your own identity setup. Start with an empty service. The first meaningful test is a one-off task that can pull the intended image, connect as the runtime login and open the tenant key ring.
+Check `deploy/aws` from the repository root with Terraform 1.9 or newer. These commands use the AWS provider and require no AWS credentials.
+
+```sh
+terraform fmt -check -recursive deploy/aws
+terraform -chdir=deploy/aws init -backend=false
+terraform -chdir=deploy/aws validate
+terraform -chdir=deploy/aws test
+```
+
+Expect `Success! 8 passed, 0 failed.` from the mocked plans. Your AWS operator reviews and runs plan and apply. Start with zero service tasks. The first migration task should pull the intended image, connect as the runtime login and open the tenant key ring.
 
 ## Before your first plan
 
@@ -10,7 +19,7 @@
 - [ ] Register the identity app and callback. Plan how to create a limited database login after RDS is ready. Use the master login only for provisioning.
 - [ ] Estimate regional charges for two tasks, database, load balancer, logs, backups, WAF and optional NAT traffic in your account. Set a budget before enabling the service.
 
-Run `terraform -chdir=deploy/aws test` after provider initialization. The eight runs in `deploy/aws/review.tftest.hcl` use the mocked provider and plan only: an existing network before migration, a new two-zone network after migration, origin validation in a public zone, a refused missing certificate and zone, the sample workspace switch, refused missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. Review actual resource totals in the operator plan.
+Run `terraform -chdir=deploy/aws test` after provider initialization. The eight runs in `deploy/aws/review.tftest.hcl` use the mocked provider and plan only: an existing network before migration, a new two-zone network after migration, origin validation in a public zone, a refused missing certificate and zone, the check that sample mode stays off, refused missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. Review actual resource totals in the operator plan.
 
 The mock runs check selected configuration and input guards. They cannot establish whether provisioning succeeds in a real account. Treat the operator's first plan in a new account as the first real test, and use [First account checks](#first-account-checks) and [First plan in a new account](#first-plan-in-a-new-account) before enabling the service.
 
@@ -40,23 +49,28 @@ For an existing network, supply both sets of subnets explicitly. The private sub
 | `edge.tf` | WAF web ACL on the load balancer with AWS common and known bad input rules plus a per IP rate rule, WAF logs with cookies and authorization redacted |
 | `alarms.tf` | Encrypted SNS topic, alarms for target 5xx responses, refused sign-ins and application failures, an event rule for KMS key policy changes, disabling or deletion |
 | `logs.tf` | Dedicated KMS key for the application, WAF and optional flow log groups |
-| `outputs.tf` | Repository URL, load balancer DNS name, migration task family, subnets and security group for run-task, runtime secret name, alert topic |
+| `outputs.tf` | `repository_url`, `load_balancer_dns`, `cluster`, `migrate_task`, `private_subnets`, `app_security_group`, `runtime_secret`, `alert_topic` |
 
 ## Inputs
 
+Always supply `allowed_cidr`, `https_destinations`, `image`, `origin` and `tenant_id`. Choose a certificate path and network below.
+
 | Variable | Notes |
 | --- | --- |
-| `create_vpc` | `true` for a new account. With `false` supply `vpc_id`, `private_subnets` (two zones) and `edge_subnets` |
+| `create_vpc` | Defaults to `false`. Set to `true` to build a new network and ignore the next three inputs. |
+| `vpc_id` | ID of your existing VPC |
+| `private_subnets` | Set of at least two private subnet IDs in distinct zones for tasks and RDS in your VPC |
+| `edge_subnets` | Set of load balancer subnet IDs in your VPC. Match their routes to your choice of public or internal access. |
 | `public_edge` | `false` keeps the load balancer internal (VPN or private access). `true` uses public subnets; ingress stays limited to `allowed_cidr` |
-| `allowed_cidr` | Network allowed to reach HTTPS. A `/0` range is refused |
-| `https_destinations` | CIDRs tasks may reach on 443: VPC endpoint ranges or your egress proxy for AWS APIs and the identity provider. A default route is refused |
+| `allowed_cidr` | One IPv4 network allowed to reach HTTPS. A `/0` range is refused |
+| `https_destinations` | Nonempty set of IPv4 CIDRs tasks may reach on 443: VPC endpoint ranges or your egress proxy for AWS APIs and the identity provider. A default route is refused |
 | `certificate_arn` | Existing regional ACM certificate for your CISOKit host name. Leave empty to request one. |
 | `route53_zone_id` | Public zone matching the origin. Used only without a certificate ARN. This adds three resources and requires operator approval for DNS validation. It does not create a traffic record. |
-| `image` | Image reference with `@sha256:` digest from the ECR repository |
-| `origin` | `https://` origin users open, no trailing slash |
+| `image` | Image reference ending in `@sha256:` and 64 lowercase hex digits, required even at zero tasks |
+| `origin` | `https://` followed by the hostname only, without a port, path or trailing slash |
 | `tenant_id` | A UUID you generate once and keep |
 | `identity` | Public sign-in settings only, for example `SSO_PROVIDER`, `SSO_PROTOCOL`, `SSO_DOMAIN`, `OKTA_ISSUER`, `ENTRA_TENANT_ID`, `OIDC_CLIENT_ID`, `SSO_GROUP_ROLES`, `MANAGED_HOSTING_URL` |
-| `enable_service` | Keep `false` for the first apply |
+| `enable_service` | Defaults to `false` (zero tasks). Set to `true` for two tasks after migration |
 | `alert_email` | Optional role inbox subscribed to the alert topic |
 | `enable_vault_lock` | Locks the backup vault after a three day grace period. Cannot be removed after that |
 | `backup_retention_days` | Days AWS Backup keeps recovery points. Default 35 |
@@ -67,7 +81,7 @@ For an existing network, supply both sets of subnets explicitly. The private sub
 
 For Okta and Entra ID, set `SCIM_SOURCE_CIDRS` in the identity map to the approved provisioning networks before rollout. Confirm the load balancer forwards the actual source address.
 
-Keep secret values out of Terraform inputs, plans and state. The operator puts `DATABASE_URL`, `ADMIN_HASH`, `OIDC_CLIENT_SECRET` or `SAML_CERT`, and `SCIM_TOKEN_HASH` into the runtime secret named in the outputs.
+Keep secret values out of Terraform inputs, plans and state. The operator fills the Secrets Manager entry named by `runtime_secret` with `DATABASE_URL`, `ADMIN_HASH` and the fields required by the choices below.
 
 ### Decide which process gets each setting
 
@@ -123,7 +137,7 @@ Review the saved plan privately. Confirm zero desired tasks, the intended certif
 ### Provision the database and image
 
 1. Use the RDS-managed master credentials for `dbowner` only in a protected provisioning session against `cisokit`. Create `cisokit_owner` as a non-login role and `app` as the restricted login. Neither should be superuser, create roles or bypass RLS. Permit the provisioning principal to assume the owner role. Keep `app` outside that membership.
-2. Give the owner CREATE and USAGE on schema `public` and the login USAGE only. Check effective rights through PUBLIC and inherited grants. As the owner, run `001-tenant-store.sql` then `002-search-and-session.sql` in one transaction and grant SELECT, INSERT, UPDATE and DELETE on `records`, `tenant_keys` and `transient` to `app`. See [the owner workflow](UPGRADE.md#database-ownership). Configure `DATABASE_URL` for the login with `sslmode=verify-full` and verify certificate trust from the task.
+2. Give the owner CREATE and USAGE on schema `public` and the login USAGE only. Check effective rights through PUBLIC and inherited grants. As the owner, run `selfhost/migrations/001-tenant-store.sql` then `selfhost/migrations/002-search-and-session.sql` in one transaction and grant SELECT, INSERT, UPDATE and DELETE on `records`, `tenant_keys` and `transient` to `app`. See [the owner workflow](UPGRADE.md#database-ownership). Configure `DATABASE_URL` for the login with `sslmode=verify-full` and verify certificate trust from the task.
 3. Populate the JSON entry named by `runtime_secret` outside Terraform. A secret resource alone has no application values. Use the same tenant UUID for every revision. Changing it can make a healthy service appear empty.
 4. Publish the reviewed build to `repository_url` through your approved operator process. Check the scan and record the registry digest. Update `image`, repeat the zero-task plan and apply after review if the digest changed. Verify the migration revision now refers to that digest.
 
@@ -151,9 +165,9 @@ On a later upgrade, changing `image` updates both definitions and can advance a 
 
 ## Offline checks
 
-`preflight.ps1` runs `terraform fmt -check` and `terraform validate` with the locked provider. The CI workflow also runs a Trivy configuration scan on HIGH and CRITICAL findings.
+`scripts/preflight.ps1` runs `terraform fmt -check` and `terraform validate` with the locked provider. The CI workflow also runs a Trivy configuration scan on HIGH and CRITICAL findings.
 
-Use Terraform 1.9 or newer and the committed provider lock. The AWS constraint is `~> 5.100.0`. In a clean review checkout run `./scripts/bootstrap.ps1 -Target aws` or `sh scripts/bootstrap.sh aws`. PowerShell initializes with the backend disabled and the lock read-only, validates, then runs tests. Provider installation may require a cache or network access. No AWS credentials are needed for the mock plans.
+Use Terraform 1.9 or newer and the committed provider lock. The AWS constraint is `~> 5.100.0`. In a clean review checkout run `./scripts/bootstrap.ps1 -Target aws` or `sh scripts/bootstrap.sh aws`. Each script initializes with the backend disabled and the lock read-only, validates, then runs tests. Provider installation may require a cache or network access. No AWS credentials are needed for the mock plans.
 
 Read failed assertions by run name. `existing_network_before_migration` also checks the WAF override of 300, strict request handling and per-object encryption. `new_network_after_migration` checks the optional network counts and vault configuration. The certificate pair tests the DNS branch and the missing-input refusal. The remaining four cover sample mode and SCIM selection. None exercise certificate issuance, task startup, actual key grants or recovery.
 

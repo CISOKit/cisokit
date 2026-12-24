@@ -11,6 +11,8 @@ export const packageFiles = [
   ...readFileSync(".dockerignore", "utf8").split(/\r?\n/).filter(line => /^!docs\/guides\/[a-z-]+\.md$/.test(line)).map(line => line.slice(1)),
   "docs/ARCHIVE_FORMAT.md",
   "docs/SEARCH_AND_DOCS.md",
+  // README and guide screenshots. Binary bytes ship unchanged.
+  ...readdirSync("docs/screenshots").filter(f=>/^[a-z0-9-]+\.png$/.test(f)).map(f=>"docs/screenshots/"+f),
   "vitest.config.mjs",
   "NOTICE",
   "THIRD_PARTY_NOTICES.txt",
@@ -94,6 +96,7 @@ export const packageFiles = [
   ...readdirSync("selfhost")
     .filter((n) => /^[\w.-]+\.(mjs|mts|json|sh|sql|html)$/.test(n))
     .map((n) => "selfhost/" + n),
+  ...readdirSync("selfhost/frameworks").filter((n) => /^[\w.-]+\.mjs$/.test(n)).map((n) => "selfhost/frameworks/" + n),
 
   "package.json","package-lock.json","tsconfig.json","README.md","docs/ARCHITECTURE.md","SECURITY.md",
   "src/hooks/use-risk-register.d.ts",

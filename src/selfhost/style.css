@@ -15,6 +15,7 @@
   --color-primary: rgb(var(--primary));
   --shell-sidebar: 15rem;
   --shell-topbar: 3.5rem;
+  --shell-content: 100rem;
 
   display: grid;
   grid-template-columns: var(--shell-sidebar) minmax(0, 1fr);
@@ -26,6 +27,13 @@
 .review :focus-visible {
   outline: 2px solid rgb(var(--ring));
   outline-offset: 2px;
+}
+
+/* Drawers lock scrolling with html { overflow: hidden }. A body with overflow-x: hidden then becomes
+   its own scroll container and the sticky sidebar and top bar scroll away behind the drawer.
+   clip trims horizontal overflow the same way without creating a scroll container. */
+html body {
+  overflow-x: clip;
 }
 
 /* Sidebar: grouped, compact, fits 1280x800 without scrolling. */
@@ -44,6 +52,15 @@
   display: flex;
   flex-direction: column;
   padding: 0.125rem 0.5rem 0.5rem;
+}
+.review .brand strong.brand-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.review .brand-mark {
+  flex: none;
+  color: rgb(var(--primary));
 }
 .review .brand strong {
   font-size: 1.125rem;
@@ -221,8 +238,8 @@
 
 /* Page */
 .review main {
-  /* Wide enough for four framework cards side by side on a 1920 pixel screen. */
-  width: min(100%, 84rem);
+  /* One shared content width for every page, so Framework Picker, Crosswalk and Controls line up at 1920 pixels. */
+  width: min(100%, var(--shell-content));
   min-width: 0;
   flex: 1;
   padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 3vw, 2.5rem) 2.5rem;

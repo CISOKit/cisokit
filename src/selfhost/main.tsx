@@ -41,6 +41,9 @@ import {
   adminKinds,
 } from "../../selfhost/model.mjs";
 import { CoverageTable } from "./pages/Crosswalk";
+import { ControlsFrameworkBar, FrameworkCrosswalk, FrameworkNameBadges, LoadedFrameworkReadiness } from "./components/FrameworkViews";
+import { ManageFrameworks } from "./components/FrameworkPicker";
+import { formalFrameworks, frameworksByControl, useFrameworkState } from "./components/framework-state";
 import { type CoverageRow } from "../../selfhost/coverage.mjs";
 import "../index.css";
 import "./style.css";
@@ -477,6 +480,13 @@ export function App() {
   const staff = !!role && ["admin", "editor", "viewer"].includes(role);
   const outsider = role === "auditor" || role === "guest";
   const writable = admin || (role === "editor" && !adminKinds.includes(route));
+  // Loaded framework packs drive the picker, the Controls framework filter and the Crosswalk views.
+  const frameworkRoutes = ["overview", "controls", "control-crosswalk", "setup"];
+  const frameworkEnabled = staff && !sample && frameworkRoutes.includes(route);
+  const { state: frameworkData } = useFrameworkState(frameworkEnabled);
+  const activePacks = formalFrameworks(frameworkData).length ? frameworkData?.loadedFrameworks : undefined;
+  const frameworkNames = frameworksByControl(frameworkData);
+  const controlFrameworks = (r: Row) => frameworkNames.get(r.id) ?? [];
   const fail = (message: string) => (e: unknown) =>
     setError(
       e instanceof RequestError && e.status === 429
@@ -859,7 +869,7 @@ export function App() {
     { id: "export", label: "Save an encrypted export within the last day", href: "/system#export", done: exportAge <= 1,
       detail: "Confirm your backup schedule separately in the recovery guide." },
   ] : [];
-  const readyFrameworks = summary ? frameworkReadiness(summary.rows).filter(f => f.total > 0).length : 0;
+  const readyFrameworks = activePacks ? activePacks.length : summary ? frameworkReadiness(summary.rows).filter(f => f.total > 0).length : 0;
   // Setup offers identity support only after the initial configuration.
   const friction = frictionFor({
     route: route==="hosting" && location.hash==="#support" ? "hosting#support" : location.pathname.slice(1) || route,
@@ -962,8 +972,13 @@ export function App() {
   };
   const moduleColumns: Record<string, RecordColumn<Row>[]> = {
     controls: [
-      { label: "Cadence", className: "whitespace-nowrap", render: r => r["Cadence days"] ? "Every " + r["Cadence days"] + " days" : muted("Not set") },
-      { label: "Last tested", className: "whitespace-nowrap tabular-nums", render: r => lastTest(r) ? formatDay(lastTest(r)) : muted("Never") },
+      { label: "Cadence", className: "w-px whitespace-nowrap", render: r => r["Cadence days"] ? (Number(r["Cadence days"]) === 1 ? "Every day" : "Every " + r["Cadence days"] + " days") : muted("Not set") },
+      { label: "Last tested", className: "w-px whitespace-nowrap tabular-nums", render: r => lastTest(r) ? formatDay(lastTest(r)) : muted("Never") },
+      ...(frameworkData?.loadedFrameworks.length ? [{
+        label: "Frameworks", className: "fw-frameworks-cell", sortValue: (r: Row) => controlFrameworks(r).length,
+        filter: { label: "Framework", plural: "frameworks", values: (r: Row) => controlFrameworks(r) },
+        render: (r: Row) => <FrameworkNameBadges names={controlFrameworks(r)} />,
+      }] : []),
     ],
     policies: [
       { label: "Version", className: "tabular-nums", render: r => "v" + (r.version || 1) },
@@ -1026,7 +1041,7 @@ export function App() {
   const subtitleFor = (r: Row) => subtitles2[route] ? r[subtitles2[route]] : undefined;
   const ownerless = ["access", "people", "trust", "evidence-mapping", "control-crosswalk"];
   const recordDetail = (r: Row) => <>
-    {route === "controls" && <Controls control={r} data={references} approve={admin ? body=>void action("data/exceptions",body,"Exception approved.",true) : undefined}/>}
+    {route === "controls" && <Controls frameworkCount={frameworkData?.loadedFrameworks.length ? controlFrameworks(r).length : undefined} control={r} data={references} approve={admin ? body=>void action("data/exceptions",body,"Exception approved.",true) : undefined}/>}
     {route === "audits" && <Audits audit={r} data={references} action={admin?action:undefined} downloadPack={downloadPack}/>}
     {route === "vendors" && <Vendors r={r} evidence={references.Evidence || []} writable={writable}/>}
     {route === "trust" && admin && r.Audience === "NDA approved" && !r["Approved email"] && r.Readers !== "Every approved reader" && <p>No reader assigned. Choose a named reader or every approved reader.</p>}
@@ -1225,7 +1240,13 @@ export function App() {
     <div className="review">
       <aside className="sidebar">
         <div className="brand">
-          <strong>CISOKit</strong>
+          <strong className="brand-wordmark">
+            <svg className="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+              <path d="M12 2.25 4.5 5.1v6.15c0 4.7 3.1 8.9 7.5 10.5 4.4-1.6 7.5-5.8 7.5-10.5V5.1L12 2.25Z" fill="currentColor"/>
+              <path d="m8.6 12.1 2.4 2.4 4.6-4.7" fill="none" stroke="rgb(var(--primary-foreground))" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+            CISOKit
+          </strong>
           <small>{sample ? "Sample workspace" : config?.company || "Self-hosted"}</small>
         </div>
         <nav aria-label="Workspace">
@@ -1478,6 +1499,7 @@ export function App() {
                         <input type="checkbox" name="starter" defaultChecked /> Add the Essentials set:
                         18 controls with test steps, mapped to 18 requirements, and 10 draft policies
                       </label>
+                      {admin && !sample && <ManageFrameworks canLoad label="Pick frameworks to load" />}
                       <label><input type="checkbox" name="practice" /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>
                       <label>Evidence for a new practice audit
                         <select name="practiceFormat">
@@ -1521,15 +1543,16 @@ export function App() {
                   </Surface>
                 )}
                 {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
+                {route === "overview" && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
                 {route === "overview" && (
-                  <Overview sample={sample} admin={admin} staff={staff} company={config?.company}
+                  <Overview loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
                     setupDone={!!config?.setup} summary={summary} lists={attention}
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
                     trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
                 )}
                 {route === "my-items" && <MyItems lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
-                {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost rowClicks={route === "controls"} />}
+                {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
                 {route === "system" && (
                   <>
                     <Surface>
@@ -1562,7 +1585,8 @@ export function App() {
                     </Surface>
                   </>
                 )}
-                {route === "control-crosswalk" && <CoverageTable rows={summary?.rows || []}>
+                {route === "control-crosswalk" && <FrameworkCrosswalk canLoad={admin} enabled={frameworkEnabled} />}
+                {route === "control-crosswalk" && <CoverageTable frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rows={summary?.rows || []}>
                   <section aria-labelledby="control-links-title" className="grid gap-3 border-t border-border pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="grid gap-0.5">
@@ -1672,6 +1696,7 @@ export function App() {
                     </div>
                   </Surface>
                 )}
+                {route === "controls" && <ControlsFrameworkBar canLoad={admin} enabled={frameworkEnabled} total={rows.length} />}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor") && (
                   <Surface as="section" aria-label="Issued invitations">

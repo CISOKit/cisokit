@@ -1,3 +1,5 @@
+import { LoadedFrameworkReadiness } from "../components/FrameworkViews";
+import type { LoadedFramework } from "../components/framework-state";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, LayoutGrid, XCircle } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
@@ -46,6 +48,7 @@ export interface OverviewSummary {
 export type OverviewLists = Partial<Record<"controls" | "risks" | "actions" | "evidence-vault" | "auditor" | "trust-requests", Row[]>>;
 
 export interface OverviewProps {
+  loadedFrameworks?: LoadedFramework[];
   sample: boolean;
   admin: boolean;
   staff: boolean;
@@ -156,7 +159,10 @@ export function Overview(props: OverviewProps) {
     },
   };
   const attention = attentionItems(attentionInput);
-  const frameworks = summary ? frameworkReadiness(summary.rows) : [];
+  const frameworks = props.loadedFrameworks?.map(f => ({
+    title: f.shortName, percent: f.readiness, met: f.totals.Covered, partial: f.totals.Partial,
+    gaps: f.totals.Gap, total: f.requirementCount,
+  })) ?? (summary ? frameworkReadiness(summary.rows) : []);
 
   // Counts for "Since your last visit". Each one is left out when its list is not readable.
   const results = lists.controls ? controlResults(lists.controls) : null;
@@ -187,7 +193,9 @@ export function Overview(props: OverviewProps) {
   const failingChecks = checks.filter((c) => /fail|error/i.test(c.result));
   const widgets: Record<WidgetId, () => ReactNode> = {
     kpis: () => kpis.length > 0 && <KpiStrip kpis={kpis} />,
-    readiness: () => summary && (
+    readiness: () => props.loadedFrameworks
+      ? <LoadedFrameworkReadiness canLoad={admin} enabled={staff && !sample} crosswalk={crosswalk} />
+      : summary && (
       <FrameworkReadiness rows={summary.rows} crosswalkLink={crosswalk} previous={trend?.values} since={trend?.at}
         hrefFor={(s) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title })}
         statusHref={(s, value) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title, status: value })} />

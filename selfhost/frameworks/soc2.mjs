@@ -1,0 +1,101 @@
+// SOC 2 Trust Services Criteria. Titles and summaries are original plain-English
+// paraphrases written for CISOKit. They are not the published criteria text.
+// Each row: [code, title, summary, shared control keys].
+export const soc2 = {
+  id: "soc2",
+  name: "SOC 2 Trust Services Criteria",
+  shortName: "SOC 2",
+  version: "2017 criteria, 2022 points of focus",
+  description: "The common criteria for security plus availability, confidentiality, processing integrity and privacy. Used by service organizations that customers ask for an independent attestation report.",
+  category: "Core Security",
+  recommended: true,
+  groups: [
+    ["Control environment", [
+      ["CC1.1", "Integrity and ethics", "Leaders set and enforce a code of conduct that values integrity.", "GOV-01 GOV-02 PPL-04"],
+      ["CC1.2", "Board oversight", "A board or equivalent group oversees how internal control works.", "GOV-05"],
+      ["CC1.3", "Structure and authority", "Reporting lines, authority and duties for security are defined.", "GOV-04"],
+      ["CC1.4", "Competent people", "The company hires, trains and keeps people with the skills it needs.", "PPL-01 PPL-03"],
+      ["CC1.5", "Accountability", "People are held responsible for the control duties they own.", "GOV-04 PPL-04"],
+    ]],
+    ["Communication and information", [
+      ["CC2.1", "Useful information", "The company produces reliable information to run its controls.", "OPS-04 GOV-05"],
+      ["CC2.2", "Internal communication", "Security goals and duties are shared with the people who need them.", "GOV-02 PPL-03"],
+      ["CC2.3", "External communication", "Customers, suppliers and regulators get the security information they need.", "INC-01 SUP-02"],
+    ]],
+    ["Risk assessment", [
+      ["CC3.1", "Clear objectives", "Business objectives are clear enough to find the risks to them.", "GOV-09"],
+      ["CC3.2", "Risk identification", "Risks to objectives are found, analyzed and recorded.", "GOV-03"],
+      ["CC3.3", "Fraud risk", "The risk assessment considers how fraud could happen.", "GOV-03 ACC-07"],
+      ["CC3.4", "Change risk", "Significant business, technology or supplier changes are assessed for risk.", "GOV-03 OPS-02"],
+    ]],
+    ["Monitoring activities", [
+      ["CC4.1", "Control evaluations", "Controls are checked on an ongoing basis and by separate reviews.", "GOV-07 OPS-07"],
+      ["CC4.2", "Deficiency reporting", "Control gaps are reported to the people who can fix them, on time.", "GOV-08 GOV-05"],
+    ]],
+    ["Control activities", [
+      ["CC5.1", "Risk reducing controls", "Controls are chosen to bring risks down to an accepted level.", "GOV-03 GOV-09"],
+      ["CC5.2", "Technology controls", "General controls over technology support the business objectives.", "OPS-11 ACC-07"],
+      ["CC5.3", "Policies in practice", "Policies set expectations and procedures put them into action.", "GOV-01 GOV-02"],
+    ]],
+    ["Logical and physical access", [
+      ["CC6.1", "Access security", "Systems use sign-in, encryption and access rules to block unauthorized use.", "ACC-05 ACC-06 ACC-04 DAT-01"],
+      ["CC6.2", "Account registration", "New users are registered and approved before they get credentials.", "ACC-01 ACC-02"],
+      ["CC6.3", "Role-based access", "Access is granted, changed and removed by role with least privilege.", "ACC-03 ACC-07"],
+      ["CC6.4", "Physical access", "Physical access to facilities and equipment is limited to approved people.", "PHY-01"],
+      ["CC6.5", "Asset disposal", "Data and devices are protected until they are securely retired.", "AST-02 DAT-06"],
+      ["CC6.6", "Boundary protection", "Connections from outside the network are filtered and controlled.", "OPS-10 ACC-08"],
+      ["CC6.7", "Data movement", "Moving or removing data is limited to approved people and protected channels.", "DAT-04 DAT-07 PHY-03"],
+      ["CC6.8", "Malicious software", "Unauthorized and malicious software is prevented or detected.", "OPS-05"],
+    ]],
+    ["System operations", [
+      ["CC7.1", "Configuration and weakness detection", "Configuration changes and new weaknesses are detected and tracked.", "OPS-11 OPS-07 OPS-03"],
+      ["CC7.2", "Anomaly monitoring", "Systems are watched for unusual activity that could signal an attack.", "OPS-08 OPS-04"],
+      ["CC7.3", "Event evaluation", "Security events are assessed to decide whether they are incidents.", "OPS-08 OPS-01"],
+      ["CC7.4", "Incident response", "Confirmed incidents are contained, fixed and communicated by plan.", "OPS-01 INC-01"],
+      ["CC7.5", "Incident recovery", "Recovery from incidents is planned, carried out and reviewed.", "INC-02 RES-01"],
+    ]],
+    ["Change management", [
+      ["CC8.1", "Authorized changes", "Changes are designed, tested, approved and recorded before release.", "OPS-02 OPS-12 OPS-13"],
+    ]],
+    ["Risk mitigation", [
+      ["CC9.1", "Disruption risk", "Plans and insurance reduce the impact of business disruption.", "RES-03 GOV-09"],
+      ["CC9.2", "Supplier and partner risk", "Risks from suppliers and business partners are assessed and managed.", "SUP-01 SUP-02 SUP-03"],
+    ]],
+    ["Availability", [
+      ["A1.1", "Capacity planning", "Processing capacity is watched and planned to meet commitments.", "OPS-14"],
+      ["A1.2", "Recovery infrastructure", "Backups, redundancy and environmental protections support recovery.", "RES-02 RES-04 PHY-02"],
+      ["A1.3", "Recovery testing", "Recovery procedures are tested on a schedule.", "RES-01 RES-03"],
+    ]],
+    ["Confidentiality", [
+      ["C1.1", "Confidential information", "Confidential information is identified and protected while it is kept.", "DAT-05 DAT-01"],
+      ["C1.2", "Confidential disposal", "Confidential information is disposed of when it is no longer needed.", "DAT-06"],
+    ]],
+    ["Processing integrity", [
+      ["PI1.1", "Processing definitions", "The company defines and shares what correct processing looks like.", "GOV-10"],
+      ["PI1.2", "Input checks", "Inputs are checked for completeness and accuracy.", "OPS-12"],
+      ["PI1.3", "Processing checks", "Processing is monitored so results are complete, accurate and timely.", "OPS-08 OPS-14"],
+      ["PI1.4", "Output checks", "Outputs are complete, accurate and sent only to approved recipients.", "DAT-04 ACC-07"],
+      ["PI1.5", "Stored data integrity", "Stored inputs and outputs stay complete and accurate.", "RES-02 OPS-09"],
+    ]],
+    ["Privacy", [
+      ["P1.1", "Privacy notice", "People are told how their personal information is used.", "DAT-08"],
+      ["P2.1", "Choice and consent", "People are told their choices and consent is recorded where needed.", "DAT-08"],
+      ["P3.1", "Collection purpose", "Personal information is collected only for stated purposes.", "DAT-08 DAT-09"],
+      ["P3.2", "Explicit consent", "Explicit consent is obtained before collecting sensitive personal information.", "DAT-08"],
+      ["P4.1", "Limited use", "Personal information is used only for the purposes in the notice.", "DAT-08"],
+      ["P4.2", "Retention", "Personal information is kept only as long as needed.", "DAT-06"],
+      ["P4.3", "Secure disposal", "Personal information is disposed of securely at the end of retention.", "DAT-06 AST-02"],
+      ["P5.1", "Access requests", "People can see the personal information held about them.", "DAT-08"],
+      ["P5.2", "Corrections", "People can ask for their personal information to be corrected.", "DAT-08"],
+      ["P6.1", "Third party disclosure", "Personal information is shared with third parties only as the notice allows.", "DAT-08 SUP-02"],
+      ["P6.2", "Disclosure records", "Authorized disclosures of personal information are recorded.", "DAT-08 OPS-04"],
+      ["P6.3", "Unauthorized disclosure records", "Unauthorized disclosures are recorded and investigated.", "INC-02"],
+      ["P6.4", "Processor commitments", "Vendors that handle personal information commit to protect it.", "SUP-02 SUP-01"],
+      ["P6.5", "Processor breach notice", "Vendors report unauthorized disclosures of personal information.", "SUP-02 INC-01"],
+      ["P6.6", "Breach notice to people", "Affected people are told about breaches of their personal information.", "INC-01"],
+      ["P6.7", "Disclosure accounting", "People can learn who received their personal information.", "DAT-08"],
+      ["P7.1", "Data quality", "Personal information is kept accurate, complete and relevant.", "DAT-08"],
+      ["P8.1", "Privacy complaints", "Privacy questions and complaints are handled and tracked to resolution.", "DAT-08 GOV-08"],
+    ]],
+  ],
+};

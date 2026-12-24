@@ -15,6 +15,9 @@ export const kinds = [
   "acknowledgements",
   "control-tests",
   "audit-samples",
+  // Loaded framework packs and their requirement links to shared controls.
+  "frameworks",
+  "framework-requirements",
   "events",
 ];
 function derive(passphrase, salt) {

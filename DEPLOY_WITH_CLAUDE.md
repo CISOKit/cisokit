@@ -1,6 +1,30 @@
-# Deploy CISOKit in three steps
+# Deploy CISOKit with Claude
 
-Point Claude at this repository and ask it to follow this page. Each step is one command with one expected result and a rollback. Claude runs the commands on your workstation from the repository root in PowerShell or Bash. It never applies Terraform, changes DNS, pushes images or reads secret values. Your AWS operator runs plan and apply in your own account with the commands from [Prepare AWS](#prepare-aws-for-your-operator).
+Choose Docker Compose for a workstation or VPS, or [prepare AWS for your operator](#prepare-aws-for-your-operator). You can check the Terraform module independently of Docker.
+
+## Try Docker Compose
+
+From the repository root with Docker Compose v2 running:
+
+```sh
+docker compose up
+```
+
+Open the [sample workspace](http://127.0.0.1:8080/sample) for a read-only tour with synthetic data. No sign-in needed. On a VPS, forward port 8080 with `ssh -N -L 8080:127.0.0.1:8080 user@your-vps` from your laptop. Compose listens on loopback.
+
+**Deploy with Claude (Docker)**
+
+```text
+Read CLAUDE.md and DEPLOY_WITH_CLAUDE.md. From the repository root,
+run docker compose up for the sample and check /api/health and /sample
+on 127.0.0.1:8080. For my own workspace, ask which sign-in method I want
+and walk me through preflight, configure and local bootstrap in one shell.
+I'll handle secrets privately. Never read or print them. Keep volumes intact.
+```
+
+## Set up your own workspace
+
+Stop the tour with Ctrl+C. Use the same PowerShell session for all three steps below. For Bash or Zsh, follow [macOS and Linux](#macos-and-linux). Keep credentials in your protected shell and handle hidden prompts yourself.
 
 Before step 2, pick your sign-in: local operator only, Okta, Google Workspace or Microsoft Entra ID, using OIDC or SAML. Load the provider settings into the shell from your secret manager. The names are in [.env.example](.env.example) and each provider has a section in [SSO setup](docs/SSO_SETUP.md). Keep optional directory inventory separate from sign-in. The [Okta inventory guide](docs/SSO_SETUP.md#optional-okta-directory-checks) covers permissions and request volume.
 
@@ -54,19 +78,32 @@ See the [sign-in guide](docs/SSO_SETUP.md) for each provider.
 
 ## Prepare AWS for your operator
 
-This is a separate validation run after step 3, not a deployment.
+**Deploy with Claude (AWS + Terraform)**
+
+```text
+Read CLAUDE.md and docs/TERRAFORM.md. From the repository root, run
+terraform fmt -check -recursive deploy/aws
+terraform -chdir=deploy/aws init -backend=false
+terraform -chdir=deploy/aws validate
+terraform -chdir=deploy/aws test
+Report results and prepare an operator checklist for enable_service=false,
+the runtime secret, image digest, migration and then enable_service=true.
+Use only mocked plans. No AWS calls, secrets, pushes, DNS changes or apply.
+```
+
+For a scripted check, run the following in PowerShell or use `sh scripts/bootstrap.sh aws` on macOS or Linux. Both scripts initialize with the backend disabled and lock file read-only, validate and run the mock tests.
 
 ```powershell
 ./scripts/bootstrap.ps1 -Target aws
 ```
 
-Expected: `AWS module validated. No AWS resources changed.` It then runs the eight mocked plan tests in `deploy/aws/review.tftest.hcl` and prints the plan, migrate and apply commands for your operator. The tests cover an existing network before migration, a new network after migration, origin validation in a public zone, a missing certificate and zone, the sample workspace switch, missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. They use no credentials and no account.
+Expected: `AWS module validated. No AWS resources changed.` It then runs the eight mocked plan tests in `deploy/aws/review.tftest.hcl` and prints the plan, migrate and apply commands for your operator. The tests cover an existing network before migration, a new network after migration, origin validation in a public zone, a missing certificate and zone, the disabled AWS sample workspace, missing SCIM networks for Okta and for Microsoft Entra ID, and the Google Workspace bridge. They use no credentials and no account.
 
 The module has 68 resource blocks. Mock tests check zero optional network resources for an existing network and 19 for a new network. Mocked plans cannot catch account-specific problems such as certificate status, service quotas or a missing zone. No plan or apply against a real account has been run as part of this release's review, so the first plan in a new account is the operator's first real test of the module. Work through the [first plan checklist](docs/TERRAFORM.md#before-your-first-plan) before it.
 
-The operator provisions with the service off, fills the runtime secret, supplies the reviewed image by digest, runs the migration task and enables the service after migration succeeds. [Terraform](docs/TERRAFORM.md) lists every input and check.
+The operator starts with `enable_service=false`, provisions the database roles and schema, fills `runtime_secret` in Secrets Manager and publishes to `repository_url`. Set `image` to the reviewed digest reference and apply the updated disabled plan. Run a reviewed revision of the `migrate_task` family in `cluster` using `private_subnets` and `app_security_group`. Only after exit zero should the operator enable the service. Check both targets before routing traffic to `load_balancer_dns` and verify alerts through `alert_topic`. [Terraform](docs/TERRAFORM.md) lists every input and check.
 
-Rollback on AWS: set `image` back to the previous digest and apply that plan. Never destroy the database, bucket or keys to roll back.
+Rollback on AWS: confirm schema compatibility, then set `image` back to the previous digest and apply that plan. Never destroy the database, bucket or keys to roll back.
 
 ## macOS and Linux
 
@@ -80,4 +117,4 @@ Run from the repository root in Bash or Zsh. Get the tree with `git clone` on th
 
 In step 2, substitute local, okta or entra_id, and saml for SAML. Set SSO_JIT explicitly for Google Workspace. The same rollbacks apply.
 
-`sh scripts/bootstrap.sh aws` runs `terraform validate` only and prints `Validation only.` followed by a pointer to the Terraform guide. Run it after preflight, which initializes the module. To run the eight mocked plans on macOS or Linux, use `terraform -chdir=deploy/aws test`.
+`sh scripts/bootstrap.sh aws` runs the same eight mocked plans as PowerShell. Look for `Success! 8 passed, 0 failed.` followed by `Validation only.` and a pointer to the Terraform guide.

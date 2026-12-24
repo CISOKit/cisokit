@@ -19,6 +19,12 @@ export type PlaybookDomain =
   | "asset"
   | "endpoint-physical"
   | "risk"
+  | "data-handling"
+  | "privacy"
+  | "secure-development"
+  | "ai-governance"
+  | "people"
+  | "governance"
   | "general";
 
 /** Rough effort for a first pass, so people can plan their week. */
@@ -50,6 +56,7 @@ export interface ControlPlaybook {
   steps: PlaybookStep[];
   /** Examples of evidence an auditor would accept. */
   evidence: string[];
+  auditorQuestions: [string, string];
   /** Common mistakes to avoid. */
   pitfalls: string[];
   /** Words that suggest a policy covers this domain, for example "access". */

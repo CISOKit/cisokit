@@ -157,7 +157,7 @@ scan([...readdirSync("src/selfhost",{recursive:true}).filter(f=>/\.(tsx?|css)$/.
   frameworks:/\b(SOC ?2|HIPAA|NIST|ISO 27001|PCI DSS)\b/gi,
 });
 const frameworks = /\b(SOC ?2|HIPAA|NIST|ISO 27001|PCI DSS)\b/gi;
-scan(["selfhost/catalog.mjs","selfhost/libraries.mjs"],report.catalog,{
+scan(["selfhost/catalog.mjs","selfhost/libraries.mjs","selfhost/framework-packs.mjs",...readdirSync("selfhost/frameworks").map(f=>"selfhost/frameworks/"+f)],report.catalog,{
   dashes,restricted,frameworks,emails:/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,
 });
 scan(["README.md","SECURITY.md","DEPLOY_WITH_CLAUDE.md",...read(".dockerignore").split(/\r?\n/)

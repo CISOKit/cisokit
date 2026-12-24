@@ -10,6 +10,7 @@ import { githubControls } from "./github-checks.mjs";
 import { awsControls } from "./aws-checks.mjs";
 import { recordIndex, requestIndex } from "./search.mjs";
 import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
+import { mountFrameworks, stableId } from "./framework-packs.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
@@ -54,6 +55,8 @@ import {
   starterControls,
   starterPolicies,
   questionnaireTemplate,
+  frameworkPacks,
+  frameworkSummary,
 } from "./catalog.mjs";
 const env = process.env;
 const origin = env.PUBLIC_ORIGIN || "http://127.0.0.1:8080";
@@ -93,11 +96,6 @@ async function sealStatement(ring, row, previous, editor) {
 }
 
 const actorOf = (user) => user.email || "Operator";
-// Stable record ids for starter content so running setup twice never duplicates it.
-function stableId(name) {
-  const h = createHash("sha256").update("cisokit-starter:" + name).digest("hex");
-  return [h.slice(0, 8), h.slice(8, 12), "4" + h.slice(13, 16), "8" + h.slice(17, 20), h.slice(20, 32)].join("-");
-}
 async function session(db, res, user) {
   const token = randomBytes(32).toString("hex");
   await db.remember("session", token, user, 1800);
@@ -496,6 +494,7 @@ export async function createApi() {
       policies: starterPolicies.map((p) => p.title),
       questionnaire: questionnaireTemplate,
       checks: collectorChecks.map(({ id, label, collector }) => ({ id, label, collector })),
+      frameworks: frameworkPacks.map((p) => frameworkSummary(p)),
     }),
   );
   app.get("/api/exceptions", adminOnly, async (_req,res)=>res.json(await db.list("exceptions")));
@@ -1134,6 +1133,7 @@ export async function createApi() {
     res.json({ id });
   });
   mountInteractivity(app, { db, actorOf });
+  mountFrameworks(app, { db, actorOf });
   app.use((err, req, res, next) => {
     log("rejected");
     if (err instanceof GroupOverage)

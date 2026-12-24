@@ -49,7 +49,7 @@ The decrypted bytes are UTF-8 JSON:
   was added have no `notice`; importers must accept them and must not treat the notice as data.
 - `records` keys are the kinds in `archive.mjs` `kinds`: `company`, `setup`, every key of `sections` in
   `selfhost/model.mjs`, then `history`, `exceptions`, `trust-rules`, `evidence-versions`, `observations`,
-  `acknowledgements`, `control-tests`, `audit-samples`, `events`. New kinds appear when `sections` grows. Field keys are the labels in `sections`; they are added over time
+  `acknowledgements`, `control-tests`, `audit-samples`, `frameworks`, `framework-requirements`, `events`. New kinds appear when `sections` grows. Field keys are the labels in `sections`; they are added over time
   and never renamed (`model.mjs` line 3).
 - A row that has an attachment names it in `object`. A `history` row names it in `previous.object`. An audit
   request (`auditor` kind) that pins sealed evidence names it in `objectId`, with the raw-byte SHA-256 in

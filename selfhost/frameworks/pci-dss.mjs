@@ -1,0 +1,102 @@
+// PCI DSS v4.0.1, all 12 principal requirements and their second level requirements.
+// Titles and summaries are original plain-English paraphrases written for CISOKit.
+// Consult the standard itself for the authoritative wording.
+// Each row: [code, title, summary, shared control keys].
+export const pciDss = {
+  id: "pci_dss",
+  name: "PCI DSS v4.0.1",
+  shortName: "PCI DSS",
+  version: "4.0.1",
+  description: "Twelve requirement families for any organization that stores, processes or transmits payment card data, from network controls to policy and incident response.",
+  category: "Financial & Payments",
+  recommended: true,
+  groups: [
+    ["Req 1: Network security controls", [
+      ["1.1", "Network control processes", "Network security processes are documented, assigned and understood.", "OPS-10 GOV-04"],
+      ["1.2", "Network control configuration", "Firewalls and similar controls are configured, reviewed and documented.", "OPS-10 AST-03"],
+      ["1.3", "Cardholder network access", "Traffic into and out of the card data environment is restricted.", "OPS-10"],
+      ["1.4", "Trusted and untrusted networks", "Connections between trusted and untrusted networks are controlled.", "OPS-10 ACC-08"],
+      ["1.5", "Devices on both networks", "Devices that connect to untrusted networks and the card environment are protected.", "PHY-03 OPS-05"],
+    ]],
+    ["Req 2: Secure configurations", [
+      ["2.1", "Configuration processes", "Secure configuration processes are documented, assigned and understood.", "OPS-11 GOV-04"],
+      ["2.2", "Hardened components", "System components use hardened settings and no vendor default passwords.", "OPS-11 DAT-03"],
+      ["2.3", "Wireless settings", "Wireless networks are configured and protected securely.", "ACC-08"],
+    ]],
+    ["Req 3: Protect stored account data", [
+      ["3.1", "Storage processes", "Processes for protecting stored account data are documented and assigned.", "DAT-05 GOV-04"],
+      ["3.2", "Minimal storage", "Account data is stored only as needed and removed on schedule.", "DAT-06 DAT-09"],
+      ["3.3", "Sensitive authentication data", "Sensitive authentication data is not kept after authorization.", "DAT-09"],
+      ["3.4", "Display and copy limits", "Full card numbers are masked on display and copying is restricted.", "DAT-09 DAT-07"],
+      ["3.5", "Stored card number protection", "Stored card numbers are unreadable through strong cryptography.", "DAT-01 DAT-09"],
+      ["3.6", "Key protection", "Keys that protect stored account data are secured.", "DAT-02"],
+      ["3.7", "Key life cycle", "Key management covers generation, distribution, rotation and retirement.", "DAT-02"],
+    ]],
+    ["Req 4: Protect data in transit", [
+      ["4.1", "Transit processes", "Processes for protecting card data in transit are documented and assigned.", "DAT-04 GOV-04"],
+      ["4.2", "Strong transit encryption", "Card numbers sent over open networks are protected by strong cryptography.", "DAT-04"],
+    ]],
+    ["Req 5: Protect against malicious software", [
+      ["5.1", "Malware processes", "Anti-malware processes are documented, assigned and understood.", "OPS-05 GOV-04"],
+      ["5.2", "Malware prevention", "Malware is prevented or detected and addressed on all at-risk systems.", "OPS-05"],
+      ["5.3", "Malware tool upkeep", "Anti-malware tools stay active, current and monitored.", "OPS-05"],
+      ["5.4", "Phishing protection", "Mechanisms protect people against phishing attacks.", "OPS-05 GOV-02"],
+    ]],
+    ["Req 6: Secure systems and software", [
+      ["6.1", "Development processes", "Secure development and maintenance processes are documented and assigned.", "OPS-12 GOV-04"],
+      ["6.2", "Custom software security", "Custom software is developed securely and reviewed before release.", "OPS-12"],
+      ["6.3", "Vulnerability handling", "Security weaknesses are found and fixed, including through patching.", "OPS-06 OPS-07"],
+      ["6.4", "Public web application protection", "Public web applications are protected against attacks.", "OPS-10 OPS-12"],
+      ["6.5", "Change control", "Changes to system components are managed securely.", "OPS-02 OPS-13"],
+    ]],
+    ["Req 7: Restrict access by business need", [
+      ["7.1", "Access processes", "Processes for restricting access are documented, assigned and understood.", "ACC-01 GOV-04"],
+      ["7.2", "Need to know access", "Access is defined and granted by job need with least privilege.", "ACC-01 ACC-07"],
+      ["7.3", "Access control systems", "Access is enforced through an access control system.", "ACC-07 ACC-03"],
+    ]],
+    ["Req 8: Identify users and authenticate", [
+      ["8.1", "Authentication processes", "Identification and authentication processes are documented and assigned.", "ACC-06 GOV-04"],
+      ["8.2", "User identification", "Users and administrators are uniquely identified and accounts are managed.", "ACC-06 ACC-02"],
+      ["8.3", "Strong authentication", "Strong authentication is set up and managed for users and administrators.", "ACC-06 ACC-09"],
+      ["8.4", "Multi-factor sign-in", "Multi-factor authentication protects access to the card environment.", "ACC-05 ACC-04"],
+      ["8.5", "Multi-factor configuration", "Multi-factor systems are configured to resist misuse.", "ACC-05"],
+      ["8.6", "System accounts", "Application and system accounts and their credentials are tightly managed.", "ACC-06 ACC-04"],
+    ]],
+    ["Req 9: Restrict physical access", [
+      ["9.1", "Physical access processes", "Physical security processes are documented, assigned and understood.", "PHY-01 GOV-04"],
+      ["9.2", "Facility entry", "Physical access controls manage entry to areas with card data.", "PHY-01"],
+      ["9.3", "Personnel and visitor access", "Physical access for staff and visitors is authorized and managed.", "PHY-01"],
+      ["9.4", "Media protection", "Media with card data is stored, tracked and destroyed securely.", "PHY-03 DAT-06"],
+      ["9.5", "Payment device protection", "Point of interaction devices are protected from tampering and substitution.", "AST-01 PHY-01"],
+    ]],
+    ["Req 10: Log and monitor access", [
+      ["10.1", "Logging processes", "Logging and monitoring processes are documented, assigned and understood.", "OPS-04 GOV-04"],
+      ["10.2", "Audit logs", "Audit logs record user activity and security events.", "OPS-04"],
+      ["10.3", "Log protection", "Audit logs are protected from tampering and deletion.", "OPS-09"],
+      ["10.4", "Log review", "Audit logs are reviewed to find anomalies or suspicious activity.", "OPS-08"],
+      ["10.5", "Log retention", "Audit log history is kept and available for analysis.", "OPS-09"],
+      ["10.6", "Time synchronization", "System clocks are synchronized and consistent.", "OPS-09"],
+      ["10.7", "Control failure detection", "Failures of critical security controls are detected and fixed quickly.", "OPS-08 OPS-03"],
+    ]],
+    ["Req 11: Test security regularly", [
+      ["11.1", "Testing processes", "Security testing processes are documented, assigned and understood.", "OPS-07 GOV-04"],
+      ["11.2", "Wireless access points", "Wireless access points are identified and unauthorized ones are addressed.", "ACC-08 AST-01"],
+      ["11.3", "Vulnerability scans", "Internal and external vulnerability scans run regularly and findings are fixed.", "OPS-07 OPS-03"],
+      ["11.4", "Penetration testing", "Penetration tests run on schedule and exploitable findings are fixed.", "OPS-07"],
+      ["11.5", "Intrusion and change detection", "Intrusions and unexpected file changes are detected and answered.", "OPS-08 OPS-11"],
+      ["11.6", "Payment page changes", "Unauthorized changes to payment pages are detected and answered.", "OPS-08 OPS-12"],
+    ]],
+    ["Req 12: Security policies and programs", [
+      ["12.1", "Security policy", "A complete security policy is published, known and kept current.", "GOV-01 GOV-02"],
+      ["12.2", "Technology use policies", "Acceptable use rules for end user technologies are set and followed.", "PPL-02"],
+      ["12.3", "Targeted risk analysis", "Risks to the card environment are formally identified, rated and managed.", "GOV-03"],
+      ["12.4", "Compliance ownership", "Leadership assigns and oversees responsibility for this standard.", "GOV-04 GOV-05"],
+      ["12.5", "Scope documentation", "Scope is documented and confirmed on a schedule.", "AST-03 GOV-10"],
+      ["12.6", "Awareness program", "Security awareness education is ongoing.", "GOV-02 PPL-03"],
+      ["12.7", "Personnel screening", "People are screened to reduce insider risk.", "PPL-01"],
+      ["12.8", "Service provider risk", "Risk from third party service providers is managed.", "SUP-01 SUP-02 SUP-03"],
+      ["12.9", "Service provider commitments", "Service providers acknowledge and support customer compliance.", "SUP-02"],
+      ["12.10", "Incident response", "Suspected and confirmed incidents get an immediate, planned response.", "OPS-01 INC-01"],
+    ]],
+  ],
+};

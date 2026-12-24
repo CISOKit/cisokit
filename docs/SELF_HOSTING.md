@@ -1,8 +1,8 @@
 # Self-hosting CISOKit
 
-This is the deployment and configuration handbook for CISOKit Self-Hosted Edition: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. If you want the shortest path, run [the three steps](../DEPLOY_WITH_CLAUDE.md) and come back here when you have questions. If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
+This is the deployment and configuration handbook for CISOKit Self-Hosted Edition: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. For a quick look, run `docker compose up` from the repository root and open the [sample workspace](http://127.0.0.1:8080/sample). To save changes, stop the tour with Ctrl+C and follow [the three setup steps](../DEPLOY_WITH_CLAUDE.md#set-up-your-own-workspace). If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
 
-CISOKit Self-Hosted Edition is source-available software you can run on your own infrastructure, at no charge, under the PolyForm Shield License 1.0.0. You may use, copy, modify and share it for any non-competing purpose, including inside a for-profit business. The [LICENSE](../LICENSE) file is the authority.
+CISOKit Self-Hosted Edition is source-available and free to self-host under the PolyForm Shield License 1.0.0. You may use, copy, modify and share it for any non-competing purpose, including inside a for-profit business. The [LICENSE](../LICENSE) file is the authority.
 
 How it is shaped, in one paragraph: Docker Compose runs a one-off `init` job, PostgreSQL 17, a SeaweedFS object store, and three Node services (`web`, `api`, `worker`) from one `scratch` image. Only `web` publishes a port, on `127.0.0.1`. The [architecture](ARCHITECTURE.md) page has the diagrams.
 
@@ -50,7 +50,7 @@ What lives in each Compose volume (the project name is `cisokit-review`, so Dock
 | `local` | `tenant` (UUID), `key` (32 byte wrapping key as hex), `db` (app role password), `storage` (object store secret) | init (writes once), api and worker read-only |
 | `database` | `root` and `db` passwords for Postgres | init, postgres read-only |
 | `storage` | `config.json` with the object store identity | init, store read-only |
-| `objects` | Sealed evidence objects | store |
+| `objects` | Sealed evidence objects | store (init also mounts it but writes nothing there) |
 | `pg` | PostgreSQL data directory | postgres |
 
 `init` writes each file only if it does not exist yet (`flag: "wx"`), so rerunning bootstrap never replaces a key. That is also why deleting a volume to "reset" one setting is dangerous: init will happily create a new key next to a database encrypted under the old one.
@@ -141,7 +141,7 @@ Check it from outside: `curl -sI https://grc.example.com/` should show the CSP, 
 
 ## First run
 
-Setup has eight steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff and finish. The [Get started guide](guides/getting-started.md) explains each one. The starter program adds 18 Essentials controls and 10 draft policies. Finishing Setup runs every automated check once. After that the worker repeats them every minute.
+Setup has eight steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff and finish. The [Get started guide](guides/getting-started.md) explains each one. The starter program adds 18 Essentials controls (plus a check control for each AWS, GitHub or Okta inventory integration you configured) and 10 draft policies. Finishing Setup runs every automated check once. After that the worker repeats them every minute.
 
 ## Configuration reference
 

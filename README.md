@@ -1,8 +1,63 @@
 # CISOKit Self-Hosted Edition
+Source-available under PolyForm Shield 1.0.0: free forever to self-host for your own internal security program; you just cannot resell it as a competing SaaS.
 
-CISOKit Self-Hosted Edition is a GRC workspace you run yourself. It keeps your controls, evidence, policies, risks, vendors, access reviews, audits and Trust Center in one place, on infrastructure you control. It is source-available software you can run on your own infrastructure, at no charge, under the PolyForm Shield License 1.0.0.
+CISOKit brings **22 built-in compliance frameworks plus Essentials** into one workspace. Search the **Framework Picker** for SOC 2 and ISO 27001, then open the **unified crosswalk** or filter it to one framework. Live **Satisfies N frameworks** badges show where a single control does double duty.
 
-CISOKit is a readiness and evidence workflow tool, not legal advice, an accredited audit, or a formal certification.
+For an access review, the built-in **evidence playbook** tells you which approvals to keep. **Auditor prompts** help you prepare for questions like "How did you confirm that departed staff lost access?"
+
+[Docker Compose](#option-1-docker-compose) | [AWS with Terraform](#option-2-aws-with-terraform) | [Compare hosting options](#hosting-options-at-cisokitcom)
+
+[![Search and select frameworks in the Framework Picker](docs/screenshots/framework-picker.png)](docs/screenshots/framework-picker.png) | [![Unified crosswalk with overlap badges](docs/screenshots/crosswalk-unified.png)](docs/screenshots/crosswalk-unified.png)
+:---: | :---:
+Framework Picker | Unified crosswalk
+
+## Option 1. Docker Compose
+
+**Local or VPS, under 2 minutes with cached images.** Allow extra time for the first download and build. From the repository root with Docker Compose v2 running:
+
+```sh
+docker compose up
+```
+
+Open the [sample workspace](http://127.0.0.1:8080/sample) for a read-only tour with synthetic data. No sign-in needed. On a VPS, forward port 8080 with `ssh -N -L 8080:127.0.0.1:8080 user@your-vps` from your laptop. Compose listens on loopback.
+
+To save your own work, stop the tour with Ctrl+C, [configure operator sign-in](#set-up-your-own-docker-workspace), then open [Setup](http://127.0.0.1:8080/setup).
+
+**Deploy with Claude (Docker)**
+
+```text
+Read CLAUDE.md and DEPLOY_WITH_CLAUDE.md. From the repository root,
+run docker compose up for the sample and check /api/health and /sample
+on 127.0.0.1:8080. For my own workspace, ask which sign-in method I want
+and walk me through preflight, configure and local bootstrap in one shell.
+I'll handle secrets privately. Never read or print them. Keep volumes intact.
+```
+
+## Option 2. AWS with Terraform
+
+The [AWS module](deploy/aws/) runs CISOKit on ECS Fargate with RDS PostgreSQL and S3. Check it locally with Terraform 1.9 or newer, without AWS credentials:
+
+```sh
+terraform fmt -check -recursive deploy/aws
+terraform -chdir=deploy/aws init -backend=false
+terraform -chdir=deploy/aws validate
+terraform -chdir=deploy/aws test
+```
+
+Follow the [AWS deployment guide](docs/TERRAFORM.md#operator-sequence) to provision with zero running tasks, prepare the database and image, and run the migration before starting both tasks.
+
+**Deploy with Claude (AWS + Terraform)**
+
+```text
+Read CLAUDE.md and docs/TERRAFORM.md. From the repository root, run
+terraform fmt -check -recursive deploy/aws
+terraform -chdir=deploy/aws init -backend=false
+terraform -chdir=deploy/aws validate
+terraform -chdir=deploy/aws test
+Report results and prepare an operator checklist for enable_service=false,
+the runtime secret, image digest, migration and then enable_service=true.
+Use only mocked plans. No AWS calls, secrets, pushes, DNS changes or apply.
+```
 
 ## Who it is for
 
@@ -12,7 +67,7 @@ The self-hosted edition exists because some teams would rather not put access li
 
 ![CISOKit Overview with Fix these first, Needs attention, Since your last visit and Workspace setup](docs/screenshots/overview-dashboard.png)
 
-## Five-minute Docker quickstart
+## Set up your own Docker workspace
 
 Condensed from [the three setup steps](DEPLOY_WITH_CLAUDE.md). Each step prints one expected line, shown as a comment.
 
@@ -58,7 +113,7 @@ sh scripts/bootstrap.sh local         # CISOKit healthy on loopback. No AWS reso
 
 Bootstrap built the API image labeled with a digest of your source, started the Compose stack, confirmed `api`, `worker` and `web` all carry that same label (otherwise it stops with `Source mismatch`) and probed `/api/health`.
 
-Open http://127.0.0.1:8080, sign in with your passphrase and walk the eight Setup steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff, finish. The starter program adds 18 Essentials controls and 10 draft policies, and finishing Setup runs every automated check once (the worker repeats them every minute). [Get started](docs/guides/getting-started.md) explains each step. Compose also enables a synthetic sample workspace at `/sample` for exploring before you enter anything real.
+Open http://127.0.0.1:8080, sign in with your passphrase and walk the eight Setup steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff, finish. The starter program adds 18 Essentials controls (plus a check control for each AWS, GitHub or Okta inventory integration you configured) and 10 draft policies, and finishing Setup runs every automated check once (the worker repeats them every minute). [Get started](docs/guides/getting-started.md) explains each step. Compose also enables a synthetic sample workspace at `/sample` for exploring before you enter anything real.
 
 **Rollback:** `docker compose down` stops the stack and keeps every named volume. Guard the `local` volume: it holds the tenant id and local wrapping key, and losing it makes every record unreadable.
 
@@ -84,7 +139,7 @@ Every screenshot below comes from a synthetic workspace. Names like "Synthetic E
 
 ### Overview dashboard and layout customizer
 
-The Overview is the page you open every morning: framework readiness for SOC 2, NIST CSF, ISO 27001 and PCI DSS side by side, key measures, "Fix these first" ordered by urgency, a "Needs attention" queue, evidence freshness, requirement coverage and the latest automated check run. Every line links to the record you need to fix.
+The Overview is the page you open every morning: readiness for each framework you load in the Framework Picker side by side (SOC 2, NIST CSF, ISO 27001 and PCI DSS until you pick your own), key measures, "Fix these first" ordered by urgency, a "Needs attention" queue, evidence freshness, requirement coverage and the latest automated check run. Every line links to the record you need to fix.
 
 Select **Customize** to show, hide and reorder widgets by drag handle or arrow buttons. The layout is saved to your account and follows you to any browser ("Since your last visit" is tracked per browser). Download summary exports the Overview as Markdown for the leadership update.
 
@@ -179,11 +234,13 @@ Every guide is plain Markdown. Most also open under Help inside CISOKit. The [do
 | [Decision records](docs/adr/README.md) | Why the core designs were chosen |
 | [Security policy](SECURITY.md) | Report a vulnerability |
 
-## Self-Hosted Edition and CISOKit Cloud
+## Hosting options at cisokit.com
+
+Choose **Free Self-Hosted** to run CISOKit yourself or **Cloud Member** for managed hosting at [cisokit.com](https://cisokit.com).
 
 Both editions share the same core readiness and evidence workflows. The shared modules are listed in `selfhost/shared.mjs`, and the [Cloud parity plan](docs/CLOUD_PARITY_UPGRADE_PLAN.md) describes how Cloud adopts them. The differences are about who operates the service, scoring calibration, integrations and support.
 
-| Area | Self-Hosted Edition | CISOKit Cloud |
+| Area | Free Self-Hosted | Cloud Member |
 | --- | --- | --- |
 | Who runs it | You, on your laptop, servers or AWS account | Operated as a hosted service |
 | Readiness and evidence workflows | Shared core: controls, crosswalk coverage, evidence, policies, risks, vendors, audits and sampling, Trust Center | The same shared modules, adopted in staged rollouts |
@@ -208,12 +265,10 @@ Nothing by default. CISOKit Self-Hosted Edition runs on infrastructure you contr
 
 ## License
 
-CISOKit Self-Hosted Edition is source-available under the [PolyForm Shield License 1.0.0](LICENSE). **This is not an OSI-approved open source license.**
-
-In short: it is source-available software you can run on your own infrastructure, at no charge. You may use, copy, modify and share it for any purpose that does not compete with CISOKit, including running it inside a for-profit business. What you may not do is use it to provide a product or service that competes with CISOKit. This summary is not the license. If it differs from [LICENSE](LICENSE), LICENSE controls. See [LICENSE_FAQ.md](LICENSE_FAQ.md) for examples, and ask us at licensing@cisokit.com if your use is not covered.
+CISOKit is source-available and free to self-host under the [PolyForm Shield License 1.0.0](LICENSE). You may use, copy, modify and share it for any purpose that does not compete with CISOKit, including running it inside a for-profit business. What you may not do is use it to provide a product or service that competes with CISOKit. This summary is not the license. If it differs from [LICENSE](LICENSE), LICENSE controls. See [LICENSE_FAQ.md](LICENSE_FAQ.md) for examples, and ask us at licensing@cisokit.com if your use is not covered.
 
 Required notices and third-party attributions are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Keep them with any copy you distribute. Third-party components stay under their own licenses.
 
-CISOKit is a readiness and evidence workflow tool, not legal advice, an accredited audit, or a formal certification.
+CISOKit helps you prepare for audits and organize evidence. It does not provide legal advice or an accredited audit.
 
 Outside code contributions are paused for now. See [CONTRIBUTING.md](CONTRIBUTING.md).

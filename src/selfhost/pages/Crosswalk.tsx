@@ -115,7 +115,13 @@ type DrawerRow = CoverageRow & { library?: string; ref?: string };
 const HEAD = "sticky top-0 z-10 bg-card text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground whitespace-nowrap px-3 py-2 border-b border-border";
 const CELL = "px-3 py-2 border-b border-border/60 align-top";
 
-export function CoverageTable({ rows: initial, children }: { rows: CoverageRow[]; children?: ReactNode }) {
+export function OverlapBadge({ count }: { count: number }) {
+  return <span className="fw-overlap" data-overlap={count}>
+    {count ? "Satisfies " + count + (count === 1 ? " framework" : " frameworks") : "No framework mapping"}
+  </span>;
+}
+
+export function CoverageTable({ rows: initial, children, frameworkNames }: { frameworkNames?: Map<string, string[]>; rows: CoverageRow[]; children?: ReactNode }) {
   const [updated, setUpdated] = useState<CoverageRow[]>();
   const rows = updated ?? initial;
   const examples = frameworkRows(rows);
@@ -281,7 +287,10 @@ export function CoverageTable({ rows: initial, children }: { rows: CoverageRow[]
                 </td>
                 <td className={CELL}>
                   {r.controls.length
-                    ? r.controls.map((c) => c.title + " (" + c.reason.toLowerCase() + ")").join("; ")
+                    ? <ul className="fw-control-stack">{r.controls.map((c) => <li key={c.id}>
+                      <span>{c.title} <span className="text-muted-foreground">({c.reason.toLowerCase()})</span></span>
+                      {frameworkNames && <OverlapBadge count={frameworkNames.get(c.id)?.length ?? 0} />}
+                    </li>)}</ul>
                     : "No control linked"}
                 </td>
               </tr>
