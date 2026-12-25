@@ -143,3 +143,4 @@ When you check the authenticated browser run, compare the route list, restore dr
 1. Open Help in CISOKit, or open [Backup and disaster recovery](BACKUP_AND_DR.md) here.
 2. Press Ctrl+K and type `restore`.
 3. Under Guides, open Backup and disaster recovery. Use the section links to jump to Restore drill.
+

@@ -56,6 +56,7 @@ export const events = [
   "login",
   "denied",
   "export",
+  "export-cloud",
   "invite",
   "rotation",
   "shred",

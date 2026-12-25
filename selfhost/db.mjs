@@ -4,7 +4,7 @@ import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
 import pg from "pg";
 import { requireRestrictedRole } from "./database-role.mjs";
 import { readFileSync, readdirSync } from "node:fs";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { wrapper, seal, open, index, log } from "./crypto.mjs";
 import { contact, indexedKinds } from "./keyring.mjs";
 export { contact };
@@ -122,6 +122,7 @@ export function repository(ring, txFor = tx) {
   const { key, keys, version: v } = ring;
   const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
   return {
+    migrationSourceId: () => createHash("sha256").update("cisokit-cloud-migration-source:" + tenant).digest("hex"),
     async transaction(work) {
       return txFor(c => work(repository(ring, fn => fn(c))));
     },

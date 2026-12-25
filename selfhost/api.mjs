@@ -48,6 +48,7 @@ import {
 import { check, inspect, upload, download } from "./storage.mjs";
 import { log, rotationEnabled } from "./crypto.mjs";
 import { exportRecords } from "./archive.mjs";
+import { cloudMigration } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
 import { verify } from "./operator.mjs";
@@ -1040,6 +1041,12 @@ export async function createApi() {
     });
     if (!accepted) return res.sendStatus(409);
     res.json({ ok: true });
+  });
+  app.post("/api/export-cloud", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), async (req, res) => {
+    const { zip } = await cloudMigration(db, id => download(ring, id));
+    await event(req.user, "export-cloud", "instance", singleton);
+    log("export-cloud");
+    res.attachment(`cisokit-migration-${new Date().toISOString().slice(0,10).replaceAll("-", "")}.zip`).send(zip);
   });
   app.post("/api/export", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), async (req, res) => {
     const bundle = await exportRecords(db, (id) => download(ring, id), req.body.passphrase);

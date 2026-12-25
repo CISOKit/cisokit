@@ -332,3 +332,4 @@ Every guide is plain Markdown. Most also open under Help inside CISOKit. The [do
 | [Practitioner guides](docs/guides/) | Twelve task guides, from first Setup to the Trust Center |
 | [Decision records](docs/adr/README.md) | Why the core designs were chosen |
 | [Security policy](SECURITY.md) | Report a vulnerability |
+

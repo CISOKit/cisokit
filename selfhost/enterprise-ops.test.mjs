@@ -46,7 +46,7 @@ describe("enterprise operations", () => {
     expect(redactAuditPayload({ pwd: "value", credential: "value", session: "value" })).toEqual({ pwd: "[redacted]", credential: "[redacted]", session: "[redacted]" });
   });
   it("keeps wrapper line endings portable", () => {
-    for (const name of ["cisokit-setup", "cisokit-doctor", "cisokit-upgrade", "cisokit-restore-drill"]) expect(readFileSync(name).includes(Buffer.from("\r\n"))).toBe(false);
+    for (const name of ["cisokit-setup", "cisokit-doctor", "cisokit-upgrade", "cisokit-restore-drill", "cisokit-export"]) expect(readFileSync(name).includes(Buffer.from("\r\n"))).toBe(false);
   });
   it("creates and verifies encrypted archives", () => {
     const passphrase = "synthetic-passphrase-for-testing-only";
