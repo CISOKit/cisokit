@@ -22,6 +22,8 @@ You can import again from the same instance. Unchanged records are skipped. Sour
 
 ## What moves
 
-Cloud keeps the complete records in an owner and admin import store. Where the required details are available, it also creates draft policies, risks, remediation actions, pending exceptions and vendors with an explicit valid domain. Review these entries before using them. Source approvals and assignments do not grant permissions in Cloud.
+**Supported** records appear in the Cloud member workspace. These include controls, control crosswalks and tests, evidence records, mappings and versions, exceptions, risks, policies, audits, auditor items, frameworks, framework requirements, setup and actions. Each record needs a UUID. Small evidence files appear with their records when the file and metadata fit within the 64 KB record limit.
 
-**Stored** counts records kept only in the import store. These include controls and crosswalks, evidence files and mappings, versions, history, audits, frameworks, settings, events, the directory roster and all other records without a safe module match. The roster creates no accounts or invitations. Plan to reconnect integrations and identity providers and issue new access links separately.
+**Stored** means the item stays only in the owner and admin import store. This includes vendors, people, assets, access, company and trust records, history, events, integrations, the directory roster, records without a UUID, oversized records or files and other unsupported kinds. When only the file is too large, its evidence record still appears in the workspace. Cloud keeps a copy of all imported source records and evidence files in the import store.
+
+If a workspace record already has the same collection and ID, Cloud links an identical record and reports a different one as a conflict. Imports never remove workspace records missing from the ZIP. Source approvals and assignments grant no Cloud permissions. The roster creates no accounts or invitations. Reconnect integrations and identity providers and issue new access links separately.
