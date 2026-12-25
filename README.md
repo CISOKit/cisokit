@@ -5,7 +5,16 @@ If someone just asked you to "get us audit ready," this is for you. CISOKit brin
 
 [Why we built it](#why-we-built-it) | [What you get](#what-you-actually-get) | [Docker Compose](#five-minute-docker-quickstart) | [AWS with Terraform](#aws-with-terraform) | [Compare hosting options](#self-hosted-or-cisokit-cloud)
 
+**Start here**
+
+- **Watch:** the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) on cisokit.com
+- **How-to and setup:** [Deploy with Claude](DEPLOY_WITH_CLAUDE.md) (three steps), [Self-hosting](docs/SELF_HOSTING.md), [Get started](docs/guides/getting-started.md), the [documentation hub](docs/README.md), and the online [how-to guides](https://cisokit.com/how-to)
+- **Compare:** [Self-Hosted vs CISOKit Cloud](https://cisokit.com/features), or the [summary below](#self-hosted-or-cisokit-cloud)
+- **More info:** [cisokit.com](https://cisokit.com)
+
 ## Why we built it
+
+The bar for managing compliance should not be the $30,000 to $100,000 a year that some companies pay for GRC tools. We built CISOKit so a capable security team can run a real compliance program without paying that price just to get started.
 
 We built this for the security lead who has just been handed "get us audit ready" and a deadline: the first security hire, or a fractional CISO carrying several clients. You probably know the controls already. What you lack is one place to keep evidence straight, a way to show an auditor exactly what they asked for and nothing more, and a way to stop rebuilding the same spreadsheet every quarter.
 
@@ -74,6 +83,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS), or **/** outside a form field, to search 
 ## Getting it running
 
 You can be clicking around the sample in a few minutes, and have your own workspace up shortly after. Start with the tour, then decide whether you want it on a laptop, a VPS or AWS.
+
+Prefer to follow along on screen first? Watch the [2:32 walkthrough](https://cisokit.com/#why-we-did-it). The online [how-to guides](https://cisokit.com/how-to) cover the same three setup steps, and [Deploy with Claude](DEPLOY_WITH_CLAUDE.md) walks through them here in the repo.
 
 ### Five-minute Docker quickstart
 
@@ -260,6 +271,8 @@ If you want to review the build yourself before trusting it, use Node 24. Run `n
 ## Self-hosted or CISOKit Cloud
 
 Not everyone wants to run their own GRC platform, and that is fine. Choose **Free Self-Hosted** to run CISOKit yourself or **Cloud Member** for managed hosting at [cisokit.com](https://cisokit.com). Cloud Member is $79 per user per month, and external auditor access is free.
+
+For the full side-by-side, see the [Self-Hosted vs CISOKit Cloud feature comparison](https://cisokit.com/features) on [cisokit.com](https://cisokit.com).
 
 Both editions share the same core readiness and evidence workflows. The shared modules are listed in `selfhost/shared.mjs`, and the [Cloud parity plan](docs/CLOUD_PARITY_UPGRADE_PLAN.md) describes how Cloud adopts them. The differences are about who operates the service, scoring calibration, integrations and support.
 

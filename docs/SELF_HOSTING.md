@@ -2,6 +2,8 @@
 
 This is the deployment and configuration handbook for CISOKit Self-Hosted Edition: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. For a quick look, run `docker compose up` from the repository root and open the [sample workspace](http://127.0.0.1:8080/sample). To save changes, stop the tour with Ctrl+C and follow [the three setup steps](../DEPLOY_WITH_CLAUDE.md#set-up-your-own-workspace). If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
 
+For a guided overview, watch the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) or follow the online [how-to guides](https://cisokit.com/how-to). See [cisokit.com](https://cisokit.com) for more info.
+
 CISOKit Self-Hosted Edition is source-available and free to self-host under the PolyForm Shield License 1.0.0. You may use, copy, modify and share it for any non-competing purpose, including inside a for-profit business. The [LICENSE](../LICENSE) file is the authority.
 
 How it is shaped, in one paragraph: Docker Compose runs a one-off `init` job, PostgreSQL 17, a SeaweedFS object store, and three Node services (`web`, `api`, `worker`) from one `scratch` image. Only `web` publishes a port, on `127.0.0.1`. The [architecture](ARCHITECTURE.md) page has the diagrams.

@@ -4,6 +4,8 @@ By the end of this guide you will have a CISOKit workspace running on loopback, 
 
 On timing: with cached images the sample tour is up in under 2 minutes, and the first download and build take longer. The three setup steps are one sitting at the keyboard, a bit longer if you are wiring up single sign-on for the first time and still gathering provider settings.
 
+New to CISOKit? The [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) shows the product first, the online [how-to guides](https://cisokit.com/how-to) cover these same steps, and [cisokit.com](https://cisokit.com) has more info.
+
 Choose Docker Compose for a workstation or VPS, or [prepare AWS for your operator](#prepare-aws-for-your-operator). You can check the Terraform module independently of Docker.
 
 ## Try Docker Compose

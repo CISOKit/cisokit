@@ -4,6 +4,8 @@ Welcome. Every guide here is plain Markdown that you can read on disk, in your G
 
 You do not need to read all of this. Find the role below that sounds most like you, start with the first link and follow the trail. If you only have ten minutes, read [the three setup steps](../DEPLOY_WITH_CLAUDE.md) and [Get started](guides/getting-started.md), and you will have a working instance.
 
+Outside this repository: watch the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it), follow the online [how-to guides](https://cisokit.com/how-to), compare [Self-Hosted vs CISOKit Cloud](https://cisokit.com/features), and visit [cisokit.com](https://cisokit.com) for more info.
+
 CISOKit is a readiness and evidence workflow tool, not legal advice, an accredited audit, or a formal certification.
 
 ## First-time evaluator
