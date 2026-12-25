@@ -5,7 +5,7 @@ export const packageFiles = [
   "LICENSE",
   ...readdirSync("selfhost/migrations").filter(f=>/^\d+-[a-z-]+\.sql$/.test(f)).map(f=>"selfhost/migrations/"+f),
   ...readdirSync("src/selfhost/pages").filter(f=>/^\w+\.tsx$/.test(f)).map(f=>"src/selfhost/pages/"+f),
-  ...readdirSync("src/selfhost/components").filter(f=>/^\w+\.tsx$/.test(f)).map(f=>"src/selfhost/components/"+f),
+  ...readdirSync("src/selfhost/components").filter(f=>/^[\w-]+\.tsx?$/.test(f)).map(f=>"src/selfhost/components/"+f),
   "selfhost/migrations/README.md",
   "docs/manifest.json",
   ...readFileSync(".dockerignore", "utf8").split(/\r?\n/).filter(line => /^!docs\/guides\/[a-z-]+\.md$/.test(line)).map(line => line.slice(1)),

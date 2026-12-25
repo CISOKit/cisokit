@@ -370,6 +370,7 @@ export function scim(env, db) {
     const match = /^Bearer (\S+)$/.exec(req.get("authorization") || "");
     if (!scimProviders.includes(env.SSO_PROVIDER) || !match) return res.sendStatus(401);
     if (!(await admit(req.ip, res, () => equal(digest(match[1]).toString("hex"), env.SCIM_TOKEN_HASH)))) return;
+    req.logActor = { role: "system" };
     const { kind, id } = req.params;
     const described = discovery(kind, id);
     if (described !== undefined) {

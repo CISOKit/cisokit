@@ -424,3 +424,7 @@ If your shell restarted, nothing is wrong with the instance. Reload your protect
 - [Hardening checklist](HARDENING.md): network, headers, secrets and sign-in traffic sizing.
 - [Threat model](THREAT_MODEL.md) and [architecture](ARCHITECTURE.md): why the boundaries sit where they do.
 - [Runbook](RUNBOOK.md): rollback, incident checklist and key maintenance.
+
+## Logs and Troubleshooting
+
+Administrators can review recent activity and errors and download a diagnostics bundle from Logs and Troubleshooting. The encrypted admin log retains approximately 5000 entries, plus up to 100 anonymous aggregates. Actor email addresses may remain in the admin log until retention removes them, including after a person is removed. The bundle omits actor addresses and redacts secrets for sharing. Process crashes are recorded to stdout, but an asynchronous database write may not finish before exit. Existing Compose installations may need their database owner to apply migration 003 for the recent log index.

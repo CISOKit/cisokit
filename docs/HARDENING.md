@@ -200,7 +200,7 @@ The API also has a general 300-per-minute limiter after the health route. The lo
 
 ## Logging
 
-- Logs carry fixed event names and redacted fields. Do not add request or body logging.
+- Logs carry fixed event names and redacted fields. Do not log request bodies or credentials.
 - Alert on `denied` and `failed` events (the AWS module does this) and keep logs for at least 90 days.
 
 The Terraform application group retains 30 days by default. WAF and optional reject flow groups retain 90. If adopting the 90-day baseline above, arrange additional protected retention for application logs and check PostgreSQL exports separately. Test retrieval near the end of the retention period. Confirm the log key will still be available.

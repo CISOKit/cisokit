@@ -1,3 +1,4 @@
+export let lastRequestId: string | null = null;
 export class RequestError extends Error {
   constructor(public status: number, public problem?: import("./components/ActionError").Problem) {
     super("Request failed");
@@ -15,6 +16,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
         }
       : {},
   );
+  lastRequestId = response.headers.get("X-Request-Id") || lastRequestId;
   if (!response.ok) {
     const problem = response.status === 409 ? await response.json().catch(()=>null) : null;
     throw new RequestError(response.status, problem?.fix?.href?.startsWith("/") && !problem.fix.href.startsWith("//") ? problem : undefined);

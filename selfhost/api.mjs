@@ -1,3 +1,4 @@
+import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip } from "./audit-pack.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
 import { trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
@@ -6,7 +7,7 @@ import { scimConfigured } from "./sso-presets.mjs";
 import { replayChecks } from "./sample-replay.mjs";
 import { sampleSeed } from "./sample-seed.mjs";
 import { checkConfig } from "./config-check.mjs";
-import { auditDelivery } from "./db.mjs";
+import { auditDelivery, emitInstanceAudit } from "./db.mjs";
 import { instancePosture } from "./instance-posture.mjs";
 import { idpControls } from "./idp-checks.mjs";
 import { githubControls } from "./github-checks.mjs";
@@ -109,6 +110,16 @@ export async function createApi() {
   const app = express();
   const ring = await initialize(),
     db = repository(ring);
+  const logs = createInstanceLogger({ put: (...args) => db.put(...args), prune: cap => db.pruneInstanceLogs(cap) }, { emit: entry => {
+    if (entry.actorRole !== "unknown" && (entry.kind === "error" || entry.action?.startsWith("auth.")))
+      emitInstanceAudit({ action: entry.action, actor: entry.actor, actorRole: entry.actorRole, kind: entry.resourceType, outcome: entry.kind === "error" || entry.status >= 400 ? "failure" : "success", correlationId: entry.requestId });
+  } });
+  const authLog = (req, action, status) => !req.logActor ? (req.aggregateAction = action) : logs.record({ timestamp: new Date().toISOString(), requestId: req.requestId, actor: req.logActor?.email || null, actorRole: req.logActor?.role || "unknown", action, resourceType: "identity", method: req.method, route: req.path, status, durationMs: 0, level: status >= 400 ? "warn" : "info", kind: "activity", summary: "Authentication event", provider: /^[a-z0-9-]{1,30}$/i.test(env.SSO_PROVIDER || "") ? env.SSO_PROVIDER : null, protocol: /^[a-z0-9-]{1,30}$/i.test(env.SSO_PROTOCOL || "") ? env.SSO_PROTOCOL : null });
+  if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const capture = (action, error) => logs.record({ timestamp: new Date().toISOString(), requestId: requestId(), actorRole: "system", action, resourceType: "process", status: 500, kind: "error", level: "error", summary: redact(error instanceof Error ? error.name + ": " + error.message : String(error)).slice(0, 300) });
+    process.on("uncaughtExceptionMonitor", error => capture("process.uncaughtException", error));
+    process.on("unhandledRejection", error => { throw error; });
+  }
   const runtime = collectorContext(ring);
   const context = () => runtime;
   const initialControls = [...starterControls, ...(runtime.aws ? awsControls : []),
@@ -126,6 +137,51 @@ export async function createApi() {
     db.put("events", { title: action + " " + kind, action, kind, record, actor: user ? actorOf(user) : "System", actorRole: user?.role || "system", outcome: "success",
       ...(kind==="trust" && user?.nda && {invite:user.invite,ndaVersion:user.ndaVersion}) });
   app.disable("x-powered-by");
+  let anonymousWindow = 0;
+  const anonymousCounts = new Map();
+  const aggregate = (req, status) => {
+    const minute = Math.floor(Date.now() / 60000);
+    if (minute !== anonymousWindow) { flushAnonymous(); anonymousWindow = minute; }
+    const prefix = req.path.split('/').filter(Boolean)[0] || 'root';
+    const safePrefix = ['api', 'sso', 'scim'].includes(prefix) ? prefix : 'other';
+    const key = status + ':' + safePrefix + ':' + (req.aggregateAction || 'anonymous.requests');
+    anonymousCounts.set(key, (anonymousCounts.get(key) || 0) + 1);
+  };
+  const anonymousRows = () => [...anonymousCounts].map(([key, count]) => {
+    const [status, prefix, action] = key.split(':');
+    return { id: `anonymous-${anonymousWindow}-${key}`, timestamp: new Date(anonymousWindow * 60000).toISOString(), action, count, status: Number(status), route: '/' + prefix, actorRole: 'unknown', kind: 'error', level: 'warn', summary: 'Aggregated requests' };
+  });
+  const flushAnonymous = () => {
+    for (const row of anonymousRows()) void db.put('instance-log-anonymous', row).then(() => db.pruneAnonymousLogs(100)).catch(() => {});
+    anonymousCounts.clear();
+  };
+  const anonymousTimer = setInterval(flushAnonymous, 60000);
+  anonymousTimer.unref();
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api') && !req.path.startsWith('/sso/') && !req.path.startsWith('/scim/')) return next();
+    req.requestId = requestId();
+    res.set('X-Request-Id', req.requestId);
+    const started = Date.now();
+    res.on('finish', () => {
+      const status = res.statusCode;
+      if ((!req.user && !req.logActor) || (status === 404 && ['guest', 'auditor'].includes(req.user?.role)) || status === 429) {
+        if (status >= 400) aggregate(req, status);
+        return;
+      }
+      if (req.path === '/api/client-errors' || req.path === '/api/login' || req.path === '/api/logout' || req.path === '/sso/callback') return;
+      if (status < 400 && req.method === 'GET' && !/^\/(?:sso\/callback|api\/(?:pack|file|auditor|trust)\/)/.test(req.path)) return;
+      const route = typeof req.route?.path === 'string' ? req.route.path : '/' + req.path.split('/').filter(Boolean).slice(0, 2).map(part => /^[a-z-]+$/.test(part) ? part : ':id').join('/');
+      const parts = route.split('/').filter(Boolean);
+      const resource = req.path.startsWith('/scim/') ? (req.params?.kind || 'directory') : parts[1] === 'data' && /^[a-z-]+$/.test(req.params?.kind || '') ? req.params.kind : parts[1] || 'identity';
+      const action = req.path.startsWith('/scim/') ? 'scim.' + resource.toLowerCase() + '.' + req.method.toLowerCase() : (parts[1] === 'data' ? [resource] : parts.slice(1).filter(part => !part.startsWith(':'))).join('.') + '.' + req.method.toLowerCase();
+      logs.record({ timestamp: new Date().toISOString(), requestId: req.requestId, actor: req.user?.email || req.logActor?.email || null,
+        actorRole: req.user?.role || req.logActor?.role || 'unknown', action, resourceType: resource,
+        resourceId: /^[A-Za-z0-9._-]{1,80}$/.test(req.params?.id || '') ? req.params.id : null,
+        method: req.method, route, status, durationMs: Date.now() - started,
+        level: req.logError || status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', kind: req.logError || status >= 400 ? 'error' : 'activity', summary: req.logError || (status >= 400 ? 'Request failed' : 'Request completed') });
+    });
+    next();
+  });
   app.set("trust proxy", 1);
   app.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -138,6 +194,7 @@ export async function createApi() {
   app.use(
     rateLimit({ windowMs: 60000, limit: 300 }),
     cookieParser(),
+    (req, res, next) => { if (req.path !== "/api/client-errors") return next(); if (!req.is("application/json")) return res.sendStatus(415); return express.json({ limit: "8kb" })(req, res, next); },
     express.json({ type: ["application/json", "application/scim+json"], limit: "6mb" }),
     express.urlencoded({ extended: false, limit: "512kb" }),
   );
@@ -176,17 +233,21 @@ export async function createApi() {
       flow.provider !== env.SSO_PROVIDER ||
       flow.protocol !== env.SSO_PROTOCOL ||
       flow.until < Date.now()
-    )
+    ) {
+      authLog(req, "auth.sso.failure", 403);
       return res.sendStatus(403);
+    }
     let outcome;
     try {
       outcome = await finishSignIn(env, db, await adapter(env), flow, req, user => session(db, res, user));
     } catch (error) {
+      authLog(req, "auth.sso.failure", 403);
       if (!flow.test) throw error;
       log("denied");
       return res.redirect(303, "/help/identity?test=failed");
     }
     const {email, resolved} = outcome;
+    req.logActor = { email, role: resolved };
     if (flow.test && !resolved) return res.redirect(303, "/help/identity?test=failed");
     if (flow.test) {
       return res.type("text/plain").send([
@@ -196,9 +257,11 @@ export async function createApi() {
       ].join("\n"));
     }
     if (!resolved) {
+      authLog(req, "auth.sso.failure", 403);
       log("denied");
       return res.sendStatus(403);
     }
+    authLog(req, "auth.sso.success", 303);
     res.redirect(303, resolved === "guest" ? "/trust" : resolved === "auditor" ? "/auditor" : "/");
   });
   app.use((req, res, next) => {
@@ -207,17 +270,23 @@ export async function createApi() {
   });
   app.post("/api/login", rateLimit({ windowMs: 60000, limit: 8 }), async (req, res) => {
     const password = req.body?.password;
-    if (!(await db.reserveLogin(req.ip))) return res.sendStatus(429);
+    if (!(await db.reserveLogin(req.ip))) { req.aggregateAction = "auth.login.locked"; return res.sendStatus(429); }
     if (!(await verify(password, env.ADMIN_HASH))) {
+      authLog(req, "auth.login.failure", 403);
       log("denied");
       return res.sendStatus(403);
     }
     await db.resetLogin(req.ip);
+    req.logActor = { role: "admin" };
     await session(db, res, { local: true });
+    authLog(req, "auth.login.success", 200);
     res.json({ ok: true });
   });
   app.post("/api/logout", async (req, res) => {
-    await db.recall("session", req.cookies.sid, true);
+    const prior = await db.recall("session", req.cookies.sid, true);
+    if (prior?.local) req.logActor = { role: "admin" };
+    else if (prior) req.logActor = { email: prior.email || null, role: "authenticated" };
+    if (prior) authLog(req, "auth.logout", 200);
     res.clearCookie("sid", cookie).json({ ok: true });
   });
   async function published(summary = false) {
@@ -277,14 +346,17 @@ export async function createApi() {
   );
   app.post("/api/invite/accept", rateLimit({ windowMs: 60000, limit: 10 }), async (req, res) => {
     const token = req.body?.token;
-    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) return res.sendStatus(400);
+    if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) { req.aggregateAction = "auth.invite.failure"; return res.sendStatus(400); }
     const link = await db.recall("invite", token, false, false);
     const scoped = link && (await inviteRole(db, link.id));
     if (!scoped) {
+      req.aggregateAction = "auth.invite.failure";
       log("denied");
       return res.sendStatus(401);
     }
+    req.logActor = { email: scoped.email, role: scoped.role };
     await session(db, res, { invite: link.id });
+    authLog(req, "auth.invite.success", 200);
     log("invite", console.info, { role: scoped.role });
     res.json({ role: scoped.role });
   });
@@ -342,6 +414,41 @@ export async function createApi() {
   });
   app.use((req, res, next) => (req.user ? next() : res.sendStatus(401)));
   const adminOnly = (req, res, next) => (can(req.user.role, "admin") ? next() : res.sendStatus(403));
+  app.post('/api/client-errors', rateLimit({ windowMs: 60000, limit: 10 }), (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const message = typeof body.message === 'string' ? redact(body.message).slice(0, 500) : 'Client error';
+    const stack = typeof body.stack === 'string' ? redact(body.stack).slice(0, 1000) : '';
+    logs.record({ timestamp: new Date().toISOString(), requestId: req.requestId, actor: req.user.email || null, actorRole: req.user.role,
+      action: 'client.error', resourceType: 'client', resourceId: null, method: 'POST', route: '/api/client-errors', status: 0,
+      durationMs: 0, level: 'error', kind: 'error', summary: message, detail: stack, clientRoute: typeof body.route === 'string' && /^\/[A-Za-z0-9/_-]{0,120}$/.test(body.route) ? body.route : '/', clientRequestId: typeof body.requestId === 'string' && /^[A-Za-z0-9._-]{8,64}$/.test(body.requestId) ? body.requestId : null });
+    res.sendStatus(204);
+  });
+  app.get('/api/admin/logs', adminOnly, rateLimit({ windowMs: 60000, limit: 30 }), async (req, res) => {
+    const { kind = 'all', level = 'all', q = '', limit = '100' } = req.query;
+    if (!['all','activity','error'].includes(kind) || !['all','info','warn','error'].includes(level) || typeof q !== 'string' || q.length > 200 || typeof limit !== 'string' || !/^[1-9][0-9]*$/.test(limit) || Number(limit) > 500) return res.sendStatus(400);
+    const rows = [...await db.listRecent('instance-logs', 500), ...await db.listRecent('instance-log-anonymous', 100), ...anonymousRows()].sort ( (a, b) => String(b.timestamp).localeCompare(String(a.timestamp)) );
+    const needle = q.toLowerCase();
+    res.json(rows.filter(row => (kind === 'all' || row.kind === kind) && (level === 'all' || row.level === level) && (!needle || JSON.stringify(row).toLowerCase().includes(needle))).slice(0, Number(limit)));
+  });
+  app.get('/api/admin/diagnostics-bundle', adminOnly, rateLimit({ windowMs: 60000, limit: 5 }), async (req, res) => {
+    let dbHealthy = false, storageHealthy = false;
+    try { await tx(c => c.query('SELECT 1')); dbHealthy = true; } catch { /* Report only health. */ }
+    try { await check(); storageHealthy = true; } catch { /* Report only health. */ }
+    const rows = [...await db.listRecent('instance-logs', 500), ...await db.listRecent('instance-log-anonymous', 100), ...anonymousRows()].sort ( (a, b) => String(b.timestamp).localeCompare(String(a.timestamp)) );
+    const posture = instancePosture(env, { dbHealthy, ...auditDelivery() });
+    const bundleRow = row => {
+      const fields = ['timestamp', 'requestId', 'actorRole', 'action', 'resourceType', 'method', 'route', 'status', 'durationMs', 'level', 'kind', 'count'];
+      const safe = redact(Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]])));
+      safe.summary = String(redact(row.summary || '')).replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[redacted]');
+      return safe;
+    };
+    res.set('Content-Disposition', 'attachment; filename="cisokit-diagnostics.json"');
+    res.json({ generatedAt: new Date().toISOString(), version: release, posture: posture.summary,
+      errorsInLast500: rows.filter(row => row.kind === 'error').length,
+      errors: rows.filter(row => row.kind === 'error').slice(0, 100).map(bundleRow), activity: rows.filter(row => row.kind === 'activity').slice(0, 100).map(bundleRow),
+      database: { healthy: dbHealthy }, storage: { healthy: storageHealthy },
+      runtime: { node: process.version, uptimeSeconds: Math.floor(process.uptime()), memory: process.memoryUsage() }, loggingFailures: logs.failed });
+  });
   app.get("/api/admin/instance-posture", adminOnly, rateLimit({ windowMs: 60000, limit: 10 }), async (req, res) => {
     const lastExport = (await db.list("events")).find(e => e.action === "export")?.updated;
     const age = value => value && Number.isFinite(Date.parse(value)) ? (Date.now() - Date.parse(value)) / DAY : null;
@@ -1418,9 +1525,12 @@ export async function createApi() {
   mountFrameworks(app, { db, actorOf });
   app.use((err, req, res, next) => {
     log("rejected");
+    const clientError = /^(Invalid archive|Invalid passphrase|Archive limit|Concurrent edit|Expired session|Identity rejected|Invalid ZIP path|Invalid ZIP entry)$/.test(err?.message || '');
+    const status = err instanceof GroupOverage ? 403 : clientError ? 400 : Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status >= 500) req.logError = redact(String(err?.name || "Error") + ": " + String(err?.message || "Server error")).slice(0, 300);
     if (err instanceof GroupOverage)
       return res.status(403).type("text/plain").send("Too many groups in the token. Use app roles or filter groups for this app.");
-    res.status(400).json({ error: "Request failed" });
+    res.status(status).json({ error: "Request failed" });
   });
   return app;
 }

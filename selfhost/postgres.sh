@@ -13,6 +13,7 @@ SET ROLE cisokit_owner;
 BEGIN;
 \i /opt/cisokit/migrations/001-tenant-store.sql
 \i /opt/cisokit/migrations/002-search-and-session.sql
+\i /opt/cisokit/migrations/003-instance-log-index.sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON records, tenant_keys, transient TO app;
 COMMIT;
 SQL

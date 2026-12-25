@@ -1,3 +1,4 @@
+import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";
 import { Chart } from "./components/Chart";
 import { TrustPublic, type Status } from "./pages/TrustPublic";
@@ -122,7 +123,7 @@ const pages: Record<string, string> = {
   help: "Help",
   invite: "Open your invite",
 };
-import { api, RequestError, sample } from "./api";
+import { lastRequestId, api, RequestError, sample } from "./api";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
   Control: "controls",
@@ -477,6 +478,14 @@ export function App() {
     try { return route === "overview" && sessionStorage.getItem(readyKey) === "1"; } catch { return false; }
   });
   const role = config?.role ?? null;
+  useEffect(() => {
+    if (!role || sample) return;
+    const onError = (event: ErrorEvent) => reportClientError(event.message, event.error?.stack);
+    const onRejection = (event: PromiseRejectionEvent) => reportClientError("Unhandled promise rejection", event.reason instanceof Error ? event.reason.stack : "");
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => { window.removeEventListener("error", onError); window.removeEventListener("unhandledrejection", onRejection); };
+  }, [role]);
   const admin = role === "admin";
   const staff = !!role && ["admin", "editor", "viewer"].includes(role);
   const outsider = role === "auditor" || role === "guest";
@@ -1558,7 +1567,7 @@ export function App() {
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
                 {route === "system" && (
                   <>
-                    {admin && <Surface><InstancePosture /></Surface>}
+                    {admin && <><Surface><InstancePosture /></Surface><Surface><InstanceLogs /></Surface></>}
                     <Surface>
                       <h2>Storage and keys</h2>
                       <p>
@@ -1739,5 +1748,14 @@ export function App() {
       </div>
     </div>
   );
+}
+const reportedErrors = new Map<string, number>();
+let reportCount = 0;
+function reportClientError(message: string, stack = "") {
+  const now = Date.now();
+  if (reportCount >= 5 || now - (reportedErrors.get(message) || 0) < 60000) return;
+  reportedErrors.set(message, now); reportCount++;
+  void fetch("/api/client-errors", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: message.slice(0, 500), stack: stack.slice(0, 1000), route: location.pathname, requestId: lastRequestId }) }).catch(() => {});
 }
 createRoot(document.getElementById("root")!).render(<App />);

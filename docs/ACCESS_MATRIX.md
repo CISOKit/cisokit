@@ -245,3 +245,5 @@ The admin Trust Center access log is a filtered view of these events (kinds `tru
 **Container logs** (`docker compose logs api worker`) are JSON lines with an event name from a fixed allowlist (`ready`, `collection`, `rejected`, `failed`, `write`, `login`, `denied`, `export`, `invite`, `rotation`, `shred`), a UTC time and redacted fields. Tokens, emails, assertions, codes, cookies and file contents are redacted before writing. That is why a log line tells you *that* something was denied, and the events register (or your IdP) tells you *who*.
 
 When you add a route, place it after the 401 gate unless it must be public, use the `policy.mjs` helpers, write its event inside the same transaction, add its row here and rerun the default Docker review (reads and empty writes for every record kind as all five roles).
+
+Logging routes: signed-in users may submit `POST /api/client-errors`; only administrators may use `GET /api/admin/logs` and `GET /api/admin/diagnostics-bundle`.

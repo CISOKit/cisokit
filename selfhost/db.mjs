@@ -19,6 +19,7 @@ const pool = new pg.Pool(
 pool.on("error", () => log("failed"));
 const auditContext = new AsyncLocalStorage();
 const auditSink = createSiemEmitter(env);
+export const emitInstanceAudit = event => auditSink.emit(event);
 export const auditDelivery = () => ({ failed: auditSink.failed, dropped: auditSink.dropped });
 export async function tx(work) {
   const c = await pool.connect();
@@ -259,6 +260,16 @@ export function repository(ring, txFor = tx) {
         id: r.id,
         updated: r.updated,
       }));
+    },
+    async listRecent(kind, n) {
+      const { rows } = await txFor(c => c.query("SELECT * FROM records WHERE tenant=$1 AND kind=$2 ORDER BY updated DESC LIMIT $3", [tenant, kind, n]));
+      return rows.map(r => ({ ...JSON.parse(open(keys.get(r.version), [tenant, kind, r.id, r.version], r.ciphertext)), id: r.id, updated: r.updated }));
+    },
+    async pruneAnonymousLogs(cap) {
+      await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));
+    },
+    async pruneInstanceLogs(cap) {
+      await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-logs' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-logs' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));
     },
     async put(kind, data, id = randomUUID(), lookup = null) {
       lookup ??= contact(kind, data);
