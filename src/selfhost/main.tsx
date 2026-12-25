@@ -719,6 +719,22 @@ export function App() {
       setError("Could not download the audit pack. Check your session and try again.");
     }
   }
+  async function exportCloud() {
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/export-cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (!response.ok) throw Error();
+      const file = await response.blob();
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const checksum = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+      const name = "cisokit-migration-" + new Date().toISOString().slice(0, 10).replaceAll("-", "") + ".zip";
+      saveFile(file, name);
+      setNotice(name + ", " + file.size + " bytes. SHA-256 " + checksum);
+    } catch {
+      setError("Cloud export failed. Check the 32 MiB limit and try again in a minute.");
+    }
+  }
   async function exportInstance(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1594,7 +1610,9 @@ export function App() {
                       </p>
                       {admin && <><p>Before a backup, key rotation or upgrade, keep an encrypted copy for recovery or transfer.</p>
                       <a href="/system#export" data-migrate="">Migrate this instance</a>
-                      <ExportForm onSubmit={exportInstance} /></>}
+                      <ExportForm onSubmit={exportInstance} />
+                      <p>For import into CISOKit Cloud. This ZIP contains confidential, unencrypted evidence. Store it securely.</p>
+                      <button type="button" onClick={exportCloud}>Export for CISOKit Cloud</button></>}
                     </Surface>
                   </>
                 )}

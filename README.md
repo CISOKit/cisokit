@@ -323,6 +323,7 @@ Every guide is plain Markdown. Most also open under Help inside CISOKit. The [do
 | [Threat model](docs/THREAT_MODEL.md) | Trust boundaries, STRIDE threats, search privacy |
 | [Hardening checklist](docs/HARDENING.md) | Lock it down before admitting staff |
 | [Operator runbook](docs/RUNBOOK.md) | Deploy, roll back, fix problems, key maintenance |
+| [Move from Self-Hosted to CISOKit Cloud](docs/MIGRATE_TO_CLOUD.md) | Export, review and import your workspace |
 | [Backup and disaster recovery](docs/BACKUP_AND_DR.md) | Protect data and keys, rehearse a restore |
 | [Upgrade and maintenance](docs/UPGRADE.md) | Test, apply and roll back a release |
 | [AWS deployment kit](docs/TERRAFORM.md) | What the Terraform module creates and the operator sequence |
@@ -332,4 +333,3 @@ Every guide is plain Markdown. Most also open under Help inside CISOKit. The [do
 | [Practitioner guides](docs/guides/) | Twelve task guides, from first Setup to the Trust Center |
 | [Decision records](docs/adr/README.md) | Why the core designs were chosen |
 | [Security policy](SECURITY.md) | Report a vulnerability |
-

@@ -1,13 +1,27 @@
-# Cloud migration export development notes
+# Move from Self-Hosted to CISOKit Cloud
 
-Cloud import is not available. This export is experimental and is not a supported migration path. Do not create or transfer a bundle for import until a compatible Cloud importer and its recovery procedure are available.
+Keep your Self-Hosted instance and a verified backup until you have checked your Cloud workspace. Pause writes during export so records and files stay consistent.
 
-The export contains confidential workspace records and unencrypted evidence. Free text and evidence may contain secrets. The field-name guard cannot detect secrets in values. Store any test bundle securely and delete it when no longer needed.
+## 1. Export from Self-Hosted
 
-The bundle includes the existing archive record kinds and a directory roster. Roster roles may be empty. SCIM groups, invites, auditor and guest links, collector snapshot state, and identity provider and integration configuration are not carried over. The current Cloud data model has no destination for company, vendors, people, assets, access, trust, trust-requests, trust-rules, history, observations, acknowledgements, audit-samples, collection-playbooks, events, or integrations. No import or rollback behavior is available yet. Keep the Self-Hosted instance and a verified backup.
+As an admin, open **System health** and choose **Export for CISOKit Cloud** under **Backups and upgrades**. Save `cisokit-migration-YYYYMMDD.zip` and its SHA-256 separately.
 
-For development, upgrade the installation and running API image first. With Docker Compose running, use ./cisokit-export or ./cisokit-export.ps1 from the installation directory. Options are --out PATH, --env PATH and --compose-file PATH. Relative paths resolve from the installation directory. The CLI refuses to overwrite a file and prints its SHA-256 and counts. Compare the hash with a trusted copy using sha256sum or Get-FileHash. The checksum file covers payload entries; the manifest also covers the checksum file. These checksums are not signatures. Pause workspace writes during export because it is not snapshot-isolated. The ZIP must be at most 32 MiB and contain at most 4096 entries.
+You can also run `./cisokit-export` or, on Windows, `.\cisokit-export.ps1` from the installation directory with Docker Compose running. Upgrade the API image first. The CLI may run local database migrations or index backfills. It prints the checksum and counts and won't overwrite an existing file. Use `--out PATH`, `--env PATH` or `--compose-file PATH` to change the output, environment file or Compose file.
 
-The CLI initializes the database and may run migrations or index backfills before export. Export also records an audit event.
+The ZIP contains confidential records and **unencrypted evidence**. Free text and files can include secrets. Store and transfer it securely, then delete it when finished. Compare the result of `sha256sum FILE.zip` or `Get-FileHash FILE.zip -Algorithm SHA256` with your trusted checksum. Checksums are not signatures. The limit is 32 MiB and 4096 ZIP entries.
 
-Version 2 is provisional. Source identity derives from the configured tenant identifier and remains stable across key rotation. Copies using the same tenant identifier have the same identity. Records retain their source updated timestamps. A future importer must scope mappings by source identity, kind and record ID; skip unchanged records, and stop for explicit review when either source or destination changed since the last import. Do not silently overwrite changes. Evidence metadata must be taken from its source records when available, with missing filenames or media types explicitly reviewed before import. No such importer or conflict resolution is implemented.
+## 2. Open your Cloud workspace
+
+Sign in as the destination organization's owner or admin. Open **Team & Seats** and select **Import from Self-Hosted** (`/account/import-self-hosted`). Check that you're in the right workspace.
+
+## 3. Review and import
+
+Choose the ZIP and select **Preview**. Check the SHA-256 and counts for each kind. Preview makes no changes. Select **Confirm import** and review the results.
+
+You can import again from the same instance. Unchanged records are skipped. Source changes update records only while their Cloud copies are untouched. Cloud edits and deletions are reported as conflicts and never overwritten. Compare conflicts with the original before deciding what to keep. Copies with the same tenant identifier share an import identity.
+
+## What moves
+
+Cloud keeps the complete records in an owner and admin import store. Where the required details are available, it also creates draft policies, risks, remediation actions, pending exceptions and vendors with an explicit valid domain. Review these entries before using them. Source approvals and assignments do not grant permissions in Cloud.
+
+**Stored** counts records kept only in the import store. These include controls and crosswalks, evidence files and mappings, versions, history, audits, frameworks, settings, events, the directory roster and all other records without a safe module match. The roster creates no accounts or invitations. Plan to reconnect integrations and identity providers and issue new access links separately.

@@ -222,6 +222,7 @@ describe("API route guards", () => {
     "/api/audits/:id/sample",
     "/api/pack/:id",
     "/api/export",
+    "/api/export-cloud",
     "/api/invite",
     "/api/invite/:id/revoke",
     "/api/trust-requests/:id/:decision",

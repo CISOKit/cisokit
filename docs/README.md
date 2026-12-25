@@ -66,6 +66,7 @@ You keep it running, backed up and patched. These are the guides you will come b
 | --- | --- |
 | [Self-hosting CISOKit](SELF_HOSTING.md) | Install, finish first run and look up every environment setting |
 | [Operator runbook](RUNBOOK.md) | Deploy, roll back, fix common problems and run key maintenance |
+| [Move from Self-Hosted to CISOKit Cloud](MIGRATE_TO_CLOUD.md) | Export, review and import your workspace |
 | [Backup and disaster recovery](BACKUP_AND_DR.md) | Protect the database, objects and keys, and rehearse a restore |
 | [Upgrade and maintenance](UPGRADE.md) | Test a release candidate, apply it and roll back |
 | [AWS deployment kit](TERRAFORM.md) | Review what the Terraform module creates and the operator plan, migrate and apply sequence |
@@ -143,4 +144,3 @@ When you check the authenticated browser run, compare the route list, restore dr
 1. Open Help in CISOKit, or open [Backup and disaster recovery](BACKUP_AND_DR.md) here.
 2. Press Ctrl+K and type `restore`.
 3. Under Guides, open Backup and disaster recovery. Use the section links to jump to Restore drill.
-
