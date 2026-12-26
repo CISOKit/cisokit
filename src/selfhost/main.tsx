@@ -1530,7 +1530,7 @@ export function App() {
                       <p className="muted">Two approvals require two different administrators. The operator counts once.</p>
                       <label>
                         <input type="checkbox" name="starter" defaultChecked /> Add the Essentials set:
-                        18 controls with test steps, mapped to 18 requirements, and 10 draft policies
+                        18 controls with test steps, mapped to 20 requirements, and 10 draft policies
                       </label>
                       {admin && !sample && <ManageFrameworks canLoad label="Pick frameworks to load" />}
                       <label><input type="checkbox" name="practice" /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>

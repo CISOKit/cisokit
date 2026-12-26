@@ -35,6 +35,7 @@ export { sharedControls, additionalControls } from "./controls.mjs";
 
 const controlsByKey = new Map(sharedControls.map(control => [control.key, control]));
 for (const control of sharedControls) {
+  if (new Set(control.requirements).size !== control.requirements.length) throw Error("Duplicate baseline mapping for " + control.key);
   for (const title of control.requirements) {
     if (!requirementTitles.includes(title)) throw Error("Unknown baseline mapping for " + control.key);
   }
@@ -48,7 +49,8 @@ export function normalizePack(source) {
     for (const [code, title, summary, links] of rows) {
       if (!code || seen.has(code)) throw Error("Duplicate requirement " + source.id + " " + code);
       seen.add(code);
-      const controls = [...new Set(links.split(/\s+/).filter(Boolean).map((k) => "CTL-" + k))];
+      const controls = links.split(/\s+/).filter(Boolean).map((k) => "CTL-" + k);
+      if (new Set(controls).size !== controls.length) throw Error("Duplicate control link " + source.id + " " + code);
       if (!title || !summary || !controls.length) throw Error("Incomplete requirement " + source.id + " " + code);
       for (const key of controls) if (!sharedControlKeys.has(key)) throw Error("Unknown control " + key);
       const guidance = controls.map(key => {

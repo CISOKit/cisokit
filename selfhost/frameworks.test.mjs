@@ -10,7 +10,7 @@ import { libraries } from "./libraries.mjs";
 import { sharedCore } from "./shared.mjs";
 import { requirementCatalog, starterControls, frameworkPacks as catalogPacks } from "./catalog.mjs";
 import { requirements as baselineRequirements } from "./model.mjs";
-import { frameworkSelection, stableId } from "./framework-packs.mjs";
+import { frameworkSelection, loadFrameworks, requirementId, stableId } from "./framework-packs.mjs";
 import { kinds } from "./archive.mjs";
 import { packageFiles } from "../scripts/source-digest.mjs";
 
@@ -21,7 +21,7 @@ describe("framework packs", () => {
       "nydfs_500", "hipaa", "gdpr", "ccpa_cpra", "iso27701", "iso42001", "eu_ai_act", "nist_800_53", "nist_800_171", "cmmc_2",
       "fedramp_moderate", "govramp", "csa_ccm", "owasp_asvs", "dora", "nis2"]);
     expect(catalogPacks).toBe(frameworkPacks);
-    expect(count("essentials")).toBe(18);
+    expect(count("essentials")).toBe(20);
     expect(frameworkById("essentials").controlCount).toBe(18);
     expect(count("soc2")).toBeGreaterThanOrEqual(60);
     expect(count("nist_csf")).toBe(106);
@@ -47,7 +47,7 @@ describe("framework packs", () => {
       for (const field of ["id", "name", "shortName", "version", "description"]) expect(pack[field], pack.id + " " + field).toBeTruthy();
       expect(typeof pack.recommended, pack.id).toBe("boolean");
       expect(pack.description.length, pack.id).toBeGreaterThan(60);
-      expect(pack.requirementCount, pack.id).toBeGreaterThanOrEqual(pack.id === "essentials" ? 18 : 25);
+      expect(pack.requirementCount, pack.id).toBeGreaterThanOrEqual(pack.id === "essentials" ? 20 : 25);
       expect(frameworkSummary(pack)).toMatchObject({ id: pack.id, category: pack.category, loaded: false });
     }
     expect(frameworkById("essentials").category).toBe("Starter");
@@ -84,7 +84,7 @@ describe("framework packs", () => {
     expect(codes("csa_ccm").map(c => c.split("-")[0]).filter((v, i, a) => a.indexOf(v) === i)).toHaveLength(17);
   });
   it("keeps the Essentials starter set intact", () => {
-    expect(requirementCatalog).toHaveLength(18);
+    expect(requirementCatalog).toHaveLength(20);
     expect(starterControls).toHaveLength(18);
     expect(sharedControls.slice(0, 18).map(c => c.key)).toEqual(starterControls.map(c => c.key));
     const essentials = frameworkById("essentials");
@@ -120,6 +120,38 @@ describe("framework packs", () => {
     const used = new Set(frameworkPacks.filter(p => p.id !== "essentials").flatMap(p => p.controlKeys));
     expect(sharedControls.filter(c => !used.has(c.key))).toEqual([]);
   });
+  it("loads every mapping with unique, reproducible record IDs", async () => {
+    const records = new Map();
+    const store = {
+      list: kind => records.get(kind) ?? [],
+      put(kind, data, id) {
+        if (kind === "events") return;
+        if (!records.has(kind)) records.set(kind, []);
+        records.get(kind).push({ ...data, id });
+      },
+    };
+    const ids = frameworkPacks.map(p => p.id);
+    await loadFrameworks(store, ids, "test");
+    const controls = new Map(store.list("controls").map(c => [c.id, c.key]));
+    expect(controls.size).toBe(sharedControls.length);
+    for (const c of sharedControls) expect(controls.get(stableId(c.key))).toBe(c.key);
+    const rows = store.list("framework-requirements");
+    expect(rows).toHaveLength(frameworkPacks.flatMap(p => p.requirements).length);
+    for (const row of rows) {
+      expect(row.id).toBe(requirementId(row.framework, row.code));
+      expect(row.controls.map(id => controls.get(id))).toEqual(row.keys);
+      expect(new Set(row.controls).size).toBe(row.controls.length);
+    }
+    const links = store.list("control-crosswalk");
+    expect(links).toHaveLength(sharedControls.flatMap(c => c.requirements).length);
+    for (const link of links) {
+      expect(baselineRequirements).toContain(link.Requirement);
+      expect(link.id).toBe(stableId(controls.get(link.Control) + ":" + link.Requirement));
+    }
+    const all = [...records.values()].flat();
+    expect(new Set(all.map(r => r.id)).size).toBe(all.length);
+    expect(await loadFrameworks(store, ids.reverse(), "test")).toEqual({ addedControls: 0, addedLinks: 0, addedRequirements: 0 });
+  });
   it("resolves every illustrative reference to a current pack requirement", () => {
     for (const { library, links } of libraries) {
       const pack = frameworkPacks.find(p => p.shortName === library);
@@ -128,14 +160,15 @@ describe("framework packs", () => {
     }
   });
   it("rejects incomplete or unknown links", () => {
-    const base = {id:"x", name:"X", shortName:"X", version:"1", description:"X", recommended:false};
+    const base = {category:"Starter", id:"x", name:"X", shortName:"X", version:"1", description:"X", recommended:false};
+    expect(() => normalizePack({...base, groups:[["A", [["1", "T", "S", "ACC-01 ACC-01"]]]]})).toThrow(/Duplicate control link/);
     expect(() => normalizePack({...base, groups:[["A", [["1", "T", "S", "ACC-99"]]]]})).toThrow();
     expect(() => normalizePack({...base, groups:[["A", [["1", "T", "S", ""]]]]})).toThrow();
     expect(() => normalizePack({...base, groups:[["A", [["1", "T", "S", "ACC-01"], ["1", "T", "S", "ACC-01"]]]]})).toThrow();
   });
   it("ships no restricted names and no long dashes in framework data", () => {
     const term = (...parts) => parts.join("");
-    const banned = [term("fa", "ir"), term("hi", "trust"), term("harbor", "line"), term("boise", "cyber"), term("boul", "der"),
+    const banned = [term("af", "stud"), term("free ", "forever"), term("fa", "ir"), term("hi", "trust"), term("harbor", "line"), term("boise", "cyber"), term("boul", "der"),
       term("hal", "cyon"), term("clear", "way"), term("telle", "scope"), term("van", "ta"), term("dra", "ta"),
       term("zen", "grc"), term("thoro", "pass"), term("security", "blox"), term("supabase", ".co"), term("stripe", ".com")];
     const dashes = new RegExp("[" + String.fromCharCode(0x2013) + String.fromCharCode(0x2014) + "]");
@@ -368,7 +401,7 @@ describe("framework API", () => {
     const [essentials] = (await call("frameworks/state")).loadedFrameworks;
     expect(essentials.totals.Covered).toBe(1);
     expect(essentials.readyControls).toBe(1);
-    expect(essentials.readiness).toBe(Math.round(1 / 18 * 100));
+    expect(essentials.readiness).toBe(Math.round(1 / 20 * 100));
   });
   it("limits loading to administrators and rejects invalid bodies and other origins", async () => {
     for (const role of ["editor", "viewer", "auditor"])
