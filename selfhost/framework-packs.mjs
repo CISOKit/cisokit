@@ -1,9 +1,5 @@
 /** Framework loading, private library import and shared control coverage. */
 import { library } from "./inventory-import.mjs";
-// Multi-framework loading. Requirements from every loaded framework link to shared canonical
-// controls, so overlapping requirements reuse one control and its evidence. Loading is
-// idempotent: record ids are derived from stable keys, so a repeat load adds nothing.
-// Server code decides access. The SPA only hides what a role cannot use.
 import { createHash } from "node:crypto";
 import { frameworkPacks, frameworkById, frameworkSummary, sharedControls } from "./frameworks/index.mjs";
 import { requirements as baselineRequirements, singleton } from "./model.mjs";
@@ -212,6 +208,8 @@ export function mountFrameworks(app, { db, actorOf }) {
   app.post("/api/frameworks/map", async (req,res) => {
     if (!can(req.user.role,"write","control-crosswalk")) return res.sendStatus(403);
     const {requirement, control, remove} = req.body ?? {};
+    if (remove !== undefined && typeof remove !== "boolean") return res.sendStatus(400);
+    // Only imported requirements can change. Serialize link edits with library loads.
     const ok = await db.withCollectionLock(async store => {
       const row = (await store.list("framework-requirements")).find(r => r.id === requirement);
       if (!row || !(await store.list("frameworks")).some(p => p.custom && p.id === row.framework) ||

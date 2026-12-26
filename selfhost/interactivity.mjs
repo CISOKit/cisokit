@@ -1,7 +1,4 @@
 /** Staff workflows, control history and role-checked mutations. */
-// Phase 0 shared interactivity contracts (C3): saved overview layouts, manual control
-// tests, bulk edits, actions raised from coverage gaps, record history and control
-// timelines. Server code decides access. The SPA only hides what a role cannot use.
 import { createHash } from "node:crypto";
 import { sections, choices } from "./model.mjs";
 import { can } from "./policy.mjs";

@@ -24,6 +24,22 @@ The original hosted routes are outside the crawler's scope. The route test reads
 
 Overview lists overdue reviews and work due in the next 14 days. The optional reminder webhook is off by default and requires an administrator to trigger each delivery. The executive summary exports framework coverage, control status, reminders, risks, remediation, vendor tiers and active audit status as Markdown or printable HTML.
 
-Audits can sample sealed evidence or a CSV with a unique id or title per row. The population SHA-256 covers the sorted identifiers. Replay a draw with the recorded seed, sample size and original population. The Audit Pack manifest preserves the selected ticket rows. Keep the original CSV for verification.
+Scheduled and in-progress tests appear in reminders when due within 14 days or overdue. An assignment replaces the cadence reminder for the same control and date. Scheduling a run leaves the last completed result unchanged.
 
-Set TRUST_WEBHOOK_URL to an HTTPS endpoint to receive a request ID, audience and timestamp after each public access request. Delivery is off by default and failures do not affect the request. Signed NDA links are visible only to staff.
+## Engagements and sampling
+
+An auditor signed in through a group can switch between audits assigned to their email. An invitation covers just one audit, even if the email has other assignments. The portal shows requests, progress and sample metadata for the selected engagement. Only administrators can export packs. Closing an audit ends sampling, new invitations, discussion and review changes. Existing records remain readable.
+
+For ticket sampling, upload a UTF-8 CSV up to 1 MiB with at most 5,000 data rows and 32 columns. Use a unique, nonempty id per row. If the id column is absent, title becomes the identifier. The pack includes every identifier and the full selected rows. Use opaque identifiers and remove sensitive columns before uploading.
+
+The population SHA-256 covers sorted identifiers joined with line breaks. It does not verify other cell values. Keep the original CSV and use the recorded sample size and seed to repeat a draw while the audit is open.
+
+## Custom libraries and Trust Center
+
+Administrators can preview and import up to 1,000 requirements per library from a CSV or JSON array up to 1 MiB. Each entry needs a unique code, title and description. Administrators and editors can map these requirements to existing controls. Built-in mappings stay separate.
+
+On /trust, administrators can link an uploaded vault file to a request as its signed NDA. Only staff can see this link. Linking a document does not approve access or replace the guest acknowledgement.
+
+Set TRUST_WEBHOOK_URL to a public HTTPS endpoint to receive a request ID, the fixed audience label and a timestamp after each public access request. An empty setting disables delivery. Failures do not affect the request. CRM lookups and reminder delivery have separate settings.
+
+Encrypted CSK1 backups and version 2 Cloud migration ZIPs use the existing record kinds for assignments, samples, libraries, mappings and NDA links. The migration ZIP includes decrypted evidence. Protect it during storage and transfer.

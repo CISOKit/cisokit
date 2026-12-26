@@ -1,6 +1,4 @@
 /** Shared staff framework state. Server permissions govern imports and mappings. */
-// Loaded framework packs, shared by the picker, Overview, Controls and Crosswalk. One fetch
-// serves every component on the page, and a load refreshes them all in place.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, sample } from "../api";
 

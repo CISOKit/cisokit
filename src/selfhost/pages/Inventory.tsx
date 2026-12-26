@@ -50,7 +50,7 @@ async function upload(file:FormDataEntryValue | null) {
 export function TicketDraw({audit}:{audit:string}) {
   const [message, report] = useState("");
   return <details><summary>Sample tickets from CSV</summary>
-    <p>Use an id or title column with unique values. Up to 1 MiB, 5,000 rows and 32 columns. Drawn rows will be shared in the audit pack.</p>
+    <p>Use an id or title column with unique values. Up to 1 MiB, 5,000 rows and 32 columns. The audit pack includes all identifiers and the full rows drawn. Use non-sensitive IDs.</p>
     <form className="grid gap-2" onSubmit={async e => {
       e.preventDefault();
       const data = new FormData(e.currentTarget);

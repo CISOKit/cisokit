@@ -1,5 +1,6 @@
+/** Webhook destination and audit redaction regression tests. */
 import { describe, expect, it, vi } from "vitest";
-import { createSiemEmitter, formatSiemEvent, redactAuditPayload, signSiemPayload } from "./siem-audit.mjs";
+import { publicWebhookAddress, sendWebhook, createSiemEmitter, formatSiemEvent, redactAuditPayload, signSiemPayload } from "./siem-audit.mjs";
 
 describe("SIEM audit output", () => {
   it("redacts nested credentials and personal information", () => {
@@ -18,6 +19,12 @@ describe("SIEM audit output", () => {
     expect(JSON.stringify(result)).not.toContain("person@example.invalid");
     expect(JSON.stringify(result)).not.toContain("hidden");
     expect(formatSiemEvent({ action: "update" }).outcome).toBe("success");
+  });
+  it("rejects local and reserved webhook addresses before connecting", async () => {
+    expect(publicWebhookAddress("8.8.8.8")).toBe(true);
+    expect(publicWebhookAddress("2606:4700:4700::1111")).toBe(true);
+    for (const host of ["127.1","169.254.169.254","10.0.0.1","[::1]","[::ffff:7f00:1]","[::7f00:1]","[64:ff9b:1::1]","[fec0::1]","192.0.2.1"])
+      await expect(sendWebhook("https://"+host,null,"{}",false)).rejects.toThrow("address rejected");
   });
   it("rejects insecure webhook configuration", () => {
     expect(() => createSiemEmitter({ SIEM_WEBHOOK_URL: "http://localhost/", SIEM_WEBHOOK_SECRET: "key" })).toThrow();

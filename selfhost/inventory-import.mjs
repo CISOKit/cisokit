@@ -5,6 +5,10 @@ import { drawSample, method, populationDigest } from "./sampling.mjs";
 function check(ok) {
   if (!ok) throw new Error("Invalid import");
 }
+// Apply the same spreadsheet guard to CSV cells, JSON strings and pack metadata.
+function safeCell(value) {
+  return !/^[=+@-]/.test(value.trimStart().normalize("NFKC")) && !/[\ud800-\udfff]/u.test(value);
+}
 function bounded(text) {
   check(typeof text === "string" && !text.includes("\ufffd"));
   if (Buffer.byteLength(text) > 1048576) throw new RangeError("File too large");
@@ -17,6 +21,7 @@ function csv(text) {
   const rows = [];
   let row = [], cell = "", quoted = false, closed = false;
   for (let i = 0; i <= text.length; i++) {
+    check(cell.length <= 4096);
     const c = text[i];
     if (quoted) {
       check(c !== undefined);
@@ -25,7 +30,7 @@ function csv(text) {
       else { quoted = false; closed = true; }
     } else if (c === undefined || c === "," || c === "\n" || c === "\r") {
       if (c === undefined && !row.length && !cell && !closed) break;
-      check(row.length < 32 && cell.length <= 4096 && !/[\x00-\x09\x0b-\x0d\x0e-\x1f]/.test(cell) && !/^[=+@-]/.test(cell.trim()));
+      check(row.length < 32 && !/[\x00-\x09\x0b-\x0d\x0e-\x1f]/.test(cell) && safeCell(cell));
       row.push(cell.trim());
       cell = "";
       closed = false;
@@ -71,7 +76,7 @@ export function library({title, version, source, content, format}) {
   }
   check(Array.isArray(entries) && entries.length > 0 && entries.length <= 1000);
   function field(value, max) {
-    check(typeof value === "string" && value.trim() && value.length <= max && !/[\x00-\x1f]/.test(value));
+    check(typeof value === "string" && value.trim() && value.length <= max && safeCell(value) && !/[\x00-\x1f]/.test(value));
     return value.trim();
   }
   const codes = new Set();

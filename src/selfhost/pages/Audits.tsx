@@ -7,7 +7,6 @@ import { api } from "../api";
 import { choices } from "../../../selfhost/model.mjs";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
-// Ported from AuditorPortalManager
 import Surface from "@/components/primitives/Surface";
 import { ActionError, type Problem } from "../components/ActionError";
 import { StatusChip } from "../components/StatusChip";
@@ -35,7 +34,7 @@ function PeriodReport({ audit, data, eligible }: {
   const history = data["control-tests"] ?? tests;
   const coverage = auditPeriodCoverage(audit.Control, audit["Period start"], audit["Period end"], history ?? []);
   const packet = <AuditorPacketButton audit={audit} control={data.controls?.find(c => c.id === audit.Control)}
-    coverage={coverage} eligible={eligible} requests={data.auditor ?? []}/>;
+    coverage={coverage} eligible={eligible} requests={(data.auditor ?? []).filter(r => r.Audit === audit.id)}/>;
   if (!coverage) return <><p>Select a control and a valid audit period to calculate coverage.</p>{packet}</>;
   if (!history) return history === null ? <p role="alert">Test history unavailable. <button type="button" onClick={() => retry(attempt + 1)}>Retry</button></p> : <p>Loading test history...</p>;
   return <section className="grid gap-2" aria-label="Audit period coverage">
@@ -108,9 +107,9 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
   const control = (data.controls||[]).find(c=>c.id===audit.Control);
   const exceptions = (data.exceptions||[]).filter(e=>scope(e)&&e.State==="Approved"&&Date.parse(e.Expires)+86400000>Date.now());
   return <Surface><h3>Audit readiness</h3>
-    {action && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded").map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
+    {action && !audit.closedAt && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded").map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
     {acceptError && <p role="alert">{acceptError}</p>}{acceptNotice && <p role="status">{acceptNotice}</p>}
-    <ComparisonPanel audit={audit} controls={data.controls || []} writable={!!action}/>
+    <ComparisonPanel audit={audit} controls={data.controls || []} writable={!!action && !audit.closedAt}/>
     <PeriodReport audit={audit} data={data} eligible={preview?.population ?? []}/>
     {preview && (preview.ready ? <>
       <StatusChip label="Ready to sample"/>
@@ -121,7 +120,7 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
     {!!preview?.requestPopulation?.length && <section>
       <p>Request missing files from the control owner. The auditor will receive only the selected mapping receipts. Evidence is still missing.</p>
       <ul>{preview.requestPopulation.map(r=><li key={r.id}>{r.title}</li>)}</ul>
-      {action && <button type="button" onClick={()=>action("audits/"+audit.id+"/sample",{mode:"requests"},"Missing file requests added to the Auditor Portal.")}>Sample requests for missing files</button>}
+      {action && !audit.closedAt && <button type="button" onClick={()=>action("audits/"+audit.id+"/sample",{mode:"requests"},"Missing file requests added to the Auditor Portal.")}>Sample requests for missing files</button>}
     </section>}
     {/* The server checks closure again while holding the engagement lock. */}
     {action && !audit.closedAt && <TicketDraw audit={audit.id}/>}
@@ -133,7 +132,7 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
     <p>{audit["Period end"] ? expiring.length+(expiring.length === 1 ? " file expires during the period" : " files expire during the period") : "Set both period dates to check file expiry."}</p>
     {action && (
       <>
-        <button type="button" disabled={!preview?.ready} title={audit.guidance}
+        <button type="button" disabled={!!audit.closedAt || !preview?.ready} title={audit.guidance}
           onClick={() =>
             action("audits/" + audit.id + "/sample", {mode:"files"}, "Sample added to the Auditor Portal.")
           }
@@ -141,7 +140,7 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
           Draw a reproducible sample
         </button>
         <a href={"/api/pack/" + audit.id + "?format=zip"} onClick={downloadPack}>Download audit pack</a>
-        {audit["Auditor email"] && (
+        {!audit.closedAt && audit["Auditor email"] && (
           <button type="button"
             onClick={() =>
               action(

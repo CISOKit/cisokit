@@ -423,6 +423,7 @@ describe("program reviews", () => {
 
   it("keeps an invited auditor within one audit even when the email matches another",async()=>{
     const email = testAddress("auditor"), audit = randomUUID();
+    await db.put("audits",{"Auditor email":email},audit);
     const invite = await db.put("invites",{role:"auditor",email,audit,expires:"2099-01-01"});
     await db.remember("session",sid.auditor,{invite});
     const cookie = as("auditor");
@@ -449,7 +450,8 @@ describe("program reviews", () => {
   it("scopes comments, returns with a reason, resubmits and accepts pinned evidence",async()=>{
     const cookie = as("auditor"), editor = as("editor");
     const evidenceId = await db.put("evidence-vault",{object:"file",uploadedBy:testAddress("editor")});
-    const request = {title:"Request",Audit:randomUUID(),Status:"Open","Auditor email":testAddress("auditor"),evidenceId,objectId:"file"};
+    const Audit = await db.put("audits",{"Auditor email":testAddress("auditor")});
+    const request = {title:"Request",Audit,Status:"Open","Auditor email":testAddress("auditor"),evidenceId,objectId:"file"};
     const id = await db.put("auditor",request);
     const other = await db.put("auditor",{...request,"Auditor email":testAddress("other")});
     const path = "auditor/"+id+"/";
@@ -511,7 +513,8 @@ it("limits viewer submissions to the linked control owner and guards generic wor
 
 it("does not accept mapping receipts or allow the uploader to accept evidence",async()=>{
   const evidenceId = await db.put("evidence-vault",{object:"file",uploadedBy:"Operator"});
-  const request = {Status:"Responded",evidenceId,objectId:"file","Auditor email":testAddress("auditor")};
+  const Audit = await db.put("audits",{"Auditor email":testAddress("auditor")});
+  const request = {Audit,Status:"Responded",evidenceId,objectId:"file","Auditor email":testAddress("auditor")};
   const id = await db.put("auditor",request);
   await call("auditor/"+id+"/accept",{body:{reason:"Self approval"},status:403});
   const receipt = await db.put("auditor",{...request,mode:"requests",form:"receipt"});

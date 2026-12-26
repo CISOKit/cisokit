@@ -1,4 +1,4 @@
-// Pure request rules shared by the API handlers and their tests. No I/O here.
+/** Session scope, reader projections and workflow decisions. */
 import { outside } from "./policy.mjs";
 
 export const emailPattern = /^[^@\s]{1,64}@[^@\s]{1,190}\.[a-z]{2,}$/i;
@@ -42,6 +42,11 @@ export function assignedRequest(user, row) {
   return user.role === "auditor" && !!user.email &&
     row["Auditor email"]?.trim().toLowerCase() === user.email.toLowerCase() &&
     (!user.invite || (!!user.audit && user.audit === row.Audit));
+}
+
+// A copied request email cannot grant access after reassignment or restore.
+export function assignedAudit(user, audit) {
+  return !!audit && assignedRequest(user, {Audit:audit.id, "Auditor email":audit["Auditor email"]});
 }
 
 export function eligibleStatement(email, row) {

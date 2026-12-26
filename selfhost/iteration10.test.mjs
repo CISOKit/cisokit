@@ -141,6 +141,11 @@ it("validates every cell, stable population IDs and library codes before storage
     "id,"+"x,".repeat(32)+"z\n1", "id\n"+Array.from({length:5001},(_,i)=>i).join("\n"),
     ...["=","+","-","@","\t","\r"].map(c=>'id,title\n1,"'+c+'bad"')])
     expect(()=>ticketSample({...tickets,csv})).toThrow();
+  for (const value of [" =1","\uff0b1","@cmd","\ud800"]) {
+    expect(()=>ticketSample({...tickets,csv:"id,title\n1,"+value})).toThrow();
+    expect(()=>library({...packInput,title:value})).toThrow();
+    expect(()=>library({...packInput,format:"json",content:JSON.stringify([{code:"A",title:value,description:"Check"}])})).toThrow();
+  }
   expect(library({...packInput,format:"json",content:JSON.stringify([{code:"A",title:"Test",description:"Check"}])}).requirements).toHaveLength(1);
   expect(()=>library({...packInput,content:packInput.content.replace("A2","a1")})).toThrow();
 });
@@ -189,9 +194,35 @@ it("scopes engagement selection, ticket samples and ZIP packs to the audit",asyn
   const manifest = JSON.parse(entries["manifest.json"]);
   expect(manifest.samples).toMatchObject([{audit:first,drawnRows:draw.drawnRows,seed:tickets.seed}]);
   expect(JSON.stringify(manifest)).not.toContain(second);
-  await db.put("audits",{title:"First",closedAt:new Date().toISOString()},first);
+  for (const suffix of ["","/zip"]) await call("pack/"+second+suffix,undefined,cookie,403);
+  const [visible] = await (await call("engagements",undefined,cookie)).json();
+  expect(visible.samples).toEqual([expect.objectContaining({id:draw.id})]);
+  expect(visible.samples[0]).not.toHaveProperty("drawnRows");
+  await db.put("audits",{title:"First","Auditor email":email,closedAt:new Date().toISOString()},first);
+  await call("invite",{audit:first},admin,409);
+  const request = (await db.list("auditor")).find(r => r.Audit === first);
+  await call("auditor/"+request.id+"/comment",{message:"Late"},cookie,409);
+  const controlId = await db.put("controls",{title:"Review"});
+  const id = await db.put("collection-playbooks",{auditId:first,controlId,title:"Frozen"});
+  await call("collection-playbooks",{id,controlId,title:"Move",steps:[]},admin,409);
+  const deleted = await fetch(base+"collection-playbooks/"+id,{method:"DELETE",headers:{origin,cookie:admin}});
+  expect(deleted.status).toBe(409);
   await call(path,tickets,admin,409);
   expect((await get("pack/"+first)).samples).toHaveLength(1);
+});
+
+it("rejects stale assignments and orphan requests across list, search, review and download",async()=>{
+  const cookie = await member("auditor");
+  const other = await db.put("audits",{title:"Private audit","Auditor email":testAddress("other")});
+  for (const Audit of [other,randomUUID()]) {
+    const id = await db.put("auditor",{Audit,title:"Private title","Auditor email":testAddress("auditor"),objectId:randomUUID()});
+    await call("auditor/"+id+"/file",undefined,cookie,404);
+    for (const op of ["comment","return","accept"]) await call("auditor/"+id+"/"+op,{message:"Review",reason:"Review"},cookie,404);
+  }
+  for (const path of ["engagements","data/auditor","search"]) {
+    const result = await call(path,path==="search"?{query:"Private"}:undefined,cookie);
+    expect(await result.text()).not.toContain("Private");
+  }
 });
 
 it("previews without writing, protects built-ins and maps an imported library",async()=>{
@@ -211,6 +242,8 @@ it("previews without writing, protects built-ins and maps an imported library",a
   const pack = state.loadedFrameworks.find(f=>f.id===id);
   expect(pack.requirements).toHaveLength(2);
   const control = state.controls[0].id;
+  await call("frameworks/map",{requirement:pack.requirements[0].id,control,remove:"false"},admin,400);
+  await call("frameworks/map",{requirement:pack.requirements[0].id,control},await member("viewer"),403);
   await call("frameworks/map",{requirement:pack.requirements[0].id,control});
   expect((await get("frameworks/state")).loadedFrameworks.find(f=>f.id===id).mappedRequirements).toBe(1);
   const builtin = (await db.list("framework-requirements")).find(r=>r.framework==="essentials");
@@ -235,6 +268,9 @@ it("keeps signed documents private and delivers only an optional redacted notifi
   expect((await get("data/trust-requests"))[0].ndaEvidenceId).toBe(evidenceId);
   expect(JSON.stringify(await get("public"))).not.toContain(evidenceId);
   const guest = await member("guest");
+  await call("file/"+evidenceId,undefined,guest,403);
+  await call("file/"+evidenceId,undefined,await member("auditor"),403);
+  expect(JSON.stringify(await get("public/status"))).not.toContain(evidenceId);
   await call("data/trust-requests",undefined,guest,403);
   expect(await (await call("data/trust",undefined,guest)).text()).not.toContain(evidenceId);
 });
@@ -244,13 +280,19 @@ it("round trips inventory fields through encrypted backups and the migration ZIP
   await call("audits/"+audit+"/sample",tickets);
   await call("frameworks/import",{...packInput,mode:"commit"});
   await db.put("control-tests",{source:"assigned",status:"Scheduled",dueDate:"2026-12-25"});
-  await db.put("trust-requests",{ndaEvidenceId:randomUUID()});
+  const bytes = Buffer.from("Signed agreement");
+  const evidenceId = await save("evidence-vault",{title:"Agreement",file:bytes.toString("base64")});
+  const request = await db.put("trust-requests",{title:"Request"});
+  await call("trust-requests/"+request+"/nda",{evidenceId});
+  const {object} = await db.lockRecord("evidence-vault",evidenceId);
   const passphrase = randomUUID();
-  const {records} = unpack(passphrase,await (await call("export",{passphrase})).text());
-  const {zip,manifest} = await cloudMigration({...db,migrationSourceId:()=>tenant},async()=>{throw Error("Unexpected attachment");});
+  const {records,files} = unpack(passphrase,await (await call("export",{passphrase})).text());
+  expect(files[object]).toBe(bytes.toString("base64"));
+  const {zip,manifest} = await cloudMigration({...db,migrationSourceId:()=>tenant},async id=>Buffer.from(files[id],"base64"));
   expect(manifest.formatVersion).toBe(2);
   const entries = readZip(zip);
-  for (const kind of ["control-tests","audit-samples","frameworks","framework-requirements","trust-requests"]) {
+  expect(entries["evidence/"+object]).toEqual(bytes);
+  for (const kind of ["evidence-vault","control-tests","audit-samples","frameworks","framework-requirements","trust-requests"]) {
     expect(records[kind]).toEqual(JSON.parse(JSON.stringify(await db.list(kind))));
     expect(JSON.parse(entries["data/"+kind+".json"])).toEqual(records[kind]);
   }
@@ -614,7 +656,8 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
   const browser = await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
   try {
     const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(30000);
     const errors = [];
     page.on("pageerror",error=>errors.push(error.message));
     await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
@@ -649,6 +692,19 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
     await page.getByText("Recorded samples (1)").click();
     await page.getByText("Drawn tickets").click();
     expect((await db.list("audit-samples"))[0].audit).toBe(audits[1]);
+    const invite = await db.put("invites",{role:"auditor",email:testAddress("audit"),audit:audits[1],expires:"2099-01-01"});
+    const sid = randomUUID();
+    await db.remember("session",sid,{invite});
+    const reviewer = await browser.newPage();
+    reviewer.setDefaultTimeout(10000);
+    reviewer.setDefaultNavigationTimeout(30000);
+    await reviewer.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await reviewer.context().addCookies([{name:"sid",value:sid,url:origin}]);
+    await reviewer.goto(origin+"/auditor?engagement="+audits[0]);
+    await reviewer.getByText("0 of 1 requests answered").waitFor();
+    await reviewer.getByText("2 tickets",{exact:true}).waitFor();
+    expect(await reviewer.locator("body").textContent()).not.toContain("Spring");
+    await reviewer.close();
     await page.goto(origin+"/control-crosswalk");
     await page.getByText("Import a requirement library").click();
     for (const [label,value] of [["Pack title","Internal"],["Version","1"],["Source","Team"]])

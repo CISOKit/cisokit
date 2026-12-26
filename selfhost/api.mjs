@@ -80,7 +80,7 @@ import {
   publicTrust, publicAreas, publishedCounts, monitoringStatus, approvalState,
   trustRequest, eligibleStatement,
   decideTrustRequest,
-  visibleRows, assignedRequest,
+  visibleRows, assignedRequest, assignedAudit,
   campaignEntries,
   revocationAction,
 } from "./workflows.mjs";
@@ -570,11 +570,12 @@ export async function createApi() {
     const audits = await db.list("audits");
     // Check both assignment and invite scope before projecting titles or sample metadata.
     const visible = audits.filter(a => staff(req.user.role) ||
-      assignedRequest(req.user, {Audit:a.id, "Auditor email":a["Auditor email"]}));
+      assignedAudit(req.user, a));
     const selected = req.query.engagement;
     if (selected !== undefined && !visible.some(a => a.id === selected)) return res.sendStatus(404);
     const samples = await db.list("audit-samples");
     res.json(visible.filter(a => selected === undefined || a.id === selected).map(a => ({id:a.id, title:a.title, closed:!!a.closedAt,
+      "Period start":a["Period start"], "Period end":a["Period end"],
       samples:samples.filter(s => s.audit === a.id).map(({id, mode, seed, size, population, populationSha256}) =>
         ({id, mode, seed, size, population, populationSha256}))})));
   });
@@ -590,7 +591,7 @@ export async function createApi() {
     let rows = await db.list(kind, own ? req.user.email : null);
     if (req.query.engagement !== undefined && ["auditor","audits","audit-samples"].includes(kind)) {
       const audit = (await db.list("audits")).find(a => a.id === req.query.engagement);
-      if (!audit || (own && !assignedRequest(req.user, {Audit:audit.id, "Auditor email":audit["Auditor email"]})))
+      if (!audit || (own && !assignedAudit(req.user, audit)))
         return res.sendStatus(404);
       rows = rows.filter(r => (kind === "auditor" ? r.Audit : kind === "audits" ? r.id : r.audit) === audit.id);
     }
@@ -630,6 +631,7 @@ export async function createApi() {
       const periods = new Map((await db.list("audits")).map(a => [a.id, a]));
       const owned = new Set(req.user.role === "viewer" && req.user.email
         ? (await db.list("controls")).filter(c => c.Owner?.trim().toLowerCase() === req.user.email.toLowerCase()).map(c => c.id) : []);
+      if (own) rows = rows.filter(row => assignedAudit(req.user, periods.get(row.Audit)));
       return res.json(visibleRows(req.user, kind, rows).map(row => {
         const audit = periods.get(row.Audit);
         return audit ? { ...row, auditClosed:!!audit.closedAt, ownerCanSubmit:!audit.closedAt && owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;
@@ -652,7 +654,8 @@ export async function createApi() {
     if (typeof query !== "string" || query.length > 100) return res.sendStatus(400);
     if (auditor) {
       const rows = visibleRows(req.user, "auditor", await db.list("auditor", req.user.email));
-      return res.json(requestIndex(rows, query));
+      const assigned = new Set((await db.list("audits")).filter(a => assignedAudit(req.user,a)).map(a => a.id));
+      return res.json(requestIndex(rows.filter(r => assigned.has(r.Audit)), query));
     }
     res.json(await recordIndex(db, query));
   });
@@ -780,10 +783,13 @@ export async function createApi() {
         !Array.isArray(req.body.steps) || req.body.steps.length > 100 || req.body.steps.some(s => typeof s !== "string" || s.length > 16000)) return res.sendStatus(400);
     data.steps = req.body.steps.map(s => s.trim());
     const result = await db.transaction(async store => {
-      const audit = data.auditId && await store.lockRecord("audits", data.auditId);
-      if (audit?.closedAt) return "closed";
       const previous = req.body.id && await store.lockRecord("collection-playbooks", req.body.id);
       if (req.body.id && !previous) return null;
+      // Lock the playbook first, then both audits in stable order for moves.
+      for (const auditId of [...new Set([previous?.auditId, data.auditId].filter(Boolean))].sort()) {
+        const audit = await store.lockRecord("audits", auditId);
+        if (!audit || audit.closedAt) return "closed";
+      }
       if (previous?.carriedFrom) data.carriedFrom = previous.carriedFrom;
       data.revision = (previous?.revision || 0) + 1;
       data.updated = new Date().toISOString();
@@ -803,11 +809,13 @@ export async function createApi() {
       const store = repository(ring, fn => fn(c));
       const previous = await store.lockRecord("collection-playbooks", req.params.id);
       if (!previous) return false;
+      if (previous.auditId && (await store.lockRecord("audits", previous.auditId))?.closedAt) return "closed";
       await store.put("history", {kind:"collection-playbooks", previous});
       await c.query("DELETE FROM records WHERE tenant=current_setting('app.tenant')::uuid AND kind=$1 AND id=$2", ["collection-playbooks", req.params.id]);
       await store.put("events", {title:"delete collection-playbooks", action:"delete", kind:"collection-playbooks", record:req.params.id, actor:actorOf(req.user)});
       return true;
     });
+    if (result === "closed") return res.sendStatus(409);
     if (!result) return res.sendStatus(404);
     res.json({ok:true});
   });
@@ -1017,7 +1025,8 @@ export async function createApi() {
     if (!staff(req.user.role) && req.user.role !== "auditor") return res.sendStatus(403);
     const row = (await db.list("auditor")).find((r) => r.id === req.params.id);
     if (!row?.objectId) return res.sendStatus(404);
-    if (req.user.role === "auditor" && !assignedRequest(req.user, row))
+    if (req.user.role === "auditor" && (!assignedRequest(req.user, row) ||
+        !assignedAudit(req.user, (await db.list("audits")).find(a => a.id === row.Audit))))
       return res.sendStatus(404);
     const bytes=await download(ring,row.objectId);
     if (row.evidenceDigest && digest(bytes).toString("hex")!==row.evidenceDigest) return res.sendStatus(409);
@@ -1029,7 +1038,9 @@ export async function createApi() {
     const result = await db.transaction(async store => {
       const row = await store.lockRecord("auditor", req.params.id);
       if (!row || (req.user.role === "auditor" && !assignedRequest(req.user, row))) return 404;
-      if (row.Audit && (await store.lockRecord("audits",row.Audit))?.closedAt) return 409;
+      const audit = row.Audit && await store.lockRecord("audits",row.Audit);
+      if (req.user.role === "auditor" && !assignedAudit(req.user,audit)) return 404;
+      if (audit?.closedAt) return 409;
       const evidence = row.evidenceId && await store.lockRecord("evidence-vault", row.evidenceId);
       if (await evidenceLocked(store, "auditor", row)) return 409;
       if (row.Status !== "Responded" || row.mode === "requests" || row.form === "receipt" ||
@@ -1126,6 +1137,8 @@ export async function createApi() {
       return res.sendStatus(400);
     const token = randomBytes(32).toString("hex");
     const id = await db.transaction(async store => {
+      const current = await store.lockRecord("audits", audit);
+      if (!current || current.closedAt || current["Auditor email"] !== email) return null;
       const id = await store.put("invites", {
         title: "Auditor invite for " + email.trim().toLowerCase(),
         role: "auditor", audit,
@@ -1138,6 +1151,7 @@ export async function createApi() {
       await store.put("events", {title:"invite invites", action:"invite", kind:"invites", record:id, actor:actorOf(req.user)});
       return id;
     });
+    if (!id) return res.sendStatus(409);
     // The link is shown once. Only an HMAC of the token is stored.
     res.json({ id, link: origin + "/invite#" + token });
   });
@@ -1561,9 +1575,6 @@ export async function createApi() {
         await upload(ring, data.object, Buffer.from(JSON.stringify(receipt)));
       }
     }
-    const changingScope = kind === "audits" && previous &&
-      (previous.Control !== data.Control || previous["Auditor email"] !== data["Auditor email"] ||
-       (previous["Period end"]||"")!==data["Period end"] || (previous["Period start"]||"")!==data["Period start"]);
     const saved = await tx(async c => {
       const scoped = repository(ring, fn => fn(c));
       if (kind === "access") await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [tenant]);
@@ -1602,8 +1613,10 @@ export async function createApi() {
           const locked = await c.query("SELECT updated FROM records WHERE tenant=current_setting('app.tenant')::uuid AND kind=$1 AND id=$2 FOR UPDATE", [kind, id]);
           if (locked.rows[0]?.updated.getTime() !== previous.updated.getTime()) return false;
         }
-        if ((kind === "audits" && (await scoped.lockRecord(kind,id))?.closedAt) || (kind === "evidence-vault" && (await scoped.lockRecord(kind,id))?.supersededBy) || await evidenceLocked(scoped, kind, previous)) return false;
-        // A draw locks the same audit. Recheck scope after waiting for its requests.
+        // Compare the locked scope even when the initial read looked unchanged.
+        const audit = kind === "audits" && await scoped.lockRecord(kind,id);
+        const changingScope = audit && ["Control","Auditor email","Period end","Period start"].some(key => (audit[key] || "") !== (data[key] || ""));
+        if (audit?.closedAt || (kind === "evidence-vault" && (await scoped.lockRecord(kind,id))?.supersededBy) || await evidenceLocked(scoped, kind, previous)) return false;
         if (changingScope && ((await scoped.list("auditor")).some(r => r.Audit === id) ||
             (await scoped.list("audit-samples")).some(s => s.audit === id))) return false;
         await scoped.put("history", { kind, previous });
