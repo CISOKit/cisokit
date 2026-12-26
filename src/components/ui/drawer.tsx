@@ -96,7 +96,7 @@ export function Drawer({ open, title, onClose, children, description, footer, de
             <h2 id={heading} className="text-lg font-semibold">{title}</h2>
             {description && <div id={detail} className="mt-1 text-sm text-muted-foreground">{description}</div>}
           </div>
-          <button type="button" aria-label="Close" onClick={onClose}
+          <button type="button" title="Close" aria-label="Close" onClick={onClose}
             className="!w-auto !rounded-lg !border-0 !bg-transparent !p-2 !text-muted-foreground hover:!bg-muted hover:!text-foreground">
             <X size={18} aria-hidden="true"/>
           </button>

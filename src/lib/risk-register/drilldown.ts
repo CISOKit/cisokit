@@ -88,7 +88,9 @@ export function applyIdsFilter(ids: string[], focus?: string) {
   const unique = [...new Set(ids.filter(Boolean))];
   if (unique.length) url.searchParams.set("ids", unique.join(","));
   else url.searchParams.delete("ids");
-  url.searchParams.delete("view");
+  for (const key of [...url.searchParams.keys()]) {
+    if (key.startsWith("f.") || ["q","status","view"].includes(key)) url.searchParams.delete(key);
+  }
   const before = window.location.hash;
   url.hash = focus ? encodeURIComponent(focus) : "";
   window.history.replaceState(window.history.state, "", url);

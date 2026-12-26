@@ -1916,3 +1916,73 @@ html body {
     color: rgb(var(--muted-foreground));
   }
 }
+
+/* Keep secondary controls quiet when a page has several actions. */
+:is(.review, .auditor-layout, .guest-layout) :is(a[href], summary, button:enabled) {
+  cursor: pointer;
+}
+.review main :is(.page-actions, .tabs, .bulk-bar) {
+  flex-wrap: wrap;
+}
+.review main :is(.bulk-bar, .page-actions) {
+  gap: 0.5rem;
+}
+.review main .bulk-bar button,
+.review main button:is(.fw-stat, .fw-readiness, .metric-count) {
+  background: rgb(var(--card));
+  border-color: rgb(var(--border));
+  color: rgb(var(--foreground));
+  text-align: left;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.review main button:is(.fw-stat, .fw-readiness) {
+  width: 100%;
+  display: grid;
+}
+.review main button.metric-count {
+  padding: 0.15rem 0.35rem;
+  border-color: transparent;
+}
+.review main .bulk-bar button:enabled:hover,
+.review main button:is(.fw-stat, .fw-readiness, .metric-count):is(:hover, [aria-pressed="true"]) {
+  background: rgb(var(--primary) / 0.06);
+  border-color: rgb(var(--primary));
+}
+.review main .bulk-bar button {
+  padding: 0.45rem 0.65rem;
+}
+.review main .bulk-bar button:last-of-type {
+  margin-left: auto;
+  color: rgb(var(--muted-foreground));
+  border-color: transparent;
+}
+.review main :is([data-record-list], .fw-table-wrap, [id="coverage-table"], .ov-widget) {
+  scroll-margin-top: calc(var(--shell-topbar) + 1rem);
+}
+:is(.review, .auditor-layout) :is(.status-chip, code, strong)[tabindex="0"][title] {
+  cursor: help;
+}
+:is(.review, .auditor-layout) :is(.status-chip, code, strong)[tabindex="0"][title]:focus-visible::after {
+  content: attr(title);
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  z-index: 60;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.5rem;
+  background: rgb(var(--foreground));
+  color: rgb(var(--background));
+  font: 500 0.875rem/1.5 "Instrument Sans", sans-serif;
+  white-space: normal;
+  pointer-events: none;
+}
+.auditor-layout button.portal-segment {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.auditor-layout button.portal-segment:focus-visible {
+  outline-offset: -3px;
+}

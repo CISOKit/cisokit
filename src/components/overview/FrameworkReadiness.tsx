@@ -200,7 +200,7 @@ export function FrameworkCard({ summary, href, onSelect, since, statusHref }: Fr
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* The title link stretches over the whole card. Status links sit above it. */}
         <a
-          href={href}
+          href={href} title="Open the requirements behind this readiness score"
           onClick={click}
           data-framework-link=""
           aria-label={`${summary.title}: ${low ? (started ? summary.total + " requirements mapped, not enough for a score" : "no controls mapped yet") : summary.percent + " percent ready"}. Open in Crosswalk.`}

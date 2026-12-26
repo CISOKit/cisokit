@@ -25,13 +25,13 @@ function Indicator({ value, label = "" }: { value: string; label?: string }) {
   </span>;
 }
 
-function Category({ icon, title, value, detail }: { icon: ReactNode; title: string; value: string; detail: string }) {
-  return <li className="grid content-start gap-2 rounded-xl border border-border bg-card p-5 shadow-sm">
+function Category({ icon, title, value, detail, target }: { target:string; icon: ReactNode; title: string; value: string; detail: string }) {
+  return <li><a href={(target === "documents-title" ? "?" : "") + "#"+target} title={detail} className="grid h-full !no-underline content-start gap-2 rounded-xl border border-border bg-card p-5 shadow-sm">
     <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-surface text-primary">{icon}</span>
     <span className="text-sm font-semibold">{title}</span>
     <span className="text-2xl font-semibold tabular-nums text-ink-primary">{value}</span>
     <span className="text-sm text-muted-foreground">{detail}</span>
-  </li>;
+  </a></li>;
 }
 
 export function TrustPublic({ status, company, documents, restrictedTitles = [] }: {
@@ -60,21 +60,24 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
   const counts = Object.entries(status?.counts ?? {}).filter(([name, count]) => known(name) && count > 0);
   const monitored = counts.reduce((total, [, count]) => total + count, 0);
   const rows = documents ?? published ?? [];
+  const selected = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("monitoring");
+  const monitoring = counts.find(([label]) => label === selected)?.[0];
+  const shown = monitoring ? rows.filter(doc => doc.monitoring?.state === (monitoring === "Not yet tested" ? "Not tested" : monitoring)) : rows;
   // Show restricted titles and a count only when the server supplies the list.
   const restricted = restrictedTitles;
   const operational = services.filter(service => healthy(service.status)).length;
   const subprocessors = status?.subprocessors ?? [];
   const request = !sample && (() => setOpen(true));
   const categories = [
-    { count: rows.length, icon: <FileText size={18}/>, title: "Published statements", value: String(rows.length),
+    { target:"documents-title", count: rows.length, icon: <FileText size={18}/>, title: "Published statements", value: String(rows.length),
       detail: "Public security statements below." },
-    { count: restricted.length, icon: <LockKeyhole size={18}/>, title: "Confidential reports", value: String(restricted.length),
+    { target:"request-documents-title", count: restricted.length, icon: <LockKeyhole size={18}/>, title: "Confidential reports", value: String(restricted.length),
       detail: "Shared with approved readers who accept a confidentiality agreement." },
-    { count: monitored, icon: <Activity size={18}/>, title: "Monitored controls", value: String(monitored),
+    { target:"published-status", count: monitored, icon: <Activity size={18}/>, title: "Monitored controls", value: String(monitored),
       detail: "Checked automatically by the workspace." },
-    { count: services.length, icon: <Server size={18}/>, title: "Service health", value: operational + "/" + services.length,
+    { target:"service-status-title", count: services.length, icon: <Server size={18}/>, title: "Service health", value: operational + "/" + services.length,
       detail: "Components reporting normally." },
-    { count: subprocessors.length, icon: <Building2 size={18}/>, title: "Subprocessors", value: String(subprocessors.length),
+    { target:"subprocessors", count: subprocessors.length, icon: <Building2 size={18}/>, title: "Subprocessors", value: String(subprocessors.length),
       detail: "Listed at the end of this page." },
   ].filter(c => c.count > 0);
   return <div data-public-trust="" className="space-y-10">
@@ -114,8 +117,7 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
             ? restricted.length + " " + (restricted.length === 1 ? "report is" : "reports are") + " shared with approved readers who accept a confidentiality agreement."
             : "Approved readers can request restricted documents after accepting a confidentiality agreement."}
         </p>
-        {request && <button type="button" onClick={request}
-          className="mt-1 !w-fit !rounded-lg !border !border-border-strong !bg-card !px-3 !py-1.5 !text-sm !font-semibold !text-foreground hover:!bg-surface">Request documents</button>}
+
       </section>
       </div>
     </section>
@@ -126,9 +128,10 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
       </div>
       {/* A public page never advertises zeros, so empty categories are left out. */}
       <ul className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
-        {categories.map(c => <Category key={c.title} icon={c.icon} title={c.title} value={c.value} detail={c.detail}/>)}
+        {categories.map(c => <Category target={c.target} key={c.title} icon={c.icon} title={c.title} value={c.value} detail={c.detail}/>)}
       </ul>
-      {!!counts.length && <Chart title="Published control status" counts={Object.fromEntries(counts)}/>}
+      {!!counts.length && <div id="published-status"><Chart title="Published control status" counts={Object.fromEntries(counts)}
+        tooltip hrefFor={name => "?monitoring=" + encodeURIComponent(name) + "#documents-title"}/></div>}
       {!!areas.length && <table data-public-areas="" className="block w-full" aria-label="Published control status">
         <tbody>{areas.map(area => <tr key={area.name}>
           <th scope="row">{area.name}</th>
@@ -139,10 +142,11 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     </section>
     <section className="space-y-4" aria-labelledby="documents-title">
       <h2 id="documents-title">Documents</h2>
+      {monitoring && <p role="status">{shown.length} matching statements for {monitoring}. <a href="?#documents-title">Show all documents</a></p>}
       {!failed && !documents && !published && <p role="status">Loading published documents...</p>}
       {failed && !published && !documents && <p role="alert">Published documents could not be loaded. Reload to retry.</p>}
       <ul className="grid gap-3 md:grid-cols-2">
-        {rows.map((doc, i) => <li key={i} className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+        {shown.map((doc, i) => <li key={i} className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
           <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-success-soft text-success"><FileText size={18}/></span>
           <div className="grid min-w-0 flex-1 gap-1 [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-center gap-2">
@@ -158,7 +162,7 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
             </span>}
           </div>
         </li>)}
-        {restricted.map(title =>
+        {!monitoring && restricted.map(title =>
           <li key={title} className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
             <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface text-muted-foreground"><LockKeyhole size={18}/></span>
             <div className="grid min-w-0 flex-1 gap-0.5">
@@ -170,7 +174,7 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
           </li>)}
       </ul>
     </section>
-    {!!subprocessors.length && <section className="space-y-3"><h2>Subprocessors</h2>
+    {!!subprocessors.length && <section className="space-y-3"><h2 id="subprocessors">Subprocessors</h2>
       <ul className="flex flex-wrap gap-2">{subprocessors.map((name, i) =>
         <li key={i} className="rounded-full border border-border bg-card px-3 py-1 text-sm">{name}</li>)}</ul>
     </section>}

@@ -3,7 +3,8 @@
  * Fixtures replace persistence, identity resolution and object storage.
  */
 import { beforeAll, beforeEach, afterAll, it, expect, describe, vi } from "vitest";
-import { randomBytes, randomUUID } from "node:crypto";
+import { readZip } from "./audit-pack.mjs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -93,6 +94,74 @@ describe("Evidence Vault", () => {
   const file = Buffer.from("report").toString("base64");
   const vault = "evidence-vault";
   const bulk = body => call("evidence/bulk", {cookie:as("editor"),body});
+  it("archives only unlocked records and restores the same versions and links", async () => {
+    const id = await save(vault,{title:"Working",file,links:[await control()]});
+    const stored = await db.put(vault,{locked:true});
+    const accepted = await db.put(vault,{title:"Accepted"});
+    await db.put("auditor",{Status:"Accepted",evidenceId:accepted});
+    const sampled = await db.put(vault,{title:"Sample"});
+    const audit = await db.put("audits",{closedAt:new Date()});
+    await db.put("audit-samples",{audit,selected:[sampled]});
+    const ids = [id,stored,accepted,sampled];
+    const versions = await call("data/evidence-versions"), links = await db.list("evidence-mapping");
+    const before = await db.list(vault);
+    const {results} = await bulk({action:"archive",ids});
+    expect(results.map(r=>r.status)).toEqual(["saved","locked","locked","locked"]);
+    expect((await db.list(vault)).slice(1)).toEqual(before.slice(1));
+    expect((await call("data/"+vault)).map(r=>r.id)).toEqual(ids.slice(1));
+    expect((await call("data/"+vault+"?archived=1")).map(r=>r.id)).toEqual([id]);
+    expect(await call("data/evidence-mapping")).toEqual([]);
+    expect((await call("data/evidence-mapping?archived=1")).map(r=>r.id)).toEqual(links.map(r=>r.id));
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({action:"archive",record:id}));
+    expect((await bulk({action:"unarchive",ids:[id]})).results[0].status).toBe("saved");
+    expect(await call("data/"+vault+"?archived=1")).toEqual([]);
+    expect(await call("data/evidence-versions")).toEqual(versions);
+    expect(await db.list("evidence-mapping")).toEqual(links);
+    expect(await db.list("history")).toContainEqual(expect.objectContaining({previous:before[0]}));
+  });
+  it("rejects outside downloads, unauthorized moves and IDs outside the tenant vault", async () => {
+    const id = await save(vault,{title:"Report",file});
+    for (const role of ["viewer","guest","auditor"]) {
+      for (const action of ["archive","unarchive"])
+        await call("evidence/bulk",{cookie:as(role),body:{ids:[id],action},status:403});
+      if (role !== "viewer") await call("evidence/zip",{cookie:as(role),body:{ids:[id]},status:403});
+    }
+    const foreign = randomUUID();
+    objects.set(foreign,seal(key,[randomUUID(),"objects",foreign,1],Buffer.from("private")));
+    await call("evidence/zip",{body:{ids:[id,foreign]},status:404});
+    expect((await bulk({action:"archive",ids:[foreign]})).results[0].status).toBe("missing");
+    expect(await db.list("events")).not.toContainEqual(expect.objectContaining({action:"download-zip"}));
+  });
+  it("packages only requested attachments with unique safe names and verified hashes", async () => {
+    const ids = [];
+    for (const title of ["First","Second","Excluded"]) ids.push(await save(vault,{title,file}));
+    for (const id of ids) bucket(vault).get(id).filename = "../../CON.txt";
+    const response = await fetch(base+"evidence/zip",{method:"POST",headers:{origin,cookie:as("viewer"),"content-type":"application/json"},
+      body:JSON.stringify({ids:[ids[0],ids[0],ids[1]]})});
+    expect(response.status).toBe(200);
+    const zip = readZip(Buffer.from(await response.arrayBuffer()));
+    const manifest = JSON.parse(zip["manifest.json"]);
+    expect(manifest.map(f=>f.id)).toEqual(ids.slice(0,2));
+    expect(Object.keys(zip)).toHaveLength(3);
+    for (const entry of manifest) {
+      expect(entry.name).not.toMatch(/[/\\]|\.\./);
+      expect(zip[entry.name].toString()).toBe("report");
+      expect(entry.sha256).toBe(createHash("sha256").update("report").digest("hex"));
+    }
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({action:"download-zip",records:ids.slice(0,2)}));
+    bucket(vault).get(ids[0]).digest = "wrong";
+    await call("evidence/zip",{body:{ids},status:409});
+    await call("evidence/zip",{body:{ids:Array(501).fill(ids[0])},status:413});
+  });
+  it("bounds ZIP bytes even with a small selection and refuses empty downloads", async () => {
+    const empty = await db.put(vault,{title:"Description"});
+    await call("evidence/zip",{body:{ids:[empty]},status:422});
+    const object = randomUUID();
+    objects.set(object,seal(key,[tenant,"objects",object,1],Buffer.alloc(4000000,65)));
+    const ids = await Promise.all(Array.from({length:9}, () => db.put(vault,{title:"Large",object})));
+    await call("evidence/zip",{body:{ids},status:413});
+    expect(await db.list("events")).toEqual([]);
+  });
   it("checks content, declared type and size on create, direct update and version routes", async () => {
     const id = await save(vault,{title:"Original",file});
     const before = await db.lockRecord(vault,id);

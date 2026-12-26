@@ -31,6 +31,7 @@ function openHtml(html: string, print: boolean) {
  */
 export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; today: string; href?: (key: string) => string }) {
   const digests = useMemo(() => ownerDigest(lists, today, href), [lists, today, href]);
+  const [category, setCategory] = useState<Record<string,typeof DIGEST_CATEGORIES[number] | "">>({});
   const [owner, setOwner] = useState("");
   const shown = owner ? digests.filter(d => d.owner === owner) : digests;
   const total = shown.reduce((n, d) => n + d.items.length, 0);
@@ -77,15 +78,20 @@ export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; t
         <dl className="!m-0 grid grid-cols-5 gap-1 text-center">
           {DIGEST_CATEGORIES.map(c => <div key={c} className="grid gap-0.5 rounded-md bg-surface px-1 py-1.5" title={c}>
             <dt className="truncate text-[11px] leading-tight text-muted-foreground">{c.split(" ")[0]}</dt>
-            <dd className="!m-0 text-sm font-semibold tabular-nums">{d.counts[c]}</dd>
+            <dd className="!m-0 text-sm font-semibold tabular-nums">
+              <button className="metric-count" type="button" title={"Show " + c.toLowerCase() + " for " + d.owner}
+                aria-label={d.counts[c] + " " + c + " for " + d.owner} aria-pressed={category[d.owner] === c}
+                onClick={() => setCategory(prev => ({...prev,[d.owner]:prev[d.owner] === c ? "" : c}))}>{d.counts[c]}</button>
+            </dd>
           </div>)}
         </dl>
         <ul className="!m-0 grid list-none gap-1 !p-0 text-sm">
-          {d.items.slice(0, 4).map(i => <li key={i.category + i.href} className="flex items-baseline justify-between gap-2">
+          {category[d.owner] && <li className="text-xs">{category[d.owner]} ({d.items.filter(i => i.category === category[d.owner]).length})</li>}
+          {(category[d.owner] ? d.items.filter(i => i.category === category[d.owner]) : d.items.slice(0, 4)).map(i => <li key={i.category + i.href} className="flex items-baseline justify-between gap-2">
             <a href={i.href} className="min-w-0 truncate">{i.title}</a>
             <span className={"shrink-0 text-xs " + (i.urgent ? "font-semibold text-danger" : "text-muted-foreground")}>{i.status}</span>
           </li>)}
-          {d.items.length > 4 && <li className="text-xs text-muted-foreground">{d.items.length - 4} more in the export</li>}
+          {!category[d.owner] && d.items.length > 4 && <li className="text-xs text-muted-foreground">{d.items.length - 4} more in the export</li>}
         </ul>
       </li>)}
     </ul>}

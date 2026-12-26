@@ -42,8 +42,9 @@ function PeriodReport({ audit, data, eligible }: {
     <h4>Audit period coverage</h4>
     {coverage.percent === null ? <p>No pass or fail results recorded for this period.</p> : <>
       <p>{coverage.passed} passed, {coverage.failed} failed ({coverage.percent}% passed). Each recorded pass or failure counts once.</p>
-      <progress className="w-full accent-primary" aria-label="Passed tests" value={coverage.passed} max={coverage.total}/>
-      <details><summary>Test occurrences ({coverage.total})</summary>
+      <details><summary title="Inspect the test results behind this percentage">Test occurrences ({coverage.total})
+        <progress className="block w-full accent-primary" aria-label="Passed tests" value={coverage.passed} max={coverage.total}/>
+      </summary>
         <div className="overflow-x-auto" role="region" aria-label="Test occurrences" tabIndex={0}><table><thead><tr><th>Recorded (UTC)</th><th>Result</th></tr></thead><tbody>
           {coverage.occurrences.map((t, i) => <tr key={i}><td>{t.at}</td><td>{t.result}</td></tr>)}
         </tbody></table></div>

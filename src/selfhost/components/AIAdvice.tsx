@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { api, RequestError } from "../api";
 
-export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<string,string>[]}) {
+export function AIAdvice({settings, controls}: {settings?:boolean; controls?:Record<string,string>[]}) {
   const [enabled, setEnabled] = useState<boolean>();
   const [unavailable, setUnavailable] = useState(false);
   const [value, setValue] = useState("");
@@ -16,7 +16,7 @@ export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<str
     api<{enabled:boolean}>("ai/status").then(status => setEnabled(status.enabled)).catch(() => setUnavailable(true));
   }, []);
   if (unavailable) return <p role="status">Could not check AI availability. Reload to retry.</p>;
-  if (!enabled) return enabled === false && admin && !controls
+  if (settings || !enabled) return settings && enabled === false
     ? <p className="text-sm text-muted-foreground">Configure BYO AI in .env</p> : null;
 
   async function request() {

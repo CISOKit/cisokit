@@ -182,7 +182,7 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notif
       const data = await load(["evidence-vault","evidence-mapping"]);
       const items = reminders(data).filter(row=>row.state === "overdue");
       for (const file of fileDeadlines(data["evidence-vault"],data.controls,data["evidence-mapping"])) {
-        if (!file.practice && !file.supersededBy && file.source !== "replay" && Date.parse(file.expiresAt) < Date.now())
+        if (!file.practice && !file.archivedAt && !file.supersededBy && file.source !== "replay" && Date.parse(file.expiresAt) < Date.now())
           items.push({kind:"evidence",owner:file.Owner,dueDate:file.expiresAt.slice(0,10)});
       }
       const email = await emailOwners(db,items,notify,"reminders",origin+"/my-items");

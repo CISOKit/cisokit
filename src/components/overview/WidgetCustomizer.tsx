@@ -168,15 +168,15 @@ export function WidgetCustomizer({ open, onClose, layout, onChange, onReset, sta
                   <span className="cz-desc">{note ?? meta.description}</span>
                 </span>
                 <button type="button" id={switchId} role="switch" aria-checked={entry.visible}
-                  className="cz-switch" onClick={() => toggle(entry.id, !entry.visible)}>
+                  className="cz-switch" title={(entry.visible ? "Hide " : "Show ") + meta.title} onClick={() => toggle(entry.id, !entry.visible)}>
                   <span className="sr-only">{entry.visible ? "Shown" : "Hidden"}</span>
                 </button>
                 <span className="cz-moves">
-                  <button type="button" className="cz-icon-btn" aria-label={"Move " + meta.title + " up"}
+                  <button type="button" className="cz-icon-btn" title={"Move " + meta.title + " up"} aria-label={"Move " + meta.title + " up"}
                     disabled={index === 0} onClick={() => move(entry.id, -1)}>
                     <ChevronUp size={16} aria-hidden="true" />
                   </button>
-                  <button type="button" className="cz-icon-btn" aria-label={"Move " + meta.title + " down"}
+                  <button type="button" className="cz-icon-btn" title={"Move " + meta.title + " down"} aria-label={"Move " + meta.title + " down"}
                     disabled={index === count - 1} onClick={() => move(entry.id, 1)}>
                     <ChevronDown size={16} aria-hidden="true" />
                   </button>

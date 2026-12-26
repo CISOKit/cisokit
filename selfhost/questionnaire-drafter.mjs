@@ -58,7 +58,7 @@ export function draftQuestions(questions, {controls = [], policies = [], evidenc
   const controlIndex = index(available);
   const policyIndex = index(policies.filter(row => current(row) && row["Review state"] === "Approved" &&
     (!row["Review date"] || Date.parse(row["Review date"]) >= today)));
-  const files = fileDeadlines(evidence.filter(row => current(row) && !row.supersededBy && row.object),
+  const files = fileDeadlines(evidence.filter(row => current(row) && !row.archivedAt && !row.supersededBy && row.object),
     controls, mappings, now).filter(file => Date.parse(file.expiresAt) > now && Date.parse(file.uploadedAt || file.updated) <= now);
   const fileIndex = index(files);
   const links = new Map();

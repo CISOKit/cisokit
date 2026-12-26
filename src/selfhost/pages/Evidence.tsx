@@ -7,14 +7,14 @@ import { formatDay } from "@/lib/format";
 import { frameworkExamples } from "../../../selfhost/coverage.mjs";
 import { StatusChip } from "../components/StatusChip";
 type Row = Record<string,string>;
-const actions = {delete:"Delete", reassign:"Reassign owner", link:"Link to control"};
+const actions = {reassign:"Reassign owner", link:"Link to control", archive:"Archive selected", unarchive:"Unarchive", delete:"Delete"};
 type Action = keyof typeof actions;
 const refresh = () => window.dispatchEvent(new Event("cisokit:records-changed"));
 
 export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:Row[]}) {
   const own = versions.filter(v=>v.Evidence===file.id);
   return <div className="grid gap-2 text-sm">
-    <p className="!m-0">{[file.form==="attestation"?"Written attestation":file.object?"File":"", file.freshness, file.expiresAt && "Expires " + formatDay(file.expiresAt)].filter(Boolean).join(" · ")}{" "}
+    <p className="!m-0">{[file.form==="attestation"?"Written attestation":file.object?"File":"", file.expiresAt && "Expires " + formatDay(file.expiresAt)].filter(Boolean).join(" · ")}{" "}
       {file.object && <a href={"/api/file/"+file.id}>Download</a>}
     </p>
     {audits.map(a=>{
@@ -25,7 +25,7 @@ export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:
     {own.length > 0 && <section aria-label="File versions" className="grid gap-1">
       <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">File versions</h4>
       <ol className="grid gap-1">{own.map(v=>
-        <li key={v.Version}>Version {v.Version} · {formatDay(v.Uploaded, v.Uploaded)} <code className="text-xs [overflow-wrap:anywhere]">{v.Digest || "No stored digest"}</code></li>)}</ol>
+        <li key={v.Version}>Version {v.Version} · {formatDay(v.Uploaded, v.Uploaded)} <code title="SHA-256 is a file fingerprint. Compare it with the downloaded file to check for changes." tabIndex={0} className="text-xs [overflow-wrap:anywhere]">{v.Digest || "No stored digest"}</code></li>)}</ol>
     </section>}
   </div>;
 }
@@ -40,8 +40,8 @@ export function ControlChip({ control }: { control?: Row }) {
   </a>;
 }
 
-export function EvidenceVault({ rows, controls, versions, audits, crosswalk = [], mappings = [], writable, createOpen, onCreateOpenChange }: {
-  rows: Row[]; controls: Row[]; versions: Row[]; audits: Row[]; writable?: boolean;
+export function EvidenceVault({ archived = false, downloadable = false, rows, controls, versions, audits, crosswalk = [], mappings = [], writable, createOpen, onCreateOpenChange }: {
+  rows: Row[]; controls: Row[]; versions: Row[]; audits: Row[]; writable?: boolean; archived?: boolean; downloadable?: boolean;
   /** Control to requirement links and evidence to control mappings, used for the framework filter. */
   crosswalk?: Row[]; mappings?: Row[];
   createOpen?: boolean; onCreateOpenChange?: (open: boolean) => void;
@@ -75,6 +75,36 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
   const [upload, setUpload] = useState<File>();
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  async function downloadZip(ids: string[]) {
+    if (downloading) return false;
+    setDownloading(true);
+    setNotice("Preparing ZIP...");
+    setProblem("");
+    try {
+      const response = await fetch("/api/evidence/zip", {
+        method:"POST", redirect:"error", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ids}),
+      });
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("application/zip")) {
+        setNotice("");
+        setProblem(response.status === 413 ? "Select up to 500 records and 32 MB of attachments." :
+          response.status === 422 ? "These records have no attachments." :
+          response.status === 409 ? "A file failed verification. Check the original before downloading." :
+          "Could not download these files. Refresh the list and try again.");
+        return false;
+      }
+      const anchor = document.createElement("a");
+      anchor.href = URL.createObjectURL(await response.blob());
+      anchor.download = "evidence.zip";
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
+      setNotice("ZIP download started. Records without attachments were skipped.");
+    } catch {
+      setNotice("");
+      setProblem("Download interrupted. Try again.");
+    } finally { setDownloading(false); }
+    return false;
+  }
   const [dragging, setDragging] = useState(false);
   const current: Row | undefined = edit ?? (createOpen ? {} : undefined);
   function start(row: Row = {}) {
@@ -118,8 +148,11 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     return [...new Set(frameworkExamples.filter(e => requirements.has(e.requirement)).map(e => e.library))];
   };
   return <section className="min-w-0 space-y-4" data-evidence-vault="">
-    {writable && <p>For repeat collections, open an engagement in <a href="/audits">Audit Manager</a> and choose Show details to find collection playbooks.</p>}
-    {writable && <div role="group" aria-label="Upload evidence"
+    {downloadable && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <a href={archived ? "/evidence-vault" : "/evidence-vault?archived=1"}>{archived ? "Back to active evidence" : "Show archived"}</a>
+      {archived ? <strong>Archived evidence</strong> : writable && <a href="/audits" title="Open an engagement to find its collection playbooks">Collection playbooks</a>}
+    </div>}
+    {writable && !archived && <div role="group" aria-label="Upload evidence"
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)} onDrop={drop}
       className={"flex flex-wrap items-center gap-4 rounded-xl border-2 border-dashed px-5 py-4 transition-colors " +
@@ -196,11 +229,22 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         <button type="button" disabled={busy} onClick={() => { setQueue([]); setNotice(""); }}>Clear queue</button>
       </div>
     </form>}
-    {writable && !!rows.length && <p className="text-xs text-muted-foreground">Review marks apply to this version in this browser tab only. They do not change evidence freshness.</p>}
+
     {problem && <p role="alert">{problem}</p>}
     {notice && <p role="status">{notice}</p>}
-    <RecordTable label="Evidence" rows={rows} selectable={!!writable}
-      bulkActions={(Object.keys(actions) as Action[]).map(action => ({label:actions[action], run:(ids,clear) => { const selected = new Set(ids); setBatch({action,ids,clear,rows:rows.filter(row => selected.has(row.id))}); return false; }}))} status={row => row.freshness || (!row.object ? "Missing" : row.Status || "Unreviewed")}
+    <RecordTable label="Evidence" rows={rows} selectable={!!writable || downloadable}
+      toolbar={downloadable ? shown => <RowButton disabled={downloading || !shown.length}
+        title="Download attachments for all filtered records, up to 32 MB"
+        onClick={() => void downloadZip(shown.map(row => row.id))}>{downloading ? "Preparing ZIP..." : "Download all (ZIP)"}</RowButton> : undefined}
+      bulkActions={[
+        ...(downloadable ? [{label:"Download selected (ZIP)", title:"Save selected attachments and a list of file fingerprints", run:downloadZip}] : []),
+        ...(Object.keys(actions) as Action[]).filter(action => writable && (archived === (action === "unarchive")))
+          .map(action => ({label:actions[action], run:(ids:string[], clear:() => void) => {
+            const selected = new Set(ids);
+            setBatch({action,ids,clear,rows:rows.filter(row => selected.has(row.id))});
+            return false;
+          }})),
+      ]} status={row => row.freshness || (!row.object ? "Missing" : row.Status || "Unreviewed")}
       urlKey="evidence-vault" exportName="evidence" savedViews
       searchText={row => [row.Description, row.Tags, ...controlsOf(row).map(id => byId.get(id)?.title)].join(" ")}
       due={row => row.expiresAt} dueLabel="Expires" statusFilterMin={1}
@@ -211,10 +255,10 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       columns={[
         { label: "Linked control", render: row => controlsOf(row).length ? <div className="flex flex-wrap gap-1">{[...new Set(controlsOf(row))].map(id => <ControlChip key={id} control={byId.get(id)}/>)}</div> : <ControlChip/> },
         { label: "Form", className: "whitespace-nowrap", render: row => <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : row.object ? <><FileLock2 size={14} aria-hidden="true"/>Sealed file</> : "Description only"}
+          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : row.object ? <><FileLock2 size={14} aria-hidden="true"/><span title="Encrypted file with a fingerprint to check for changes">Sealed file</span></> : "Description only"}
         </span> },
       ]}
-      empty={<EmptyState icon={UploadCloud} message={writable ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}
+      empty={archived ? <EmptyState message="No archived evidence."/> : <EmptyState icon={UploadCloud} message={writable ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}
         action={writable ? "New evidence" : undefined} onAction={() => start()}/>}
       renderTitle={file => <article id={file.id} className="record-title grid gap-0.5">
         <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <span className="inline-flex items-center gap-1"><Lock size={14} aria-hidden="true"/><StatusChip label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></span>}</h3>
@@ -225,10 +269,10 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         {file.Tags && <p><strong>Tags</strong> {file.Tags}</p>}
         <Evidence file={file} versions={versions} audits={audits}/>
       </>}
-      actions={writable ? (row => <>
+      actions={writable ? (row => archived ? <RowButton onClick={() => setBatch({action:"unarchive",ids:[row.id],rows:[row]})}>Unarchive</RowButton> : <>
         <RowButton primary onClick={() => start(row)}>Edit</RowButton>
         {String(row.locked) !== "true" && controls.some(c => !controlsOf(row).includes(c.id)) && <RowButton onClick={() => setLink(row)}>Link to control</RowButton>}
-        <RowButton onClick={() => toggleReview(row)}>{reviewed.has(reviewKey(row)) ? "Reviewed (undo)" : "Mark reviewed"}</RowButton>
+        <RowButton title="Marks this version in this tab only. Freshness stays the same." onClick={() => toggleReview(row)}>{reviewed.has(reviewKey(row)) ? "Reviewed (undo)" : "Mark reviewed"}</RowButton>
         <RowButton title="Replace the attachment and keep the previous version" onClick={() => { start(row); setVersion(true); }}>Upload new version</RowButton>
         <RowButton onClick={() => setBatch({action:"delete",ids:[row.id],rows:[row]})}>Delete</RowButton>
       </>) : undefined}/>
@@ -236,8 +280,10 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       onClose={() => setBatch(undefined)} description={<>
         <strong>{batch.ids.length === 1 ? batchRows[0]?.title : batch.ids.length + " selected items"}</strong>
         {!lockedDelete && <p>{batch.action === "delete" ? "Delete drafts and their control links? You cannot undo this here." :
+          batch.action === "archive" ? "Move these records out of the active vault. Files, links and versions are kept." :
+          batch.action === "unarchive" ? "Return these records to the active vault." :
           batch.action === "link" ? "Add this control without removing existing links." : "Replace the current owner on each draft. Written attestations will be sealed again."}</p>}
-        <p>{lockedDelete ? "All selected items are locked for audit. Nothing will change." : "Locked audit items will be skipped."} Use Edit to create a new version.</p>
+        <p>{lockedDelete ? "All selected items are locked for audit. Nothing will change." : "Locked audit items will be skipped."}{!archived && " Use Edit to create a new version."}</p>
         {batch.ids.length > 1 && <ul className="max-h-36 list-disc overflow-auto pl-5">
           {batchRows.map(row => <li key={row.id}>{row.title}{String(row.locked) === "true" && " (locked)"}</li>)}
         </ul>}
@@ -259,7 +305,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         const failed = results.filter(r => !["saved","locked","unchanged","changed"].includes(r.status));
         const names = failed.slice(0, 5).map(r => rows.find(row => row.id === r.id)?.title ?? "Unavailable item");
         setNotice([locked && locked + (locked === 1 ? " locked audit item skipped" : " locked audit items skipped"),
-          saved + (saved === 1 ? " item " : " items ") + ({delete:"deleted", link:"linked", reassign:"reassigned"}[batch.action]),
+          saved + (saved === 1 ? " item " : " items ") + ({archive:"archived", unarchive:"restored", delete:"deleted", link:"linked", reassign:"reassigned"}[batch.action]),
           unchanged && unchanged + " unchanged", count("changed") && count("changed") + " changed since selection. Review before retrying.",
           failed.length && failed.length + " unconfirmed (" + names.join(", ") + (failed.length > 5 ? ", ..." : "") + "). Refresh to check."].filter(Boolean).join(". "));
 

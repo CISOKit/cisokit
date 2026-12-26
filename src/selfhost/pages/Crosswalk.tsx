@@ -34,6 +34,7 @@ export function StatusPill({ status, className = "", notStarted = false }: { sta
   return (
     <span
       data-status={word}
+      title={word === "Met" ? "A linked control passed with fresh evidence." : word === "Partial" ? "Check the linked tests and evidence." : "No control is mapped yet."}
       className={
         "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold whitespace-nowrap " +
         PILL[word] +
@@ -162,7 +163,8 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   const notStarted = rows.length > 0 && rows.every(row => !row.controls.length);
   const label = (r: DrawerRow) => notStarted ? "Not started" : statusWord(r.status);
   const statuses = ["Met", "Partial", notStarted ? "Not started" : "Gap"];
-  const status = statuses.includes(view.status) ? view.status : "";
+  const requested = view.status === "Covered" ? "Met" : notStarted && view.status === "Gap" ? "Not started" : view.status;
+  const status = statuses.includes(requested) ? requested : "";
   const query = view.q.trim().toLowerCase();
   const shown = source.filter(r => (!status || label(r) === status) &&
     [r.requirement, r.ref, r.library, ...r.controls.map(c => c.title)].join(" ").toLowerCase().includes(query));
@@ -189,14 +191,16 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
             control counts for every requirement it is linked to. Select a row for its mapped requirements and evidence.
           </p>
         </div>
-        <dl aria-label="Coverage totals" className="!m-0 flex flex-wrap gap-2 text-xs">
+        <div role="group" aria-label="Coverage totals" className="flex flex-wrap gap-2 text-xs">
           {(["Covered", "Partial", "Gap"] as const).map((status) => (
-            <div key={status} className="inline-flex items-center gap-1.5">
-              <dt><StatusPill status={status} notStarted={notStarted} /></dt>
-              <dd className="!m-0 font-semibold tabular-nums">{source.filter((row) => row.status === status).length}</dd>
-            </div>
+            <button key={status} type="button" className="metric-count inline-flex items-center gap-1.5"
+              title={"Show " + status.toLowerCase() + " requirements"}
+              onClick={() => change("status", notStarted && status === "Gap" ? "Not started" : statusWord(status))}>
+              <StatusPill status={status} notStarted={notStarted} />
+              <span className="font-semibold tabular-nums">{source.filter((row) => row.status === status).length}</span>
+            </button>
           ))}
-        </dl>
+        </div>
       </div>
       {notStarted && (
         <p className="!m-0 text-sm text-muted-foreground" data-crosswalk-not-started="">
@@ -232,7 +236,8 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
           <Chart
             bare
             heading="h3"
-            title={library + " supporting evidence"}
+            title={library + " supporting evidence"} tooltip
+            hrefFor={name => "?framework=" + encodeURIComponent(library) + "&status=" + encodeURIComponent(name) + "#coverage-table"}
             counts={Object.fromEntries(
               (["Covered", "Partial", "Gap"] as const).map((status) => [
                 notStarted && status === "Gap" ? "Not started" : statusWord(status),
@@ -245,7 +250,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
       <div
         className="relative max-h-[70vh] overflow-auto rounded-lg border border-border/60"
         role="region"
-        aria-label="Crosswalk table"
+        id="coverage-table" aria-label="Crosswalk table"
         tabIndex={0}
       >
         <table className="w-full min-w-[44rem] border-separate border-spacing-0 text-sm">

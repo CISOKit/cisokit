@@ -57,7 +57,7 @@ function eligibleFiles(audit, vault, links, history) {
   const excluded = [], population = [], files = [];
   const mapped = new Set(links.filter(l => l.Control === audit.Control && l.source!=="replay").map(l => l.Evidence));
   for (const file of vault) {
-    if (file.supersededBy) continue;
+    if (file.archivedAt || file.supersededBy) continue;
     if (file.source==="replay" || !!file.practice !== !!audit.practice) continue;
     if (file.Control !== audit.Control && !mapped.has(file.id)) continue;
     const chosen = atPeriodEnd(file, history, audit["Period end"]);

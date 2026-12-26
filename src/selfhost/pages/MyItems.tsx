@@ -9,7 +9,6 @@ import { Inbox } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { openItems, type OpenItem, type OpenItemLists } from "@/lib/remediation";
-import { StatusChip } from "../components/StatusChip";
 import { OwnerDigestPanel } from "./OwnerDigest";
 
 export interface MyItemsProps {
@@ -42,7 +41,7 @@ export function itemScope(rows: OpenItem[], email = "", people: MyItemsProps["pe
 }
 
 export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
-  const [choice, setChoice] = useState<Scope>();
+  const [choice, setChoice] = useState<Scope | undefined>(() => typeof location !== "undefined" && new URLSearchParams(location.search).get("scope") === "mine" ? "mine" : undefined);
   const all = openItems(lists, today, href);
   const {scope, mine, items} = itemScope(all, email, people,
     typeof location === "undefined" ? "" : location.search, !!loadViews("my-items").length, choice);
@@ -72,7 +71,7 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
           <ul className="flex flex-wrap gap-2" aria-label="Open items by type">
             {counts.map(([type, n]) => (
               <li key={type} className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm">
-                <span>{type}</span><span className="font-semibold tabular-nums">{n}</span>
+                <a href={"?scope="+scope+"&f.Type="+encodeURIComponent(type)} title={"Show " + type.toLowerCase() + " items"}>{type} <span className="font-semibold tabular-nums">{n}</span></a>
               </li>
             ))}
           </ul>
@@ -86,13 +85,11 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
           empty={<EmptyState icon={Inbox} title="All clear" message="Review the latest test results in Controls." action="Open Controls" onAction={() => location.assign("/controls")}/>}
           renderTitle={item => (
             <div className="grid gap-0.5" data-open-item={item.type}>
-              <a href={item.href} className="font-semibold">{item.title}</a>
+              <a href={item.href} title={item.type === "Control" ? "Open playbook" : "Open record"} className="font-semibold">{item.title}</a>
               <span className="text-xs text-muted-foreground">{item.detail}</span>
             </div>
           )}
-          actions={item => item.type === "Control"
-            ? <a href={item.href} className="text-xs font-semibold">Open playbook</a>
-            : <StatusChip label={item.type}/>} />
+          />
       </Surface>
       <OwnerDigestPanel lists={lists} today={today} href={href}/>
     </div>

@@ -42,7 +42,7 @@ export function Sheet({ open, title, onClose, variant = "sheet", children, foote
       <div className="flex h-full max-h-[100dvh] flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
           <h2 id={heading} className="text-lg font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" onClick={onClose}
+          <button type="button" title="Close" aria-label="Close" onClick={onClose}
             className="!w-auto !rounded-lg !border-0 !bg-transparent !p-2 !text-muted-foreground hover:!bg-muted hover:!text-foreground">
             <X size={18} aria-hidden="true"/>
           </button>

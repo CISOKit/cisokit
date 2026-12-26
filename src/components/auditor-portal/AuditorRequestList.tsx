@@ -59,7 +59,7 @@ function Integrity({digest}: {digest:string}) {
   }
   return <div className="grid gap-1 rounded-lg bg-surface p-2 text-xs">
     <div className="flex flex-wrap items-center gap-2">
-      <strong>SHA-256</strong>
+      <strong tabIndex={0} title="Compare this fingerprint with the downloaded file to check for changes">SHA-256</strong>
       {digest && globalThis.navigator?.clipboard && <button onClick={copy}>Copy hash</button>}
       <span role="status">{notice}</span>
     </div>

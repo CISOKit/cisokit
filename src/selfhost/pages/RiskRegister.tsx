@@ -12,7 +12,7 @@ import { StatusChip } from "../components/StatusChip";
 /** A count that limits the register to the risks behind it. Zero stays plain text. */
 function CountButton({ids,label,onSelect,suffix=""}:{ids:string[];label:string;onSelect:(ids:string[],label:string)=>void;suffix?:string}) {
   if (!ids.length) return <span className="tabular-nums">{"0"+suffix}</span>;
-  return <button type="button" data-risk-count={label} onClick={()=>onSelect(ids,label)}
+  return <button type="button" data-risk-count={label} title={"Show " + label} aria-label={"Show " + ids.length + " " + label} onClick={()=>onSelect(ids,label)}
     className="!inline !w-auto !border-0 !bg-transparent !p-0 !font-semibold !text-primary underline underline-offset-2 tabular-nums">
     {ids.length+suffix}
   </button>;
@@ -89,10 +89,10 @@ function KpiChip({label,value,tone,onSelect}:{label:string;value:number;tone:key
   </>;
   const box = "relative grid gap-0.5 rounded-lg border px-3 py-2 "+CHIP_TONE[tone];
   // A chip with risks behind it limits the register below. The dt and dd stay for screen readers.
-  if (!onSelect || !value) return <div data-kpi={label} className={box}>{body}</div>;
+  if (!onSelect) return <div data-kpi={label} className={box}>{body}</div>;
   return <div data-kpi={label} data-kpi-clickable="" className={box+" transition-colors hover:border-primary/50 focus-within:ring-2 focus-within:ring-ring"}>
     {body}
-    <button type="button" onClick={onSelect} aria-label={"Show the "+value+" "+label.toLowerCase()+" in the table"}
+    <button type="button" onClick={onSelect} title={"Show " + label.toLowerCase() + " in the table"} aria-label={"Show the "+value+" "+label.toLowerCase()+" in the table"}
       className="!absolute !inset-0 !m-0 !h-full !w-full !rounded-lg !border-0 !bg-transparent !p-0 cursor-pointer focus-visible:outline-none"/>
   </div>;
 }
@@ -214,7 +214,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
 }) {
   const [mode,setMode] = useState<Mode>("inherent");
   // The table banner says how many records the filter keeps and offers "Show all N in table".
-  const show = (ids:string[],_label?:string) => { applyIdsFilter(ids); scrollToTable(); };
+  const show = (ids:string[],label?:string) => { applyIdsFilter(!ids.length && label ? ["none"] : ids); scrollToTable(); };
   const ids = kpiIds(rows,mode);
   const changes = changeIds(rows);
   const assessed = rows.filter(r=>residualScore(r)!==null);

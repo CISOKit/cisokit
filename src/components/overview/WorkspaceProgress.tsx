@@ -40,7 +40,7 @@ export function WorkspaceProgress({ steps, title = "Workspace setup", open }: Wo
   return (
     <Surface as="section" padding="sm" aria-label={title} data-workspace-progress={complete ? "complete" : "open"}>
       <details open={open ?? !complete} className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
+        <summary title="Show or hide the setup steps" className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
           <span
             aria-hidden="true"
             className={

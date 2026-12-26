@@ -10,6 +10,7 @@ import {
   daysLeft,
   eligibleStatements,
   grantState,
+  isAwaitingDecision,
   matchBadges,
   splitQueue,
   trustGrants,
@@ -47,9 +48,11 @@ const s = (v: unknown) => (typeof v === "string" ? v : "");
 function CountChip({ n, label, tone }: { n: number; label: string; tone?: "warning" | "success" }) {
   const color = tone === "warning" ? "border-warning/30 bg-warning-soft text-warning"
     : tone === "success" ? "border-success/30 bg-success-soft text-success" : "border-border bg-muted text-muted-foreground";
-  return <span className={"inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs " + color}>
+  const href = label === "active" ? "?grants=active#grants" : "?f.Queue=" + label + "#records";
+  return <a href={href} title={label === "active" ? "View active access grants" : "Show " + label + " requests"}
+    className={"inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs " + color}>
     <span className="font-semibold tabular-nums">{n}</span>{label}
-  </span>;
+  </a>;
 }
 
 function RequestActions({
@@ -140,6 +143,7 @@ export function TrustAccessQueue({
   const create = () => setOpen(true);
   const { queue, decided } = splitQueue(requests);
   const grants = trustGrants(invites, now);
+  const activeOnly = typeof location !== "undefined" && new URLSearchParams(location.search).get("grants") === "active";
   const active = grants.filter((g) => grantState(g, now) === "Active");
   return (
     <section aria-label="Trust Center access" data-trust-queue="">
@@ -153,6 +157,7 @@ export function TrustAccessQueue({
         {onCreate && !!requests.length && <button type="button" className="btn-secondary ml-auto !py-1.5 !text-sm" onClick={create}>Log a request</button>}
       </header>
       <RecordTable label="Requester" rows={[...queue, ...decided]}
+        filters={[{label:"Queue",plural:"requests",values:r => [isAwaitingDecision(r) ? "waiting" : "decided"]}]}
         status={r => s(r.Status) || "Pending review"}
         searchText={r => [r.company, r.requester, r.name, r.Reason].join(" ")}
         empty={<EmptyState icon={Inbox} message="Requests from the public Trust Center will appear here." action={onCreate ? "Log a request" : undefined} onAction={create}/>}
@@ -171,11 +176,12 @@ export function TrustAccessQueue({
         <label>Reason<textarea name="Reason"/></label>
         <input name="Status" type="hidden" value="Pending"/>
       </RecordSheet>}
-      {grants.length > 0 && (
+      {(grants.length > 0 || activeOnly) && (
         <>
-          <h3>Granted access</h3>
+          <h3 id="grants">Granted access</h3>
+          {activeOnly && <p>{active.length} active grants. <a href="?#grants">Show all grants</a></p>}
           <ul>
-            {grants.map((g) => {
+            {(activeOnly ? active : grants).map((g) => {
               const state = grantState(g, now);
               const id = s(g.id);
               return (

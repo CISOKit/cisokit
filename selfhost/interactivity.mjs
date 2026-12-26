@@ -329,7 +329,7 @@ export function mountInteractivity(app, { db, actorOf }) {
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const linked = new Set([...vault.filter(f => f.Control === id).map(f => f.id),
       ...mapping.filter(m => m.Control === id).map(m => m.Evidence)]);
-    const evidence = vault.filter(f => !f.supersededBy && linked.has(f.id)).flatMap(file => versionsFor(file, history)
+    const evidence = vault.filter(f => !f.archivedAt && !f.supersededBy && linked.has(f.id)).flatMap(file => versionsFor(file, history)
       .filter(v => inside(v.Uploaded instanceof Date ? v.Uploaded.toISOString() : v.Uploaded))
       .map(v => ({ evidence: file.id, title: file.title, version: v.Version, form: v.Form, digest: v.Digest,
         uploaded: v.Uploaded instanceof Date ? v.Uploaded.toISOString() : v.Uploaded })))

@@ -6,7 +6,7 @@
 import { ticketSample } from "./inventory-import.mjs";
 import { sendWebhook } from "./siem-audit.mjs";
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
-import { buildAuditPack, readZip } from "./audit-pack.mjs";
+import { buildAuditPack, readZip, safeName, writeZip } from "./audit-pack.mjs";
 import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
@@ -727,13 +727,13 @@ export async function createApi(mailDeps = {}) {
       return res.json(result);
     }
     if (kind === "evidence-mapping") {
-      const current = new Set((await db.list("evidence-vault")).filter(file => !file.supersededBy).map(file => file.id));
+      const current = new Set((await db.list("evidence-vault")).filter(file => !file.supersededBy && !!file.archivedAt === (req.query.archived === "1")).map(file => file.id));
       rows = rows.filter(mapping => current.has(mapping.Evidence));
     }
     if (kind === "access") return res.json(accessRows(rows, req.user, actorOf(req.user)));
     if (kind === "risks") return res.json(rows.map(row=>({...row, ...riskAssessment(row)})));
     if (kind === "evidence-vault") {
-      const files = fileDeadlines(rows.filter(row => !row.supersededBy), await db.list("controls"), await db.list("evidence-mapping"));
+      const files = fileDeadlines(rows.filter(row => !row.supersededBy && !!row.archivedAt === (req.query.archived === "1")), await db.list("controls"), await db.list("evidence-mapping"));
       const locked = await lockedEvidenceIds(db);
       return res.json(files.map(row => {
         const sealed = directlyLocked(row) || locked.has(row.id);
@@ -1312,7 +1312,7 @@ export async function createApi(mailDeps = {}) {
       const previous = await store.lockRecord("trust-requests", req.params.id);
       if (!previous) return 404;
       const file = await store.lockRecord("evidence-vault", evidenceId);
-      if (!file?.object || (file.form && file.form !== "file") || file.supersededBy) return 400;
+      if (!file?.object || (file.form && file.form !== "file") || file.archivedAt || file.supersededBy) return 400;
       const {id, ...data} = previous;
       await store.put("history", {kind:"trust-requests", previous});
       await store.put("trust-requests", {...data, ndaEvidenceId:evidenceId}, id);
@@ -1491,7 +1491,7 @@ export async function createApi(mailDeps = {}) {
     people: ["source"],
     access: ["campaign","campaignId"],
     auditor: ["sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt"],
-    "evidence-vault": ["uploadedBy","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
+    "evidence-vault": ["uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy"],
   };
   const evidenceKind = "evidence-vault";
@@ -1545,10 +1545,40 @@ export async function createApi(mailDeps = {}) {
       if (control !== file.Control && !existing.some(m => m.Control === control)) await addLink(store, file, control);
   }
 
+  app.post("/api/evidence/zip", staffOnly, async (req, res) => {
+    if (!can(req.user.role, "read", evidenceKind)) return res.sendStatus(403);
+    const {ids} = req.body ?? {};
+    if (!Array.isArray(ids) || !ids.length || !ids.every(validId)) return res.sendStatus(400);
+    if (ids.length > 500) return res.sendStatus(413);
+    // Resolve every object from this tenant's vault before reading any bytes.
+    const vault = new Map((await db.list(evidenceKind)).filter(f => !f.supersededBy).map(f => [f.id, f]));
+    const selected = [...new Set(ids)].map(id => vault.get(id));
+    if (selected.some(file => !file)) return res.sendStatus(404);
+    const entries = Object.create(null), manifest = [];
+    let total = 0;
+    for (const file of selected) {
+      if (!file.object) continue;
+      const bytes = await download(ring, file.object);
+      total += bytes.length;
+      if (total > 32 * 1024 * 1024) return res.sendStatus(413);
+      const sha256 = digest(bytes).toString("hex");
+      if (file.digest && sha256 !== file.digest) return res.sendStatus(409);
+      const filename = file.form === "attestation" ? file.title + ".json" : file.filename || file.title;
+      const name = safeName(String(manifest.length + 1).padStart(3, "0") + "-" + safeName(filename)).replace(/\.+$/, "");
+      entries[name] = bytes;
+      manifest.push({id:file.id, name, bytes:bytes.length, sha256});
+    }
+    if (!manifest.length) return res.sendStatus(422);
+    entries["manifest.json"] = JSON.stringify(manifest, null, 2);
+    const zip = writeZip(entries);
+    await logEvidence(db, actorOf(req.user), manifest[0].id, "download-zip", {records:manifest.map(f => f.id), bytes:total});
+    res.set("Cache-Control", "no-store").type("application/zip").attachment("evidence.zip").send(zip);
+  });
+
   app.post("/api/evidence/bulk", staffOnly, async (req, res) => {
     if (!can(req.user.role, "write", evidenceKind)) return res.sendStatus(403);
     const {ids, action, Owner, Control, expected} = req.body ?? {};
-    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !["delete","reassign","link"].includes(action)) return res.sendStatus(400);
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !["delete","reassign","link","archive","unarchive"].includes(action)) return res.sendStatus(400);
     if (action === "reassign" && (typeof Owner !== "string" || !Owner.trim() || Owner.length > 16000)) return res.sendStatus(400);
     if (action === "link" && !(await db.list("controls")).some(c => c.id === Control)) return res.sendStatus(400);
     const actor = actorOf(req.user);
@@ -1574,7 +1604,18 @@ export async function createApi(mailDeps = {}) {
             if (!snapshot || snapshot.locked || snapshot.revision !== (file.revision ?? "") ||
                 Date.parse(snapshot.updated) !== new Date(file.updated).getTime()) return "changed";
           }
-          if (action === "reassign") {
+          if (action === "archive" || action === "unarchive") {
+            if (!!file.archivedAt === (action === "archive")) return "unchanged";
+            const {id:record, updated, ...data} = file;
+            if (action === "archive") data.archivedAt = new Date().toISOString();
+            else delete data.archivedAt;
+            // Moving a record must never renew its freshness or replace the sealed bytes.
+            if (file.object) data.uploadedAt ??= updated;
+            data.revision = randomUUID();
+            await store.put("history", {kind:evidenceKind, previous:file});
+            await store.put(evidenceKind, data, record);
+          } else if (file.archivedAt) return "changed";
+          else if (action === "reassign") {
             if (file.Owner === Owner.trim()) return "unchanged";
             const {id:record, updated, ...data} = file;
             data.Owner = Owner.trim();
@@ -1620,7 +1661,7 @@ export async function createApi(mailDeps = {}) {
       if (!original) return {status:404};
       if (!await matchesSnapshot(store, original, body)) return {status:409};
       const all = await store.list("evidence-vault");
-      if (original.supersededBy || all.some(row => row.supersedesId === original.id)) return {status:409};
+      if (original.archivedAt || original.supersededBy || all.some(row => row.supersedesId === original.id)) return {status:409};
       const history = await store.list("history");
       const version = Math.max(Number(original.version) || 1, versionsFor(original, history).length) + 1;
       const data = {revision:randomUUID(), practice:original.practice, source:original.source,
@@ -1634,6 +1675,7 @@ export async function createApi(mailDeps = {}) {
       const actor = actorOf(req.user);
       if (bytes) {
         await sealFile(ring, data, bytes);
+        data.filename = body.filename || data.title;
         data.uploadedBy = actor;
       } else if ((original.form === "attestation" || body.form === "attestation") && !sameStatement(original, data)) {
         if (!data.Description || (original.object && original.form !== "attestation")) return {status:400};
@@ -1645,6 +1687,7 @@ export async function createApi(mailDeps = {}) {
         if (original.digest && digest(content).toString("hex") !== original.digest) return {status:409};
         await sealFile(ring, data, content);
         data.form = original.form || "file";
+        data.filename = original.filename;
         data.uploadedAt = original.uploadedAt || original.updated;
         data.uploadedBy = original.uploadedBy;
       }
@@ -1863,6 +1906,7 @@ export async function createApi(mailDeps = {}) {
       if (!validPriorAudit(id, data.prior_audit_id, audits)) return res.status(400).json({code:"prior-audit-missing"});
     }
     if (kind === "audits" && previous?.closedAt) return res.sendStatus(409);
+    if (kind === "evidence-vault" && previous?.archivedAt) return res.sendStatus(409);
     if (kind === "evidence-vault" && previous?.supersededBy) return res.status(409).json({code:"superseded", message:"This is an earlier version. Upload a new version of the current file instead.", fix:{href:"/evidence-vault#"+previous.supersededBy, label:"Open current version"}});
     if (await evidenceLocked(db, kind, previous)) return lockedResponse(res);
     for (const key of hidden[kind] ?? []) if (previous && key in previous) data[key] = previous[key];
@@ -1941,6 +1985,7 @@ export async function createApi(mailDeps = {}) {
         const bytes = attachment(req.body);
         if (!bytes) return res.sendStatus(400);
         await sealFile(ring,data,bytes);
+        data.filename = req.body.filename || data.title;
         data.uploadedBy = actorOf(req.user);
       } else if (req.body.form === "attestation" || previous?.form === "attestation") {
         if (!data.Description || req.body.form !== "attestation" || data.form === "file")
@@ -1979,7 +2024,7 @@ export async function createApi(mailDeps = {}) {
       if (kind === "evidence-mapping") {
         for (const evidenceId of [...new Set([data.Evidence, previous?.Evidence].filter(Boolean))].sort()) {
           const evidence = await scoped.lockRecord("evidence-vault", evidenceId);
-          if (!evidence || evidence.supersededBy || await evidenceLocked(scoped, "evidence-vault", evidence)) return false;
+          if (!evidence || evidence.archivedAt || evidence.supersededBy || await evidenceLocked(scoped, "evidence-vault", evidence)) return false;
           if (evidenceId === data.Evidence && !evidence.object && !data.object) return false;
         }
       }

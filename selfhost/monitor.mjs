@@ -11,7 +11,7 @@ export async function collect(db, ctx = {}, list = allChecks) {
 
 async function collectLocked(db, ctx, list) {
   const now = ctx.now ?? Date.now();
-  const files = (await db.list("evidence-vault")).filter(file=>!file.supersededBy && !file.practice && file.source!=="replay");
+  const files = (await db.list("evidence-vault")).filter(file=>!file.archivedAt && !file.supersededBy && !file.practice && file.source!=="replay");
   const results = await runChecks({ ...ctx, now, inspect: ctx.inspect ?? (async () => null), list: (k) => db.list(k) }, list);
   const { state, drift } = await record(db, results, now);
   const controls = await db.list("controls");

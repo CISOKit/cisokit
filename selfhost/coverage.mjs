@@ -66,7 +66,7 @@ export function coverage({
   exceptions = [],
   now = Date.now(),
 }) {
-  evidence = evidence.filter(file=>!file.practice && !file.supersededBy && file.source!=="replay");
+  evidence = evidence.filter(file=>!file.practice && !file.archivedAt && !file.supersededBy && file.source!=="replay");
   const byId = new Map(controls.map((c) => [c.id, c]));
   const evidenceFor = new Map();
   const link = (controlId, file) => {

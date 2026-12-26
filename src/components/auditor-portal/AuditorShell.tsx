@@ -63,21 +63,22 @@ export function AuditorShell({ audit, rows, onSignOut, onReview, initialId }: Au
         </div>
         <p className="text-sm">Review period: {reviewPeriod(audit["Period start"],audit["Period end"])}</p>
         <p className="whitespace-pre-wrap text-sm">Scope: {audit.scope || "Not recorded"}</p>
-        {!!audit.samples?.length && <details className="text-sm">
-          <summary className="cursor-pointer">Recorded samples ({audit.samples.length})</summary>
-          {audit.samples.map(s => <div key={s.id} className="mt-2 rounded-lg bg-card p-2">
-            {s.size} of <span>{s.population} {s.mode === "tickets" ? "tickets" : s.mode === "requests" ? "mapping receipts" : "evidence items"}</span>
-            <p>Seed <code>{s.seed}</code></p><p>Population SHA-256 <code>{s.populationSha256}</code></p>
-          </div>)}
-        </details>}
+        {!!audit.samples?.length && <div className="grid gap-1 text-sm">
+          {audit.samples.map(s => <details key={s.id} className="rounded-lg bg-card p-2">
+            <summary className="cursor-pointer">Recorded sample of {s.size} from <span>{s.population} {s.mode === "tickets" ? "tickets" : s.mode === "requests" ? "mapping receipts" : "evidence items"}</span></summary>
+            <p>Seed <code>{s.seed}</code></p><p>Population SHA-256 <code tabIndex={0} title="Fingerprint of the records available when this sample was drawn">{s.populationSha256}</code></p>
+          </details>)}
+        </div>}
         <div className="mt-1 flex flex-wrap justify-between gap-1 text-sm">
           <span className="font-semibold">{pending ? "Needs my review: "+pending : audit.closed ? "Review closed" : "Review queue clear"}</span>
           <span>{done} of {scoped.length} requests answered</span>
           <span>{files} sealed files · {receipts} mapping receipts</span>
         </div>
-        <div role="img" aria-label={buckets.map(b => b.status + " " + b.count).join(", ")}
-          className="flex h-2 overflow-hidden rounded-full bg-muted">
-          {buckets.map(({status,count}) => count > 0 && <span key={status} className={colors[status]} style={{flex:count}}/>)}
+        <div role="group" aria-label={buckets.map(b => b.status + " " + b.count).join(", ")}
+          className="flex h-6 rounded-full bg-muted">
+          {buckets.map(({status,count}) => count > 0 && <button key={status} type="button" disabled={busy}
+            title={"Show " + count + " requests with status " + status} aria-label={"Filter by " + status + " (" + count + ")"}
+            onClick={() => {select(status); search("");}} className={"portal-segment " + colors[status]} style={{flex:count}}/>)}
         </div>
       </section>
       <div className="flex flex-wrap items-center justify-between gap-2">

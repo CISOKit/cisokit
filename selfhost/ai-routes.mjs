@@ -61,7 +61,7 @@ function policyFact(row) {
     ...(excerpt && {excerpt:excerpt.slice(0, 400)})};
 }
 
-const currentEvidence = rows => rows.filter(row => usable(row) && !row.supersededBy);
+const currentEvidence = rows => rows.filter(row => usable(row) && !row.archivedAt && !row.supersededBy);
 
 /**
  * Build the four grounded layers the model must reason across.

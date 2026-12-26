@@ -197,7 +197,7 @@ export function WorkspaceSearch({ pages, guidesOnly = false, samplePages = [], a
   };
   const placeholder = guidesOnly ? "Search guides..." : "Search controls, evidence, guides...";
   return <div className="workspace-search" role="search">
-    <button ref={button} type="button" className="search-trigger" onClick={show} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
+    <button ref={button} type="button" className="search-trigger" title="Search the workspace (Ctrl or Command + K)" onClick={show} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
       <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.75"/><path d="m13 13 4 4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"/></svg>
       <span className="search-trigger-label">{placeholder}</span>
       <kbd>{mac ? "⌘K" : "Ctrl+K"}</kbd>
@@ -232,7 +232,7 @@ export function WorkspaceSearch({ pages, guidesOnly = false, samplePages = [], a
           <h3>{name}</h3>
           {items.slice(0, name === "Quick actions" ? 8 : 5).map(hit => <div key={hit.href} className="search-result"><a href={hit.href} onClick={e => pick(name, hit, e)}
             data-quick-action={name.endsWith("ctions") ? "" : undefined}>
-            {hit.title} <StatusChip label={hit.status}/><small>{hit.text ? hit.text.replace(/^## /, "").slice(0,110) : hit.section}</small>
+            {hit.title} <StatusChip inline label={hit.status}/><small>{hit.text ? hit.text.replace(/^## /, "").slice(0,110) : hit.section}</small>
           </a>
           {name==="Records" && <a className="search-help" href={helpFor(hit.href.slice(1).split("#")[0])}
             onClick={()=>dialog.current?.close()}>How this works</a>}

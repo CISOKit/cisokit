@@ -4,7 +4,7 @@
  * check access to records, including those reached through a direct URL.
  */
 import { trapDialogFocus } from "@/components/ui/drawer";
-import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
+import { lastTestOf } from "@/lib/control-gaps";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
@@ -14,13 +14,12 @@ import { TrustPublic, type Status } from "./pages/TrustPublic";
 import { EvidenceVault } from "./pages/Evidence";
 import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
 import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
-import { Overview, type OverviewLists } from "./pages/Overview";
+import { Overview, controlStatus, indexTests, OVERVIEW_ACTIONS, type OverviewLists } from "./pages/Overview";
 import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
 import { MyItems } from "./pages/MyItems";
 import { actionSort, linkedTo } from "@/lib/remediation";
-import { OVERVIEW_ACTIONS } from "./pages/Overview";
 import { EmptyState, RecordTable, RowButton, type RecordColumn } from "@/components/ui/empty-state";
 import { FormValidationError, RecordSheet } from "@/components/ui/sheet";
 import type { BulkAction } from "@/components/ui/BulkBar";
@@ -119,7 +118,7 @@ const route = sample ? (Object.hasOwn(sampleRoutes,sampleSlug) ? sampleRoutes[sa
 if (typeof location !== "undefined" && !["overview", "control-crosswalk"].includes(route)) {
   const params = new URLSearchParams(location.search);
   let changed = false;
-  for (const [from, to] of [["result", "status"], ["freshness", "status"], ["acceptance", "status"], ["due", "f.Due"]]) {
+  for (const [from, to] of [["result", "status"], ["freshness", "status"], ["acceptance", "status"], ["due", "f.Due"], ["review", "f.Review"]]) {
     const value = params.get(from);
     if (!value) continue;
     if (!params.get(to)) params.set(to, value);
@@ -128,6 +127,9 @@ if (typeof location !== "undefined" && !["overview", "control-crosswalk"].includ
   }
   if (changed) history.replaceState(history.state, "", location.pathname + (params.toString() ? "?" + params : "") + location.hash);
 }
+const archivedVault = !sample && route === "evidence-vault" && new URLSearchParams(location.search).get("archived") === "1";
+const vaultKind = (kind:string) => archivedVault && ["evidence-vault","evidence-mapping"].includes(kind) ? kind + "?archived=1" : kind;
+const pageKind = vaultKind(route);
 const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
@@ -174,6 +176,7 @@ function Checks({ checks }: { checks: Check[] }) {
     </table></div>
   );
 }
+import { openActions, risksToReview } from "@/components/overview/KpiStrip";
 import { EmailBatch, EmailEnabled, EmailPanel, ResetPassword } from "./components/Email";
 import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
 
@@ -483,7 +486,7 @@ export function App() {
     </a>}
     {config?.role !== "auditor" && !!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
       {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
-        <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code>{s.populationSha256}</code></p>
+        <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code tabIndex={0} title="Fingerprint of the records available when the sample was drawn">{s.populationSha256}</code></p>
         {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto" role="region" aria-label="Drawn tickets" tabIndex={0}><table>
           <thead><tr>{s.headers?.map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{s.drawnRows.map((row,i) => <tr key={i}>{row.map((cell,j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
@@ -627,8 +630,15 @@ export function App() {
     }
     // Optional lists may be outside this role's scope. Flag other failures so
     // missing records are not mistaken for a complete picture of the workspace.
+    // Share identical initial reads only within this page load. Refreshes always read new data.
+    const initial = new Map<string,Promise<Row[]>>();
+    function readOnce(kind:string) {
+      const result = initial.get(kind) ?? api<Row[]>("data/" + vaultKind(kind));
+      initial.set(kind,result);
+      return result;
+    }
     const optionalRows = async (kind: string) => {
-      try { return await api<Row[]>("data/" + kind); }
+      try { return await readOnce(kind); }
       catch (cause) {
         if (!(cause instanceof RequestError && cause.status === 403)) setPartial(true);
         return undefined;
@@ -655,19 +665,19 @@ export function App() {
             const entries = await Promise.all(
               fields
                 .filter((f) => referenceKinds[f])
-                .map(async (f) => [f, await api<Row[]>("data/" + referenceKinds[f])] as const),
+                .map(async (f) => [f, await readOnce(referenceKinds[f])] as const),
             );
             setReferences((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
           }
           if (c.role==="admin" && ["setup","overview"].includes(route)) {
-            const details = await Promise.all(["controls","policies","evidence-mapping","audits"].map(async k=>[k,await api<Row[]>("data/"+k)]));
+            const details = await Promise.all(["controls","policies","evidence-mapping","audits"].map(async k=>[k,await readOnce(k)]));
             setReferences(Object.fromEntries(details));
           }
           if (route === "vendors") setCatalog(await api<Catalog>("catalog"));
           if (!sample && ["overview","system"].includes(route)) setAvailable(await api("checks/catalog"));
           if (route === "overview") {
             // A list the role cannot read is left out, so its measures hide instead of showing zero.
-            const kinds = ["controls", "risks", "actions", "evidence-vault", ...(sample ? [] : ["auditor", "trust-requests"])];
+            const kinds = ["controls", "control-tests", "risks", "actions", "evidence-vault", ...(sample ? [] : ["auditor", "trust-requests"])];
             const lists = await Promise.all(kinds.map(k =>
               optionalRows(k).then(list => [k, list] as const)));
             setAttention(Object.fromEntries(lists.filter(([, list]) => Array.isArray(list))) as OverviewLists);
@@ -690,7 +700,7 @@ export function App() {
             // Framework filter inputs on Evidence Vault are optional, so a denied read leaves the filter empty.
             const optional = route==="evidence-vault" ? ["control-crosswalk","evidence-mapping"] : [];
             const details = await Promise.all(kinds.map(async k=>[k,await (optional.includes(k)
-              ? optionalRows(k).then(rows => rows ?? []) : api<Row[]>(k==="exceptions"?k:"data/"+k))]));
+              ? optionalRows(k).then(rows => rows ?? []) : k==="exceptions" ? api<Row[]>(k) : readOnce(k))]));
             setReferences(prev=>({...prev,...Object.fromEntries(details)}));
           }
           if (route === "vendors") setReferences({ Evidence: await api<Row[]>("data/evidence-vault") });
@@ -698,9 +708,10 @@ export function App() {
             const [requests,files] = await Promise.all(["trust-requests","evidence-vault"].map(k => api<Row[]>("data/"+k)));
             setReferences(prev => ({...prev,"trust-requests":requests,"evidence-vault":files}));
           }
-          if (route==="trust-requests" && c.role==="admin") setReferences({trust:await api<Row[]>("data/trust"),rules:await api<Row[]>("trust/rules"),
-            // Guest invite revocations are logged under "invites", so the access log keeps them too.
-            events:(await api<Row[]>("data/events")).filter(e => String(e.kind || "").startsWith("trust") || e.kind === "invites")});
+          if (route==="trust-requests" && c.role==="admin") {
+            const [trust,rules,events] = await Promise.all([readOnce("trust"),api<Row[]>("trust/rules"),readOnce("events")]);
+            setReferences({trust,rules,events:events.filter(e => String(e.kind || "").startsWith("trust") || e.kind === "invites")});
+          }
           if (route === "risks") {
             // Mitigating control chips read control titles and results. A denied read leaves them as not found.
             const [actions, controls] = await Promise.all(["actions", "controls"].map(async k => (await optionalRows(k)) ?? []));
@@ -712,14 +723,15 @@ export function App() {
           }
         }
         if (route === "public") {
-          setRows(await api<Row[]>("public"));
-          setStatus(await api<Status>("public/status"));
+          const [statements,publicStatus] = await Promise.all([api<Row[]>("public"),api<Status>("public/status")]);
+          setRows(statements);
+          setStatus(publicStatus);
         } else if (
           c.role &&
           (fields.length || route === "overview" || route === "system") &&
           (sample || isStaff || route === "trust" || (c.role === "auditor" && route === "auditor"))
         )
-          setRows(await api<Row[]>("data/" + (["overview", "system"].includes(route) ? "snapshot" : route)));
+          setRows(await api<Row[]>("data/" + (["overview", "system"].includes(route) ? "snapshot" : pageKind)));
         setReady(true);
       })
       .catch(() => setError("Could not load this workspace. Check the API and reload."));
@@ -735,7 +747,7 @@ export function App() {
   useEffect(() => {
     const refresh = async () => {
       if (sample) return;
-      const read = (kind: string) => api<Row[]>("data/" + kind).then(list => Array.isArray(list) ? list : null, () => {
+      const read = (kind: string) => api<Row[]>("data/" + vaultKind(kind)).then(list => Array.isArray(list) ? list : null, () => {
         setPartial(true);
         return null;
       });
@@ -761,7 +773,7 @@ export function App() {
       }
       if (now.summary) await api<Summary>("coverage").then(setSummary, () => setPartial(true));
       if (fields.length || route === "overview" || route === "system") {
-        const list = await read(["overview", "system"].includes(route) ? "snapshot" : route);
+        const list = await read(["overview", "system"].includes(route) ? "snapshot" : pageKind);
         if (list) setRows(list);
       }
     };
@@ -1004,8 +1016,7 @@ export function App() {
     { id: "policy", label: "Approve a policy", href: "/policies", done: policyRows.some(r => r["Review state"] === "Approved") },
     { id: "audit", label: "Prepare an audit for sampling", href: "/audits",
       done: auditRows.some(r => !r.practice && Number(r.eligible) > 0 && !r.blocked) },
-    { id: "export", label: "Save an encrypted export within the last day", href: "/system#export", done: exportAge <= 1,
-      detail: "Confirm your backup schedule separately in the recovery guide." },
+    { id: "export", label: "Save an encrypted export within the last day", href: "/system#export", done: exportAge <= 1 },
   ] : [];
   const readyFrameworks = frameworkData?.loadedFrameworks.filter(f => f.mappedRequirements > 0).length;
   // Setup offers identity support only after the initial configuration.
@@ -1081,10 +1092,11 @@ export function App() {
   const plain = (f: string) => (r: Row) => r[f] || <span className="text-muted-foreground">Not set</span>;
   const ackCount = (r: Row) => acks.filter(a => a.policy === r.id && String(a.version) === String(r.version)).length;
   // A control result only counts once a test is on record, so the pill never says Passed next to "Never".
-  const lastTest = (r: Row) => lastTestOf(r, references["control-tests"]);
+  const testsByControl = indexTests(references["control-tests"]);
+  const lastTest = (r: Row) => lastTestOf(r, testsByControl.get(r.id));
   const statusFor = (r: Row): string => {
     switch (route) {
-      case "controls": return lastTest(r) ? latestResultOf(r, references["control-tests"]) : "Not tested";
+      case "controls": return controlStatus(r, testsByControl.get(r.id));
       case "policies": return r["Review state"] || "Draft";
       case "vendors": return vendorStatus(r, today);
       case "risks": return r.acceptance || (overdue(r["Review date"]) ? "Review overdue" : r.Response || "Open");
@@ -1121,7 +1133,7 @@ export function App() {
     vendors: [
       { label: "Tier", render: plain("Tier"), sortValue: r => ["Low", "Medium", "High", "Critical"].indexOf(r.Tier),
         filter: { label: "Tier", plural: "tiers", values: r => [r.Tier || "Not set"] } },
-      { label: "Questionnaire", render: r => r["Questionnaire status"] || muted("Not started") },
+      { label: "Questionnaire", filter:r => r["Questionnaire status"] || "Not started", render: r => r["Questionnaire status"] || muted("Not started") },
     ],
     risks: [
       { label: "Inherent", sortValue: r => riskScore(r.Likelihood, r.Impact), render: r => <Score score={riskScore(r.Likelihood, r.Impact)}/> },
@@ -1144,15 +1156,16 @@ export function App() {
       { label: "Review period", className: "whitespace-nowrap", render: r => reviewPeriod(r["Period start"], r["Period end"]) },
       { label: "Auditor", render: r => r["Auditor email"] || muted("Not invited") },
     ],
-    access: [{ label: "Account", render: plain("Account") }, { label: "System", render: plain("System") }, { label: "Reviewer", render: plain("Reviewer") }],
-    assets: [{ label: "Location", render: plain("Location") }],
-    people: [{ label: "Email", render: plain("Email") }, { label: "Team", render: plain("Team") }],
+    access: [{ label: "Account", render: plain("Account") }, { label: "System", render: plain("System") }, { label: "Reviewer", render: plain("Reviewer"), filter:r => r.Reviewer || "Unassigned" }],
+    assets: [{ label: "Location", render: plain("Location"), filter:r => r.Location || "Unassigned" }],
+    people: [{ label: "Email", render: plain("Email") }, { label: "Team", render: plain("Team"), filter:r => r.Team || "Unassigned" }],
     trust: [
       { label: "Readers", render: r => r.Audience === "Public" ? "Everyone" : r.Readers || r["Approved email"] || muted("No reader assigned") },
       { label: "Control", render: r => refLink("Control", r) },
     ],
-    integrations: [{ label: "System", render: plain("System") }],
-    "evidence-mapping": [{ label: "Evidence", render: r => refLink("Evidence", r) }, { label: "Control", render: r => refLink("Control", r) }],
+    integrations: [{ label: "System", render: plain("System"), filter:r => r.System || "Unassigned" }],
+    "evidence-mapping": [{ label: "Evidence", render: r => refLink("Evidence", r) }, { label: "Control", render: r => refLink("Control", r),
+      filter:r => references.Control?.find(c => c.id === r.Control)?.title || "Unassigned" }],
     "control-crosswalk": [{ label: "Control", render: r => refLink("Control", r) }, { label: "Requirement", render: plain("Requirement") }],
   };
   const dueLabels: Record<string, string | null> = {
@@ -1169,7 +1182,7 @@ export function App() {
   };
   const subtitles2: Record<string, string> = {
     controls: "Test procedure", policies: "Policy text", vendors: "Contact email", risks: "Treatment",
-    audits: "Scope", trust: "Statement", integrations: "System", "evidence-mapping": "Rationale", "control-crosswalk": "Rationale",
+    audits: "Scope", trust: "Statement", "evidence-mapping": "Rationale", "control-crosswalk": "Rationale",
   };
   const subtitleFor = (r: Row) => subtitles2[route] ? r[subtitles2[route]] : undefined;
   const ownerless = ["access", "people", "trust", "evidence-mapping", "control-crosswalk"];
@@ -1218,10 +1231,8 @@ export function App() {
     {route === "risks" && (
       <RiskTreatment risk={r} actions={references.actions || []} approve={admin?()=>void action("risks/"+r.id+"/accept",{revision:r.revision},"Risk acceptance approved.",true):undefined}/>
     )}
-    {route === "controls" && (lastTest(r)
-      ? <p>Last recorded test {day(lastTest(r))}</p>
-      : r["Test result"] && r["Test result"] !== "Not run" &&
-        <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or attach evidence to record a test.</p>)}
+    {route === "controls" && !lastTest(r) && r["Test result"] && r["Test result"] !== "Not run" &&
+      <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or attach evidence to record a test.</p>}
   </>;
   const generic = ready && !login && visible(route) && fields.length > 0 && !listFirst.includes(route) && route !== "public";
   // Bulk edits go through /api/bulk/:kind, which locks every record and writes history.
@@ -1262,6 +1273,10 @@ export function App() {
       <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
         urlKey={route} exportName={exportNames[route]} savedViews
         selectable={bulk.length > 0} bulkActions={bulk}
+        filters={route === "risks" ? [{label:"Review", plural:"review dates", values:r =>
+          risksToReview([r], today).length ? ["due"] :
+          r.acceptance === "Approved" && Date.parse(r["Review date"]) <= Date.now() + 30 * 86400000 ? ["expiring"] : ["current"]}] : route === "actions" ?
+          [{label:"Work",plural:"work states",values:r => [openActions([r],today).open ? "Open" : "Closed"]}] : []}
         status={statusFor} columns={moduleColumns[route]} owner={!ownerless.includes(route)}
         due={dueFor} dueLabel={route in dueLabels ? dueLabels[route] : "Due date"}
         searchText={r => [subtitleFor(r), ...fields.map(f => r[f])].join(" ")}
@@ -1296,10 +1311,11 @@ export function App() {
   const statusChart = ready && (sample || staff) && chartField && rows.length >= 5 ? (() => {
     const counts: Record<string, number> = Object.create(null);
     for (const row of rows) {
-      const label = row[chartField] || "Unassigned";
+      const label = route === "evidence-vault" ? row.freshness || "Missing" : statusFor(row);
       counts[label] = (counts[label] || 0) + 1;
     }
-    return <Chart title={pages[route] + " by " + chartField.toLowerCase()} counts={counts}/>;
+    return <Chart title={pages[route] + " by " + chartField.toLowerCase()} counts={counts} tooltip
+      hrefFor={name => pageHref(route) + "?" + (archivedVault ? "archived=1&" : "") + "status=" + encodeURIComponent(name) + "#records"}/>;
   })() : null;
   const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
     : route === "evidence-mapping" ? <p>Add a file or written attestation in <a href="/evidence-vault">Evidence Vault</a> before sampling. Mapping a record without either seals a receipt for follow-up requests only.</p>
@@ -1471,12 +1487,12 @@ export function App() {
               {route === "access" && admin && ready && !login && (
                 <button type="button" className="btn-secondary" onClick={() => setCampaign(true)}>Start a review campaign</button>
               )}
-              {canCreate && route !== "control-crosswalk" && !emptyOwnsCreate && (
+              {canCreate && !archivedVault && route !== "control-crosswalk" && !emptyOwnsCreate && (
                 <button type="button" data-create="" className="inline-flex items-center gap-2" onClick={openCreate}>
                   <Plus size={16} aria-hidden="true"/>{createLabels[route]}
                 </button>
               )}
-              {ready && admin && route === "overview" && !config?.setup && <a className="action-link" href="/setup">Finish setup</a>}
+
             </div>
           </div>}
           {showTrustTabs && (
@@ -1544,13 +1560,13 @@ export function App() {
                   <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
                 </>}
                 {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
-                {admin && !sample && (route === "setup" || route === "hosting") && <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>}
+                {admin && !sample && route === "hosting" && <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>}
                 {route === "setup" && (
                   <OnboardingStepper className="setup-stepper" finishLabel="Check and finish" onFinish={finishSetup}
                     next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}
                     steps={[
                     { title: "Company", summary: config?.company || undefined, done: !!config?.company, content: <>
-                      <p className="muted">This is your live workspace. Complete eight steps to save your settings. You can return to Setup later.</p>
+                      <p className="muted">Complete the steps to save your workspace. You can return later.</p>
                       <label>
                         Company name
                         <input required name="title" maxLength={200} defaultValue={config?.company ?? undefined} />
@@ -1709,15 +1725,18 @@ export function App() {
                     </> },
                   ]} />
                 )}
+                {admin && !sample && route === "setup" && <details open={!!config?.emailConfigured}><summary>Optional email settings</summary>
+                  <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>
+                </details>}
                 {route === "overview" && workspaceReady && (
                   <Surface as="section" aria-labelledby="workspace-ready-title" className="workspace-ready" data-workspace-ready="">
                     <h2 id="workspace-ready-title">Your workspace is ready</h2>
                     <ul className="workspace-ready-stats">
-                      <li><strong>{ownedControls?.length ?? attention.controls?.length ?? 0}</strong> controls</li>
-                      <li><strong>{policyRows?.filter(r => r["Review state"] !== "Approved").length ?? 0}</strong> draft policies</li>
-                      {readyFrameworks !== undefined && <li><strong>{readyFrameworks}</strong> frameworks mapped</li>}
+                      <li><a href="/controls"><strong>{ownedControls?.length ?? attention.controls?.length ?? 0}</strong> controls</a></li>
+                      <li><a href="/policies?status=Draft"><strong>{policyRows?.filter(r => (r["Review state"] || "Draft") === "Draft").length ?? 0}</strong> draft policies</a></li>
+                      {readyFrameworks !== undefined && <li><a href="/control-crosswalk"><strong>{readyFrameworks}</strong> frameworks mapped</a></li>}
                     </ul>
-                    <p>Start with the queue below, then follow a control from evidence to audit.</p>
+
                     <button type="button" onClick={() => {
                       try { sessionStorage.removeItem(readyKey); } catch { /* Nothing to clear. */ }
                       setWorkspaceReady(false);
@@ -1735,8 +1754,8 @@ export function App() {
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
                     trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
                 )}
-                {!sample && canDraft && route === "overview" && <AIAdvice admin={admin}/>}
-                {!sample && canDraft && route === "evidence-vault" && <AIAdvice admin={admin} controls={references.Control || []}/>}
+                {!sample && canDraft && route === "overview" && <AIAdvice/>}
+                {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
@@ -1767,7 +1786,7 @@ export function App() {
                         Before upgrading, save an encrypted export and test recovery on an isolated
                         instance.
                       </p>
-                      {admin && <><p>Before a backup, key rotation or upgrade, keep an encrypted copy for recovery or transfer.</p>
+                      {admin && <>
                       <a href="/system#export" data-migrate="">Encrypted backup</a>
                       <a href="#cloud-migration">Move to CISOKit Cloud</a>
                       <ExportForm onSubmit={exportInstance} />
@@ -1801,11 +1820,12 @@ export function App() {
                 </CoverageTable>}
                 {route === "help" && <Guides />}
                 {(route==="system" || location.pathname==="/help") && <a href="/hosting">Hosting and support</a>}
+                {route === "hosting" && admin && !sample && <AIAdvice settings/>}
                 {route === "hosting" && (
                   <Surface as="section" aria-labelledby="hosting-compare-title" className="grid gap-4" data-hosting-compare="">
                     <div className="grid gap-1">
                       <h2 id="hosting-compare-title" className="!m-0">Who runs each service?</h2>
-                      <p className="!m-0 text-sm text-muted-foreground">Both editions share the core readiness and evidence workflows. Features, scoring calibration, integrations, support and who operates the service differ by edition.</p>
+
                     </div>
                     <div className="overflow-x-auto rounded-xl border border-border bg-card">
                     <table className="record-table hosting-table w-full border-separate border-spacing-0 text-left text-sm">
@@ -1875,7 +1895,7 @@ export function App() {
                   <TrustPublic status={status} documents={rows as unknown as React.ComponentProps<typeof TrustPublic>["documents"]} />
                 )}
                 {route === "evidence-vault" && (
-                  <EvidenceVault rows={rows} controls={references.Control || []} versions={references["evidence-versions"] || []}
+                  <EvidenceVault archived={archivedVault} downloadable={staff && !sample} rows={rows} controls={references.Control || []} versions={references["evidence-versions"] || []}
                     audits={references.audits || []} crosswalk={references["control-crosswalk"] || []}
                     mappings={references["evidence-mapping"] || []} writable={writable}
                     createOpen={creating} onCreateOpenChange={setCreating} />
@@ -1890,6 +1910,7 @@ export function App() {
                   <Surface>
                     <h2>Access requests</h2>
                     <RecordTable rows={rows} label="Requester" status={r => r.Status || "Pending review"}
+                      filters={[{label:"Queue",plural:"requests",values:r => [!r.Status || ["Pending","New","Preapproved"].includes(r.Status) ? "waiting" : "decided"]}]}
                       searchText={r => [r.Email, r.Reason].join(" ")}
                       empty={<p role="status">No access requests yet. Requests from the public Trust Center appear here.</p>}
                       renderTitle={r => <><span className="font-medium">{r.title}</span><br />{r.Email}</>} />

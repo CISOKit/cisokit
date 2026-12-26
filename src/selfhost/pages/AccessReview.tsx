@@ -14,6 +14,7 @@ export type AccessEntry = {
 export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Promise<void>}) {
   const [feedback,setFeedback] = useState<{key:string; error?:boolean; text:string}>();
   const [busy,setBusy] = useState(false);
+  if (!rows.some(r => r.review || r.Decision === "Rejected")) return null;
   const accounts = new Map(rows.map(r => [r.id,r]));
   function form(row:AccessEntry, attest:boolean) {
     const field = attest ? "statement" : "note";
@@ -46,9 +47,9 @@ export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Pr
   if (!rows.length) return null;
   return <Surface className="grid gap-3">
     <h2>Attestation and reconciliation</h2>
-    <p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
+    <details><summary>Signature and removal rules</summary><p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
       Changing the accounts, system, reviewer, decisions or exceptions requires a new signature.
-      A revocation decision still needs separate confirmation of removal.</p>
+      A revocation decision still needs separate confirmation of removal.</p></details>
     {rows.map(r => {
       if (!r.review) return null;
       const {attestation, counts, canAttest} = r.review;

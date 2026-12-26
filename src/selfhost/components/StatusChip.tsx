@@ -21,13 +21,32 @@ export function toneFor(label: string): StatusTone {
   return tones.find(([pattern]) => pattern.test(label))?.[1] ?? "neutral";
 }
 
-export function StatusChip({ label, tone }: { label?: string; tone?: StatusTone }) {
+const descriptions: Record<string,string> = {
+  Fresh: "The file is within its renewal period.",
+  Stale: "The renewal date has passed. Check for newer evidence.",
+  "Due soon": "The file is in the last quarter of its renewal period.",
+  Missing: "No file or written attestation is attached.",
+  Locked: "An audit protects this version. Create a new version to make changes.",
+  "Not tested": "No test result has been recorded.",
+  Pending: "A decision is still needed.",
+  Draft: "This record is still being prepared.",
+  Overdue: "The due date has passed.",
+  Partial: "A control is linked but coverage is incomplete.",
+  Gap: "No control covers this requirement.",
+};
+
+export function StatusChip({ label, tone, inline }: { inline?:boolean; label?: string; tone?: StatusTone }) {
   if (!label) return null;
+  const hint = descriptions[label];
   const resolved = tone ?? toneFor(label);
   return (
     <span
       className={"status-chip inline-flex w-fit items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold leading-5 " + toneClass[resolved]}
       data-tone={resolved}
+      title={hint || "Current status: " + label}
+      tabIndex={hint && !inline ? 0 : undefined}
+      role={hint ? "note" : undefined}
+      aria-label={hint ? label + ". " + hint : undefined}
     >
       {label}
     </span>

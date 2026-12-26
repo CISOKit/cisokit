@@ -84,7 +84,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
               : "Browse requirements and control counts. An administrator can load frameworks for your team."}
           </p>
         </div>
-        {onClose && <button type="button" className="fw-icon-button" onClick={onClose} aria-label="Close framework picker"><X size={16} aria-hidden="true" /></button>}
+        {onClose && <button type="button" className="fw-icon-button" onClick={onClose} title="Close framework picker" aria-label="Close framework picker"><X size={16} aria-hidden="true" /></button>}
       </div>
 
       <div className="fw-toolbar">

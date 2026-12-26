@@ -1,7 +1,7 @@
-import { EmailBatch } from "../components/Email";
+import { EmailBatch, EmailEnabled } from "../components/Email";
 import { LoadedFrameworkReadiness } from "../components/FrameworkViews";
 import type { LoadedFramework } from "../components/framework-state";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, LayoutGrid, XCircle } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { Chart, type ChartSegment } from "../components/Chart";
@@ -16,6 +16,7 @@ import { ExecutiveSummary } from "@/components/overview/ExecutiveSummary";
 import { WidgetCustomizer, useOverviewLayout } from "@/components/overview/WidgetCustomizer";
 import { WIDGETS, deepLink, type WidgetId } from "@/components/overview/widgets";
 import { visibleWidgets } from "@/lib/dashboard-layout";
+import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
 import { api } from "../api";
 import type { ExecutiveSummaryInput, ExecutiveSummarySection } from "@/lib/exec-summary";
 import type { CoverageRow } from "../../../selfhost/coverage.mjs";
@@ -47,7 +48,22 @@ export interface OverviewSummary {
 }
 
 /** Record lists the Overview reads. A list the role cannot read is left out, and its widgets adapt. */
-export type OverviewLists = Partial<Record<"controls" | "risks" | "actions" | "evidence-vault" | "auditor" | "trust-requests", Row[]>>;
+export type OverviewLists = Partial<Record<"controls" | "control-tests" | "risks" | "actions" | "evidence-vault" | "auditor" | "trust-requests", Row[]>>;
+
+export function indexTests(rows:Row[] = []) {
+  const byControl = new Map<string,Row[]>();
+  for (const test of rows) {
+    const history = byControl.get(test.control) ?? [];
+    history.push(test);
+    byControl.set(test.control, history);
+  }
+  return byControl;
+}
+
+export function controlStatus(row:Row, tests:Row[] = []) {
+  const result = lastTestOf(row, tests) ? latestResultOf(row, tests) : "Not tested";
+  return result === "Not run" ? "Not tested" : result;
+}
 
 export interface OverviewProps {
   canDraft?: boolean;
@@ -80,7 +96,7 @@ const SAMPLE_VISIT_SHIFT: Record<string, number> = { passing: -2, failed: 1, cov
 const sum = (counts: Record<string, number>) => Object.values(counts).reduce((total, n) => total + n, 0);
 
 /** Below five records a stacked bar reads as one block of color, so show the counts as a compact summary. */
-export function LowData({ title, counts, href, action }: { title: string; counts: Record<string, number>; href: string; action: string }) {
+export function LowData({ title, counts, href, action, hrefFor }: { hrefFor?: (name:string) => string; title: string; counts: Record<string, number>; href: string; action: string }) {
   const entries = Object.entries(counts).filter(([, n]) => n > 0);
   const total = entries.reduce((s, [, n]) => s + n, 0);
   return (
@@ -92,7 +108,7 @@ export function LowData({ title, counts, href, action }: { title: string; counts
         </p>
       </div>
       <ul className="flex flex-wrap gap-2">
-        {entries.map(([name, n]) => <li key={name} className="inline-flex items-center gap-2"><StatusChip label={name}/><span className="font-semibold tabular-nums">{n}</span></li>)}
+        {entries.map(([name, n]) => <li key={name}><a className="inline-flex items-center gap-2" href={hrefFor?.(name) ?? href} title={"Show " + name.toLowerCase() + " records"}><StatusChip inline label={name}/><span className="font-semibold tabular-nums">{n}</span></a></li>)}
       </ul>
       <a href={href} className="text-sm font-semibold">{action}</a>
     </Surface>
@@ -104,7 +120,7 @@ function ReadinessChart({ title, counts, href, action, hrefFor, noun }: {
   title: string; counts: Record<string, number>; href: string; action: string;
   hrefFor: (name: string) => string; noun: [string, string];
 }) {
-  if (sum(counts) < 5) return <LowData title={title} counts={counts} href={href} action={action} />;
+  if (sum(counts) < 5) return <LowData hrefFor={hrefFor} title={title} counts={counts} href={href} action={action} />;
   const tip = (s: ChartSegment) => s.name + ": " + s.count + " " + (s.count === 1 ? noun[0] : noun[1]) + " (" + s.percent + "%). Select to open the list.";
   return (
     <Surface className="h-full">
@@ -117,9 +133,17 @@ const collectorName = (collector: string) =>
   ({ directory: "Directory", instance: "Instance", aws: "AWS account", idp: "Identity provider", github: "Code hosting" } as Record<string, string>)[collector] ?? "Program";
 
 export function Overview(props: OverviewProps) {
-  const { sample, admin, staff, company, setupDone, summary, lists, checks, available, snapshot, trend, steps, href, today } = props;
+  const { sample, admin, staff, company, setupDone, summary, checks, available, snapshot, trend, steps, href, today } = props;
+  const lists = useMemo(() => {
+    if (!props.lists["control-tests"]) return props.lists;
+    const byControl = indexTests(props.lists["control-tests"]);
+    return {...props.lists, controls:props.lists.controls?.map(row => ({
+      ...row, "Test result":controlStatus(row, byControl.get(row.id)),
+    }))};
+  }, [props.lists]);
   type Program = {digestEnabled:boolean; sections: ExecutiveSummarySection[]; items: {id:string; kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
   const [program, setProgram] = useState<Program | null>();
+  const emailEnabled = useContext(EmailEnabled);
   const [sending, setSending] = useState(false);
   const [delivery, setDelivery] = useState("");
   async function sendDigest() {
@@ -164,7 +188,13 @@ export function Overview(props: OverviewProps) {
     window.addEventListener("hashchange", run);
     return () => window.removeEventListener("hashchange", run);
   }, [sample, program]);
-  const link = (key: string, params: Record<string, string> = {}, hash?: string) => deepLink(href(key), params, hash);
+  const link = (key: string, params: Record<string, string> = {}, hash?: string) => {
+    if (key === "actions" && (params.due === "overdue" || params.status === "Open"))
+      return deepLink(href(key), {"f.Work":"Open", due:params.due}, hash);
+    if (key === "control-crosswalk" && props.loadedFrameworks && params.status)
+      return deepLink(href(key), {coverage:params.status}, hash);
+    return deepLink(href(key), params, hash);
+  };
   const crosswalk = href("control-crosswalk");
 
   const totals = props.loadedFrameworks?.reduce((sum, f) => ({
@@ -189,11 +219,11 @@ export function Overview(props: OverviewProps) {
       "due-evidence": link("evidence-vault", { freshness: "Due soon" }),
       "failed-tests": link("controls", { result: "Failed" }),
       "expired-acceptances": link("risks", { acceptance: "Expired" }),
-      "expiring-acceptances": link("risks", { review: "due" }),
+      "expiring-acceptances": link("risks", { review: "expiring" }),
       "pending-acceptances": link("risks", { acceptance: "Pending" }),
       ...(sample ? {} : {
         "auditor-requests": deepLink("/auditor", { status: "Open" }),
-        "trust-requests": deepLink("/trust-requests", { status: "Pending" }),
+        "trust-requests": deepLink("/trust-requests", { "f.Queue": "waiting" }),
       }),
     },
   };
@@ -248,7 +278,7 @@ export function Overview(props: OverviewProps) {
       <SinceLastVisit counts={visitCounts} previous={samplePrevious} hrefs={{
         passing: link("controls", { result: "Passed" }), failed: link("controls", { result: "Failed" }),
         covered: link("control-crosswalk", { status: "Covered" }), stale: link("evidence-vault", { freshness: "Stale" }),
-        openActions: link("actions", { status: "Open" }),
+        openActions: link("actions", { status: "Open" }), attention: visibleWidgets(layout).includes("attention") ? "#attention" : attention[0]?.href || href("controls"),
       }} />
     ),
     setup: () => steps.length > 0 && (
@@ -284,7 +314,7 @@ export function Overview(props: OverviewProps) {
                 ["Expired files", snapshot.staleFiles ?? 0, link("evidence-vault", { freshness: "Stale" }), snapshot.staleFiles ? "danger" : "neutral"],
               ] as const).map(([label, value, to, tone]) => (
                 <li key={label}>
-                  <a href={to} className="check-stat" data-tone={tone}>
+                  <a href={to} className="check-stat" title={"Show " + label.toLowerCase()} data-tone={tone}>
                     <strong className="tabular-nums">{value ?? 0}</strong>
                     <span>{label}</span>
                   </a>
@@ -312,12 +342,12 @@ export function Overview(props: OverviewProps) {
     ),
     "next-steps": () => {
       const items: [string, string, string][] = sample ? [
-        ["Follow a failed test to remediation", "Open a control, read its playbook, then the linked action.", href("controls")],
+        ["Follow a failed test to remediation", "Open a control, read its playbook, then the linked action.", link("controls", {result:"Failed"})],
         ["Check evidence freshness", "See which files are fresh, due soon or stale.", href("evidence-vault")],
         ["Review the risk register", "Likelihood, impact and treatment on one matrix.", href("risks")],
         ["Preview the Trust Center", "What visitors see about your published controls.", href("public")],
       ] : [
-        ...(!setupDone && admin ? [["Finish setup", "Sign-in, storage and the starter program.", "/setup"] as [string, string, string]] : []),
+        ...(!setupDone && admin && !steps.length ? [["Finish setup", "Sign-in, storage and the starter program.", "/setup"] as [string, string, string]] : []),
         ["Review controls", "Check owners and test procedures.", "/controls"],
         ["Check supporting evidence", "Find files and written attestations for each control.", "/evidence-vault"],
         ...(props.canDraft ? [["Draft customer replies", "Choose a standard question set or import a CSV. Review each reply before export.", "/vendors#security-questionnaires"] as [string, string, string]] : []),
@@ -354,11 +384,11 @@ export function Overview(props: OverviewProps) {
     <div className="overview" data-overview="">
       <div className="overview-toolbar">
         <p className="overview-meta">
-          {frameworks.length > 0 && <><CheckCircle2 size={14} aria-hidden="true" />
+          {frameworks.length > 0 && <a className="inline-flex items-center gap-1" href={crosswalk}><CheckCircle2 size={14} aria-hidden="true" />
             {props.loadedFrameworks
               ? props.loadedFrameworks.filter(f => f.mappedRequirements > 0).length + " of " + frameworks.length + " loaded frameworks mapped"
-              : "Baseline preview for " + frameworks.length + " frameworks"}</>}
-          {hiddenCount > 0 && <span className="overview-hidden">{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</span>}
+              : "Baseline preview for " + frameworks.length + " frameworks"}</a>}
+          {hiddenCount > 0 && <span className="overview-hidden" title="Use Customize to restore hidden widgets">{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</span>}
         </p>
         <div className="overview-actions">
           {!sample && <a className="ov-button" href="/api/executive-summary" target="_blank" rel="noreferrer">Printable report</a>}
@@ -368,16 +398,14 @@ export function Overview(props: OverviewProps) {
           </button>
         </div>
       </div>
-      {!sample && staff && <Surface className="grid gap-3">
-        <h2>Due &amp; Overdue Reminders</h2>
+      {!sample && staff && (!program || program.items.length > 0 || (admin && (emailEnabled || program.digestEnabled))) && <Surface className="grid gap-3">
+        <h2>Due and overdue reminders</h2>
         {admin && program && <EmailBatch/>}
-        {admin && program && <div className="flex flex-wrap items-center gap-2 text-sm">
+        {admin && program?.digestEnabled && <div className="flex flex-wrap items-center gap-2 text-sm">
           <button type="button" className="ov-button" disabled={!program.digestEnabled || sending} onClick={sendDigest}>
             {sending ? "Sending..." : "Send reminder digest"}
           </button>
-          <span role="status">{delivery || (program.digestEnabled
-            ? "Sends current counts, titles, dates, record types and due status to the configured webhook."
-            : "Delivery is off. Set REMINDER_WEBHOOK_URL on the API to enable it.")}</span>
+          <span role="status">{delivery || "Sends counts, titles, dates and due status to the configured webhook."}</span>
         </div>}
         {!program ? <p role="status">{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
           !program.items.length ? <p>No outstanding dates through the next 14 days.</p> :
@@ -392,7 +420,7 @@ export function Overview(props: OverviewProps) {
       {shown.length ? (
         <div className="overview-grid">
           {shown.map(([id, node]) => (
-            <div key={id} className="ov-widget" data-widget={id} data-span={WIDGETS[id].span}>{node}</div>
+            <div key={id} id={id} className="ov-widget" data-widget={id} data-span={WIDGETS[id].span}>{node}</div>
           ))}
         </div>
       ) : (

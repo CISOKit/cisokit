@@ -71,7 +71,7 @@ export function RecordTable<T extends Row>({
   dueLabel?: string | null;
   /** Full-width detail panel under the row, opened from the title cell. */
   detail?: (row: T) => ReactNode;
-  toolbar?: ReactNode;
+  toolbar?: ReactNode | ((rows: T[]) => ReactNode);
   /** Rows whose detail panel starts open. */
   defaultExpanded?: (row: T) => boolean;
   /** Select filters shown after the status chips, such as framework or owner. */
@@ -136,7 +136,15 @@ export function RecordTable<T extends Row>({
     window.addEventListener("hashchange", expandHash);
     return () => window.removeEventListener("hashchange", expandHash);
   }, []);
-  const options = [...new Set([...rows.map(status), selected].filter(Boolean))];
+  const statuses = new Map<T,string>();
+  const counts = new Map<string,number>();
+  for (const row of rows) {
+    const value = status(row);
+    statuses.set(row,value);
+    if (value) counts.set(value,(counts.get(value) ?? 0) + 1);
+  }
+  const options = [...counts.keys()];
+  if (selected && !counts.has(selected)) options.push(selected);
   const dueOf = due ?? ((row: T) => row["Due date"] || row.dueDate || row.due || row["Review date"]);
   const allFilters = [...filters];
   for (const { label, filter } of columns) {
@@ -155,7 +163,7 @@ export function RecordTable<T extends Row>({
     .sort((a, b) => a.localeCompare(b)));
   const subset = new Set(ids);
   const filtered = rows.filter(row => (!subset.size || subset.has(idOf(row))) &&
-    (!selected || status(row) === selected) &&
+    (!selected || statuses.get(row) === selected) &&
     allFilters.every(f => !Object.hasOwn(picked, f.label) || !picked[f.label] || f.values(row).includes(picked[f.label])) &&
     [row.title, row.Owner, row.owner, row.Email, searchText?.(row)].join(" ").toLowerCase().includes(needle));
   const sorts = new Map<string, DataColumn<T>["sortValue"]>([
@@ -177,7 +185,7 @@ export function RecordTable<T extends Row>({
   const span = 3 + Number(selectable) + Number(dueLabel !== null) + columns.length + Number(owner) + Number(!!actions);
   const chip = "!inline-flex !w-auto !items-center !gap-2 !rounded-full !border !px-3 !py-1 !text-xs !font-semibold whitespace-nowrap ";
   if (!rows.length) return <div className="min-w-0">{empty || <EmptyState message={"No " + label.toLowerCase() + " records yet."}/>}</div>;
-  return <div className="min-w-0 space-y-3" data-record-list="">
+  return <div className="min-w-0 space-y-3" id="records" data-record-list="">
     {ids.length > 0 && <div role="status" data-ids-banner={shown.length}
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
       <span>Showing {shown.length} selected {shown.length === 1 ? "record" : "records"} of {rows.length}.</span>
@@ -192,8 +200,8 @@ export function RecordTable<T extends Row>({
       {(selected || (statusFilter && options.length >= statusFilterMin)) && <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
         {["", ...options].map(option => {
           const active = option === selected;
-          const count = option ? rows.filter(row => status(row) === option).length : rows.length;
-          return <button key={option || "all"} type="button" aria-pressed={active} onClick={() => update({ status: option })}
+          const count = option ? counts.get(option) ?? 0 : rows.length;
+          return <button key={option || "all"} type="button" aria-pressed={active} title={option ? "Show records marked " + option : "Clear the status filter"} onClick={() => update({ status: option })}
             className={chip + (active ? "!border-primary !bg-primary !text-primary-foreground" : "!border-border !bg-card !text-foreground hover:!border-border-strong")}>
             {option && <span aria-hidden="true" className={"size-2 rounded-full " + DOT[toneFor(option)]}/>}
             {option || "All"}<span className={"tabular-nums " + (active ? "opacity-80" : "text-muted-foreground")}>{count}</span>
@@ -224,7 +232,7 @@ export function RecordTable<T extends Row>({
         <RowButton key={format} disabled={!shown.length} onClick={() => table.current && exportTable(table.current, exportName, format)}>
           Export {format.toUpperCase()}
         </RowButton>)}
-      {toolbar && <div className="ml-auto flex flex-wrap items-center gap-2">{toolbar}</div>}
+      {toolbar && <div className="ml-auto flex flex-wrap items-center gap-2">{typeof toolbar === "function" ? toolbar(shown) : toolbar}</div>}
     </div>
     {!shown.length ?
       <EmptyState icon={Search} message="No records match your search or filter." action="Clear filters" onAction={() => update(readTableState())}/> :
@@ -251,14 +259,14 @@ export function RecordTable<T extends Row>({
                   onChange={e => setChecked(e.target.checked ? [...selection, id] : selection.filter(item => item !== id))}/></td>}
                 <td className="min-w-56 [overflow-wrap:anywhere]">
                   <div className="flex items-start gap-2">
-                    {detail && <button type="button" aria-expanded={open} aria-label={(open ? "Hide" : "Show") + " details"}
+                    {detail && <button type="button" aria-expanded={open} title={open ? "Hide details" : "Show details"} aria-label={(open ? "Hide" : "Show") + " details"}
                       onClick={toggle} className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-card">
                       <ChevronRight size={16} aria-hidden="true" className={"transition-transform " + (open ? "rotate-90" : "")}/>
                     </button>}
                     <div className="min-w-0 flex-1">{renderTitle(row)}</div>
                   </div>
                 </td>
-                <td><StatusChip label={status(row)}/></td>
+                <td><StatusChip label={statuses.get(row)}/></td>
                 {columns.map(column => <td key={column.label} className={column.className}>{column.render(row)}</td>)}
                 {owner && <td className="whitespace-nowrap">{text(row.Owner) || text(row.owner) || <span className="text-muted-foreground">Unassigned</span>}</td>}
                 {dueLabel !== null && <td className="whitespace-nowrap tabular-nums">{formatDay(dueOf(row) as string, "Not set")}</td>}

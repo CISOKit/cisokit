@@ -30,7 +30,7 @@ export function MetricExplainer({ label, explanation, className = "" }: MetricEx
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className={"metric-info " + className} aria-label={"About " + label}
+        <button type="button" className={"metric-info " + className} title={"About " + label} aria-label={"About " + label}
           data-metric-explainer="">
           <Info size={14} aria-hidden="true" />
         </button>

@@ -49,7 +49,7 @@ export function EmailBatch({access=false}:{access?:boolean}) {
   const enabled = useContext(EmailEnabled);
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
-  if (!enabled) return enabled === false ? <SetupLink/> : null;
+  if (!enabled) return null;
   return <div className="flex flex-wrap gap-2 items-center text-sm">
     <button type="button" disabled={busy} onClick={async()=>{
       setBusy(true);

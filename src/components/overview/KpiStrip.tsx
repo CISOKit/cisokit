@@ -69,8 +69,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       id: "controls", label: "Controls passing", value: passed, unit: "of " + total,
       detail: total ? failed + " failed, " + untested + " not tested" : "No controls yet",
       tone: !total ? "neutral" : failed ? "danger" : untested ? "warning" : "success",
-      href: link("controls", failed ? { result: "Failed" } : {}),
-      destination: failed ? "failed controls" : "Controls",
+      href: link("controls", { result: "Passed" }),
+      destination: "passing controls",
       explanation: {
         counts: "Controls whose most recent test passed, out of every control in the workspace. A control that has never been tested counts as not tested, not as passing.",
         matters: "Auditors sample tested controls. A failed or untested control is the first thing they ask about.",
@@ -88,8 +88,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       id: "evidence", label: "Evidence fresh", value: fresh, unit: "of " + total,
       detail: total ? stale + " stale, " + due + " due soon" : "No evidence files yet",
       tone: !total ? "neutral" : stale ? "danger" : due ? "warning" : "success",
-      href: link("evidence-vault", stale ? { freshness: "Stale" } : due ? { freshness: "Due soon" } : {}),
-      destination: stale ? "stale evidence" : due ? "evidence due soon" : "Evidence Vault",
+      href: link("evidence-vault", { freshness: "Fresh" }),
+      destination: "fresh evidence",
       explanation: {
         counts: "Evidence files uploaded within the review cadence of the controls they support. Files near the end of the cadence are due soon. Files past it are stale.",
         matters: "Stale evidence no longer shows that a control works today, so it stops counting toward readiness.",
@@ -107,8 +107,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       id: "coverage", label: "Requirements covered", value: covered, unit: "of " + total,
       detail: total ? gaps + " gaps, " + partial + " partial" : "No requirements mapped yet",
       tone: !total ? "neutral" : gaps ? "danger" : partial ? "warning" : "success",
-      href: link("control-crosswalk", gaps ? { status: "Gap" } : {}),
-      destination: gaps ? "requirement gaps in Crosswalk" : "Crosswalk",
+      href: link("control-crosswalk", { status: "Covered" }),
+      destination: "covered requirements",
       explanation: {
         counts: "Requirements with at least one linked control that passed its test and has current evidence. Partial means a control is linked but not yet ready. A gap has no ready control.",
         matters: "A single control can support requirements in several frameworks.",
@@ -125,8 +125,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       id: "actions", label: "Open actions", value: open,
       detail: open ? (overdue ? plural(overdue, "action") + " overdue" : "None overdue") : "No open remediation work",
       tone: overdue ? "danger" : open ? "warning" : "success",
-      href: link("actions", overdue ? { due: "overdue" } : open ? { status: "Open" } : {}),
-      destination: overdue ? "overdue actions" : "Remediation actions",
+      href: link("actions", { status: "Open" }),
+      destination: "open actions",
       explanation: {
         counts: "Remediation actions that are not done or closed. An action is overdue once its due date has passed.",
         matters: "Open actions are the work that turns a failed test or an accepted risk back into a passing control.",
@@ -143,8 +143,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       id: "risks", label: "Risks to review", value: review, unit: "of " + input.risks.length,
       detail: review ? "Past review date or awaiting a decision" : input.risks.length ? "All reviews current" : "No risks recorded",
       tone: review ? "warning" : input.risks.length ? "success" : "neutral",
-      href: link("risks", review ? { review: "due" } : {}),
-      destination: review ? "risks to review" : "Risk register",
+      href: link("risks", { review: "due" }),
+      destination: "risks to review",
       explanation: {
         counts: "Risks whose review date has passed, plus risk acceptances that expired or are waiting for an administrator to approve them.",
         matters: "An acceptance is only valid until its review date. After that the risk needs a fresh decision.",
@@ -176,7 +176,7 @@ export function KpiStrip({ kpis, actions }: KpiStripProps) {
         {kpis.map((kpi) => (
           <li key={kpi.id} className="kpi-tile" data-kpi={kpi.id} data-tone={kpi.tone}>
             <div className="kpi-top">
-              <a href={kpi.href} className="kpi-link"
+              <a href={kpi.href} className="kpi-link" title={kpi.explanation.counts + " Open " + kpi.destination + "."}
                 aria-label={kpi.label + ": " + kpi.value + (kpi.unit ? " " + kpi.unit : "") + ". " + kpi.detail + ". Open " + kpi.destination + "."}>
                 {kpi.label}
               </a>

@@ -109,6 +109,11 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
   });
   const canSubmit = (r:AuditorRow) => !r.auditClosed && (thread.role !== "viewer" || r.ownerCanSubmit === true);
   const current = ordered.find(row => row.id === selected);
+  function drawHref(kind:string) {
+    const params = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+    const engagement = params.get("engagement");
+    return "?" + new URLSearchParams({"f.Draw":kind,...(engagement ? {engagement} : {})}) + "#records";
+  }
   const waiting = ordered.filter(row => ["Open", "Returned"].includes(requestStatus(row)));
   return <section className="grid min-w-0 gap-3" data-auditor-request-list="">
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -121,11 +126,11 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
       </div>
       {!!groups.length && <dl data-auditor-summary="" aria-label="Requests by draw mode" className="flex flex-wrap items-center gap-2 text-sm">
         <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
-          <dt className="text-muted-foreground">Sealed evidence files</dt>
+          <dt className="text-muted-foreground"><a href={drawHref("file")} title="Show requests for sealed files">Sealed evidence files</a></dt>
           <dd className="font-semibold tabular-nums" data-draw-total="file">{total.files.open} open · {total.files.responded} responded</dd>
         </div>
         <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
-          <dt className="text-muted-foreground">Mapping receipts</dt>
+          <dt className="text-muted-foreground"><a href={drawHref("receipt")} title="Show requests for mapping receipts">Mapping receipts</a></dt>
           <dd className="font-semibold tabular-nums" data-draw-total="receipt">{total.receipts.open} open · {total.receipts.responded} responded</dd>
         </div>
       </dl>}
@@ -136,7 +141,7 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
       urlKey="auditor" exportName="auditor-requests" savedViews
       searchText={row => [row.group.title, row["Evidence request"]].join(" ")}
       due={row => row["Due date"]}
-      filters={[{ label: "Deadline", plural: "deadlines", values: row => [dueStatus(row)] }]}
+      filters={[{label:"Draw", plural:"draw modes", values:row => [drawKind(row)]}, { label: "Deadline", plural: "deadlines", values: row => [dueStatus(row)] }]}
       toolbar={<label className="!m-0 inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground">Sort requests<select value={sort} onChange={e => setSort(e.target.value)}
         className="!w-auto rounded-full border border-border bg-card !py-1 !pl-3 !pr-8 text-xs font-semibold text-foreground">
         <option value="">Audit order</option><option value="first">Earliest due</option><option value="last">Latest due</option>
@@ -156,7 +161,7 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
     {current && <AuditorPortal role={thread.role} onReview={thread.onReview} key={selected} row={current} auditTitle={current.group.title}
       href={drawKind(current) === "file" ? thread.fileHref?.(current) : thread.receiptHref?.(current)}
       onRespond={canSubmit(current) && waiting.includes(current) ? thread.onRespond : undefined} onClose={() => setSelected(undefined)}/>}
-    {groups.length > 0 && <ul aria-label="Requests by audit" className="!m-0 grid list-none gap-0.5 !p-0 text-xs text-muted-foreground">
+    {groups.length > 1 && <ul aria-label="Requests by audit" className="!m-0 grid list-none gap-0.5 !p-0 text-xs text-muted-foreground">
       {groups.map(g => <li key={g.audit}>
         {g.title} · {g.files.length} sealed {g.files.length === 1 ? "file" : "files"} · {g.receipts.length} mapping {g.receipts.length === 1 ? "receipt" : "receipts"}
       </li>)}

@@ -57,7 +57,7 @@ export function AcknowledgedCount({ policy, rows, people }: { policy: Row; rows:
   return <Popover>
     <PopoverTrigger asChild>
       <button type="button" data-ack-count={count} data-ack-pending={pending.length}
-        aria-label={count + " acknowledged, " + pending.length + " pending. Show who is pending"}
+        title="See who still needs to acknowledge this policy" aria-label={count + " acknowledged, " + pending.length + " pending. Show who is pending"}
         className="!inline-flex !w-auto items-center gap-1.5 !rounded-full !border !border-border !bg-card !px-2.5 !py-0.5 !text-xs !font-semibold tabular-nums hover:!border-border-strong">
         {count}<span className="font-normal text-muted-foreground">{pending.length ? pending.length + " pending" : "all done"}</span>
       </button>
