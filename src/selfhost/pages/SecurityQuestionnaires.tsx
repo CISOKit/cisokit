@@ -76,11 +76,12 @@ export function SecurityQuestionnaires() {
   return <Surface as="section" className="grid min-w-0 gap-4">
     <div id="security-questionnaires">
       <h2>Security Questionnaires</h2>
-      <p>Each run starts with new drafts. Earlier approvals stay in their saved run. Check each source before approving.</p>
+      <p>Draft answers for a customer using your controls and evidence. Review each source and approve replies individually. Only approved replies can be exported.</p>
     </div>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {catalog && <fieldset disabled={busy || dirty} className="grid min-w-0 gap-3">
+      <p>Choose from {catalog.packs.length} standard sets with {catalog.packs.reduce((total, p) => total + p.count, 0)} questions in all, or import a customer CSV. Generating drafts starts a new set and keeps earlier approvals in their saved set.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label>Question set<select value={pack} onChange={e => { setPack(e.target.value); setFile(undefined); }}>
           {catalog.packs.map(p => <option key={p.id} value={p.id}>{p.title} ({p.count})</option>)}

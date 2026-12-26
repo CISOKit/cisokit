@@ -1580,6 +1580,23 @@ html body {
     padding-bottom: 0.125rem;
   }
 }
+.review .workspace-menu {
+  display: none;
+}
+.review #security-questionnaires ~ fieldset,
+.review #security-questionnaires ~ fieldset label {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.review #security-questionnaires ~ fieldset select {
+  width: 100%;
+  min-width: 0;
+}
+.review #security-questionnaires {
+  scroll-margin-top: calc(var(--shell-topbar) + 1rem);
+}
 @media (max-width: 720px) {
   .review {
     display: block;
@@ -1587,11 +1604,28 @@ html body {
   .review .sidebar {
     position: static;
     height: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-bottom: 1px solid rgb(var(--border));
+  }
+  .review .workspace-menu {
+    display: block;
+    min-height: 44px;
+  }
+  .review .sidebar nav[data-open="false"] {
+    display: none;
   }
   .review .sidebar nav {
-    flex-direction: row;
-    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: 0.25rem 1rem;
+  }
+  .review .sidebar nav a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
   }
   .review .sidebar-foot {
     margin-top: 0;

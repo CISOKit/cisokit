@@ -76,12 +76,12 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
       <div className="fw-picker-head">
         <div className="grid gap-1">
           <p className="fw-eyebrow"><Layers size={14} aria-hidden="true" />
-            {state ? standard + "+ compliance frameworks ready to load" : "Loading frameworks"}
+            {state ? standard + " compliance frameworks plus Essentials" : "Loading frameworks"}
           </p>
           <Heading id={titleId} className="!m-0">Pick your frameworks</Heading>
           <p className="!m-0 max-w-3xl text-sm text-muted-foreground">
-            Pick the framework you want to start with, and CISOKit loads those controls. Need more than one? Select
-            multiple to crosswalk them automatically.
+            {canLoad ? "Select a framework to add its controls and requirements. Shared controls count toward each framework you load."
+              : "Browse requirements and control counts. An administrator can load frameworks for your team."}
           </p>
         </div>
         {onClose && <button type="button" className="fw-icon-button" onClick={onClose} aria-label="Close framework picker"><X size={16} aria-hidden="true" /></button>}

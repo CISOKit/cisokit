@@ -402,6 +402,7 @@ export async function createApi() {
   app.get("/api/config", async (req, res) => {
     const base = hosting(env.MANAGED_HOSTING_URL);
     const admin = !!req.user?.admin;
+    const setup = req.user ? await db.list("setup") : [];
     const lastExport = admin
       ? (await db.list("events")).find((e) => e.action === "export")?.updated ?? null
       : null;
@@ -409,6 +410,7 @@ export async function createApi() {
       role: req.user?.role ?? null,
       ndaRequired: Boolean(req.user?.role==="guest" && req.user.invite && !req.user.nda),
       sampleWorkspace: Boolean(sample),
+      tourOnly: Boolean(sample && !env.ADMIN_HASH && (!env.SSO_PROVIDER || env.SSO_PROVIDER === "local")),
       publicGuides: env.PUBLIC_GUIDES !== "false",
       missing: admin ? checkConfig(env).missing : undefined,
       mapping: admin && env.SSO_PROVIDER ? groupMapping(env) : null,
@@ -425,7 +427,8 @@ export async function createApi() {
       links: Object.fromEntries(frictions.map((f) => [f, hostingLink(base, f, release)])),
       approvalCount: req.user?.admin ? (await db.list("company"))[0]?.approvalCount || "1" : undefined,
       company: req.user ? (await db.list("company"))[0]?.title : null,
-      setup: req.user ? (await db.list("setup")).length > 0 : null,
+      setup: req.user ? setup.length > 0 : null,
+      starter: admin ? setup[0]?.starter : undefined,
       callback: admin && env.SSO_PROVIDER ? origin + "/sso/callback" : null,
       scimBase: admin && scimProviders.includes(env.SSO_PROVIDER) ? origin + "/scim/v2" : null,
     });

@@ -49,6 +49,7 @@ export interface OverviewSummary {
 export type OverviewLists = Partial<Record<"controls" | "risks" | "actions" | "evidence-vault" | "auditor" | "trust-requests", Row[]>>;
 
 export interface OverviewProps {
+  canDraft?: boolean;
   loadedFrameworks?: LoadedFramework[];
   sample: boolean;
   admin: boolean;
@@ -316,10 +317,11 @@ export function Overview(props: OverviewProps) {
         ["Preview the Trust Center", "What visitors see about your published controls.", href("public")],
       ] : [
         ...(!setupDone && admin ? [["Finish setup", "Sign-in, storage and the starter program.", "/setup"] as [string, string, string]] : []),
-        ["Attach evidence to a control", "Upload a file or write an attestation.", "/evidence-vault"],
-        ["Start an access review", "One decision per active person.", "/access"],
-        ["Send policies for acknowledgement", "Approve a policy, then track who has read it.", "/policies"],
-        ["Publish a Trust Center statement", "Share what you can with customers.", "/trust"],
+        ["Review controls", "Check owners and test procedures.", "/controls"],
+        ["Check supporting evidence", "Find files and written attestations for each control.", "/evidence-vault"],
+        ...(props.canDraft ? [["Draft customer replies", "Choose a standard question set or import a CSV. Review each reply before export.", "/vendors#security-questionnaires"] as [string, string, string]] : []),
+        ["Review policies", "Check approval and acknowledgement status.", "/policies"],
+        ...(admin ? [["Start an access review", "Review one account per active person.", "/access"] as [string, string, string]] : []),
       ];
       return (
         <Surface as="section" aria-labelledby="next-steps-title" className="grid h-full content-start gap-3" data-next-steps="">
@@ -352,7 +354,9 @@ export function Overview(props: OverviewProps) {
       <div className="overview-toolbar">
         <p className="overview-meta">
           {frameworks.length > 0 && <><CheckCircle2 size={14} aria-hidden="true" />
-            {frameworks.filter((f) => f.total > 0).length} of {frameworks.length} frameworks mapped</>}
+            {props.loadedFrameworks
+              ? props.loadedFrameworks.filter(f => f.mappedRequirements > 0).length + " of " + frameworks.length + " loaded frameworks mapped"
+              : "Baseline preview for " + frameworks.length + " frameworks"}</>}
           {hiddenCount > 0 && <span className="overview-hidden">{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</span>}
         </p>
         <div className="overview-actions">

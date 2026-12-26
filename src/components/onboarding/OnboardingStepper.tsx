@@ -25,11 +25,11 @@ export interface OnboardingStepperProps {
 }
 
 function Payoff({ result, overviewHref, next = [] }: { result: OnboardingResult; overviewHref: string; next?: OnboardingStepperProps["next"] }) {
-  const frameworks = result.frameworks ?? 0;
+  const frameworks = result.frameworks;
   const stats = [
     { icon: <ShieldCheck size={20}/>, value: result.controls, label: result.controls === 1 ? "control" : "controls" },
     { icon: <FileText size={20}/>, value: result.draftPolicies, label: result.draftPolicies === 1 ? "draft policy" : "draft policies" },
-    { icon: <Network size={20}/>, value: frameworks, label: frameworks === 1 ? "framework mapped" : "frameworks mapped" },
+    ...(frameworks === undefined ? [] : [{ icon: <Network size={20}/>, value: frameworks, label: frameworks === 1 ? "framework mapped" : "frameworks mapped" }]),
   ];
   return <section data-workspace-ready="" aria-labelledby="workspace-ready-heading"
     className="grid justify-items-center gap-6 rounded-2xl border border-success/30 bg-card p-8 text-center shadow-sm sm:p-12">

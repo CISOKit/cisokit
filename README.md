@@ -1,4 +1,4 @@
-# CISOKit Self-Hosted Edition
+# CISOKit Self-Hosted
 Source-available under PolyForm Shield 1.0.0: free to self-host for your own internal security program, with restrictions against offering a competing product or service.
 
 If someone just asked you to "get us audit ready," this is for you. CISOKit brings **22 built-in compliance frameworks plus Essentials** into one workspace you run yourself, on your own database, storage and keys.
@@ -6,6 +6,8 @@ If someone just asked you to "get us audit ready," this is for you. CISOKit brin
 [Why we built it](#why-we-built-it) | [What you get](#what-you-actually-get) | [Docker Compose](#five-minute-docker-quickstart) | [AWS with Terraform](#aws-with-terraform) | [Compare hosting options](#self-hosted-or-cisokit-cloud)
 
 **Start here**
+
+- [Explore the read-only sample](#five-minute-docker-quickstart) with Docker Compose, or [create a local workspace](#generate-instance-settings) to save your own records.
 
 - **Watch:** the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) on cisokit.com
 - **Try Cloud:** the interactive [7-step CISOKit Cloud walkthrough](https://cisokit.com/demo), no account needed
@@ -77,6 +79,10 @@ Select **Start questionnaire**, download the questionnaire as a CSV and share it
 
 External supplier portal logins, where a supplier signs in to answer directly, and automated vendor reminders are part of CISOKit Cloud. See [Vendors and risks](docs/guides/vendors-and-risks.md) for the full walkthrough.
 
+### Answer customer security questionnaires
+
+In **Vendor risk**, administrators and editors can open **Security Questionnaires** without creating a supplier. Choose one of four standard sets with 54 questions in total, or import a customer CSV. Templates match controls and evidence locally. Review the sources and approve each reply before exporting approved answers. Optional model polishing starts off. See [Answer a customer questionnaire](docs/guides/vendors-and-risks.md#answer-a-customer-questionnaire).
+
 ### Trust Center, access logs and the owner digest
 
 The Trust Center publishes the statements you choose with a public request form. An exact email or administrator-approved domain rule marks a request Preapproved, while a company name rule only flags it for review, and the form never returns a link. An administrator approves with a 30 or 90 day term and a statement list. The guest accepts a click-through confidentiality agreement before reading, every view and download lands in the access log, and revoking the invite or rule ends access on the next request. An optional CRM lookup sends only the requester's email domain.
@@ -105,7 +111,9 @@ docker compose up
 
 Open the [sample workspace](http://127.0.0.1:8080/sample) for a read-only tour with synthetic data. No sign-in needed. On a VPS, forward port 8080 with `ssh -N -L 8080:127.0.0.1:8080 user@your-vps` from your laptop. Compose listens on loopback.
 
-Stop the tour with Ctrl+C before setting up your own instance.
+Return to **Sample workspace** to restart the tour. **Leave sample** takes you to the live sign-in page or your signed-in workspace. The tour creates no live records and needs no reset. A plain Compose start does not generate an operator passphrase.
+
+Stop with Ctrl+C before continuing. If you have used this checkout before, Compose reuses its volumes. To start fresh without losing data, choose an unused project name and use it on every command, for example `docker compose -p cisokit-new --env-file "$HOME/cisokit-local.env" up` after generating settings below. Keep the previous project and all its volumes together for recovery. Never delete individual volumes to reset setup.
 
 ### Generate instance settings
 
@@ -115,13 +123,21 @@ For a local workspace with operator sign-in, run this from the repository root w
 ./cisokit-setup --target docker-local --non-interactive --out "$HOME/cisokit-local.env"
 ```
 
-Move the generated password from `$HOME/cisokit-local.env.admin-password` into your password manager, then delete the password file. Protect the settings file too. It contains the backup passphrase. The generated origin omits the port. Override it on each start to match the URL you open.
+On Windows, use PowerShell for the same step.
 
-```sh
-PUBLIC_ORIGIN=http://127.0.0.1:8080 docker compose --env-file "$HOME/cisokit-local.env" up
+```powershell
+./cisokit-setup.ps1 --target docker-local --non-interactive --out "$HOME/cisokit-local.env"
 ```
 
-Open [Setup](http://127.0.0.1:8080/setup) and sign in. The default output path is `.env` in the checkout. Interactive setup lets you choose another path. The separate review workflow below rejects that file and reads settings from your shell.
+Move the generated password from `$HOME/cisokit-local.env.admin-password` into your password manager, then delete the password file. Protect the settings file too. It contains the backup passphrase. Use the following command on every start. Shell settings take precedence, so start in a shell without old overrides.
+
+```sh
+docker compose --env-file "$HOME/cisokit-local.env" up
+```
+
+Open [Setup](http://127.0.0.1:8080/setup) and sign in with the generated password. If you chose a different port, use the exact address printed by setup. The generated settings turn off the sample. Keep Essentials for starter controls and policies, or clear it and skip loading frameworks for an empty workspace. Follow [Get started](docs/guides/getting-started.md) through **Check and finish**.
+
+Local setup is complete. Keep using `--out` when generating settings. Without it, setup defaults to `.env` in the checkout, which the separate review workflow below rejects.
 
 ### Set up your own Docker workspace
 
@@ -139,12 +155,12 @@ I'll handle secrets privately. Never read or print them. Keep volumes intact.
 
 For a deployment with preflight and bootstrap checks, follow [the three setup steps](DEPLOY_WITH_CLAUDE.md). The comments below show what to expect at each step.
 
-**You need:** Docker Engine 24 or later with Compose v2, Node 24 with npm, git and Terraform 1.9 or later, plus about 4 GB of free memory. Terraform is needed even locally because preflight validates the AWS module offline. Full requirements are in [Self-hosting](docs/SELF_HOSTING.md#requirements).
+**You need:** Docker Engine 24 or later with Compose v2, Node 24 with npm, git and Terraform 1.9 or later, plus about 4 GB of free memory. This review workflow requires Terraform even locally. Initialization can download providers before validation. Full requirements are in [Self-hosting](docs/SELF_HOSTING.md#requirements).
 
 **Three gotchas to know before you start:**
 
 1. **Do not create a `.env` file.** `.env.example` is a list of setting names, not a template to copy. Preflight, configure and bootstrap all refuse to run if a `.env` file exists at the repository root. Settings come from your shell environment, loaded from your secret manager.
-2. **The checkout must have no git remote.** Preflight stops with `Review requires an isolated repository` if `git remote` prints anything. If you cloned the repository, run `git remote remove origin` in that local copy. A release archive without `.git` skips this check.
+2. **The checkout must have no git remote.** Preflight stops with `Review requires an isolated repository` if `git remote` prints anything. Use a release archive without `.git` or an isolated deployment copy.
 3. **On macOS or Linux, clone on that machine.** A tree copied from Windows can carry CRLF line endings and the `.sh` scripts fail with `$'\r': command not found`. The fix is in [the three steps](DEPLOY_WITH_CLAUDE.md#macos-and-linux).
 
 #### Windows (PowerShell)

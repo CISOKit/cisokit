@@ -843,6 +843,41 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("separates customer drafts from 
   } finally { await browser.close(); }
 },60000);
 
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("guides a mobile administrator from an empty workspace to customer drafts",async()=>{
+  await serveWorkspace();
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page=await browser.newPage({viewport:{width:375,height:812}});
+    page.setDefaultTimeout(8000);
+    await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await call("setup",{title:"Empty workspace",provider:"local"});
+    await page.goto(origin+"/setup");
+    await page.getByTestId("page-ready").waitFor();
+    expect(await page.locator("[name=starter]").isChecked()).toBe(false);
+    expect(await page.locator("[name=practice]").isDisabled()).toBe(true);
+    const nav=page.getByRole("navigation",{name:"Workspace"});
+    await page.getByRole("button",{name:"Menu",exact:true}).click();
+    expect(await nav.locator("[aria-current=page]").getAttribute("href")).toBe("/setup");
+    await page.keyboard.press("Escape");
+    expect(await nav.isVisible()).toBe(false);
+    await page.goto(origin+"/auditor");
+    await page.getByRole("button",{name:"Open Audit Manager"}).waitFor();
+    await page.goto(origin+"/evidence-mapping");
+    await page.getByRole("button",{name:"Open Controls",exact:true}).waitFor();
+    await page.goto(origin+"/overview");
+    await page.getByText(/22 compliance frameworks plus Essentials/).first().waitFor();
+    expect(await page.locator("[data-step=audit] a").getAttribute("href")).toBe("/audits");
+    await page.getByRole("link",{name:/Draft customer replies/}).click();
+    await page.getByText(/54 questions in all/).waitFor();
+    expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(375);
+    await page.getByRole("button",{name:"Generate templated drafts"}).click();
+    await page.getByText("0 of 20 approved",{exact:true}).waitFor();
+    expect(await page.evaluate(()=>document.body.scrollWidth)).toBeLessThanOrEqual(375);
+  } finally { await browser.close(); }
+},60000);
+
 async function exerciseWorkspace() {
   const {encode}=await import("./operator.mjs");
   const password=randomUUID();

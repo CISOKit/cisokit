@@ -53,7 +53,7 @@ import {
 import { CoverageTable } from "./pages/Crosswalk";
 import { ControlsFrameworkBar, FrameworkCrosswalk, FrameworkNameBadges, LoadedFrameworkReadiness } from "./components/FrameworkViews";
 import { ManageFrameworks } from "./components/FrameworkPicker";
-import { formalFrameworks, frameworksByControl, useFrameworkState } from "./components/framework-state";
+import { type FrameworkState, formalFrameworks, frameworksByControl, useFrameworkState } from "./components/framework-state";
 import { type CoverageRow } from "../../selfhost/coverage.mjs";
 import "../index.css";
 import "./style.css";
@@ -70,6 +70,7 @@ type Row = Record<string, string>;
 type Check = { id: string; label: string; collector: string; result: string; detail: string };
 type Config = {
   sampleWorkspace?: boolean;
+  tourOnly?: boolean;
   publicGuides?: boolean;
   keyVersion?: number | null;
   keyCreated?: string | null;
@@ -87,6 +88,7 @@ type Config = {
   version?: string;
   lastExport?: string | null;
   setup?: boolean | null;
+  starter?: boolean;
   callback?: string | null;
   scimBase?: string | null;
   hosting: string;
@@ -177,7 +179,7 @@ const navGroups: [string, string[]][] = [
   ["Inventory", ["assets", "people", "integrations"]],
   ["Trust", ["trust"]],
 ];
-const navLabels: Record<string, string> = { "control-crosswalk": "Crosswalk", trust: "Trust Center", public: "Trust Center", "my-items": "My open items" };
+const navLabels: Record<string, string> = { trust: "Trust Center", public: "Trust Center", "my-items": "My open items" };
 // File names for the visible CSV and JSON exports on each module table.
 const exportNames: Record<string, string> = {
   controls: "controls", policies: "policies", vendors: "vendors", risks: "risks", actions: "remediation",
@@ -198,7 +200,7 @@ const subtitles: Record<string, string> = {
   "evidence-vault": "Sealed files and written attestations, with freshness.",
   "evidence-mapping": "Link evidence to the controls it supports.",
   policies: "Drafts, approvals and staff acknowledgements.",
-  vendors: "Supplier questionnaires, tiers and decisions.",
+  vendors: "Review supplier risk, questionnaires and decisions.",
   risks: "Likelihood, impact, treatment and review dates.",
   actions: "Remediation work with owners and due dates.",
   audits: "Scopes, periods, samples and auditor invites.",
@@ -243,14 +245,14 @@ const emptyMessages: Record<string, string> = {
   "evidence-mapping": "Link evidence to the controls it supports so audits can sample it.",
   "control-crosswalk": "Link a control to a requirement to start measuring coverage.",
   policies: "Draft your first policy, then send it for review and acknowledgement.",
-  vendors: "Add a supplier to send its security questionnaire.",
+  vendors: "Add a supplier to assess its risk and prepare a questionnaire for that supplier.",
   risks: "Record a risk with likelihood and impact to see it on the matrix.",
-  actions: "Remediation work from failed tests and risk treatments appears here.",
+  actions: "Assign a follow-up action and due date to track a fix.",
   audits: "Define a scope and review period to prepare your first audit.",
-  access: "Start an access review to create one decision per active person.",
+  access: "Add an account to record who reviewed its access and what they decided.",
   assets: "Add the systems and devices that are in scope.",
-  people: "Add staff here, or connect directory sync to keep this list current.",
-  trust: "Publish a statement to show it on your Trust Center.",
+  people: "Add a staff record for access reviews. This does not grant sign-in access.",
+  trust: "Create a security statement and choose who can read it.",
   integrations: "Add a connected system and the date it was last reviewed.",
 };
 const today = isoDay();
@@ -493,6 +495,9 @@ export function App() {
   const [sheet, setSheet] = useState<Row | null>(null);
   // Create sheets owned by the list-first modules, opened from the page header.
   const [creating, setCreating] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const [starterSelected, setStarterSelected] = useState(true);
   const [campaign, setCampaign] = useState(false);
   // Overview queue inputs. Each list loads on its own so one denied read never blanks the page.
   const [attention, setAttention] = useState<OverviewLists>({});
@@ -599,6 +604,8 @@ export function App() {
           if (!c.sampleWorkspace) { location.replace("/"); return; }
           c = {role:"sample",hosting:"/hosting",sampleWorkspace:true,publicGuides:c.publicGuides};
         }
+        setStarterSelected(c.starter ?? !c.setup);
+        if (c.provider === "local") c.provider = null;
         setConfig(c);
         select(c.provider || "local");
         const isStaff = !!c.role && ["admin", "editor", "viewer"].includes(c.role);
@@ -790,7 +797,8 @@ export function App() {
     try {
       if (!config?.role) {
         await api("login", body);
-        location.assign("/setup");
+        const signedIn = await api<Config>("config");
+        location.assign(!signedIn.setup ? "/setup" : !known || route === "overview" ? "/overview" : location.pathname + location.search + location.hash);
         return;
       }
       if (route === "setup") {
@@ -818,7 +826,9 @@ export function App() {
       location.reload();
     } catch (e) {
       if (e instanceof RequestError && e.problem) { setProblem(e.problem); return; }
-      fail("Could not save or sign in. Check your details and try again.")(e);
+      if (!config?.role && e instanceof RequestError && e.status === 403)
+        setError("Sign-in failed. Check the operator passphrase and open the exact address in PUBLIC_ORIGIN, including the port.");
+      else fail("Check your connection and try again.")(e);
     }
   }
   /** Saves a record from a side sheet. Throws so the sheet keeps the form open with an error. */
@@ -868,15 +878,15 @@ export function App() {
       fail("Setup could not be saved. Check your settings and try again.")(e);
       throw e;
     }
-    const [controls, policies, coverage] = await Promise.all([
+    const [controls, policies, frameworks] = await Promise.all([
       api<Row[]>("data/controls").catch(() => [] as Row[]),
       api<Row[]>("data/policies").catch(() => [] as Row[]),
-      api<Summary>("coverage").catch(() => undefined),
+      api<FrameworkState>("frameworks/state").catch(() => undefined),
     ]);
     return {
       controls: controls.length,
       draftPolicies: policies.filter(r => r["Review state"] !== "Approved").length,
-      frameworks: coverage ? frameworkReadiness(coverage.rows).filter(f => f.total > 0).length : 0,
+      frameworks: frameworks?.loadedFrameworks.filter(f => f.mappedRequirements > 0).length,
     };
   }
   async function reviewRequest(id:string, operation:string, body:Record<string,string>) {
@@ -924,18 +934,21 @@ export function App() {
   const exportAge = config?.lastExport ? (Date.now() - Date.parse(config.lastExport)) / 86400000 : Infinity;
   const { controls: ownedControls, policies: policyRows, audits: auditRows } = references;
   const mappings = references["evidence-mapping"];
+  const evidence = attention["evidence-vault"]?.filter(file => !file.practice && (file.object || file.form === "attestation"));
   const workspaceSteps: WorkspaceStep[] = admin && ownedControls && policyRows && auditRows && mappings ? [
     { id: "setup", label: "Finish workspace setup", href: "/setup", done: !!config?.setup },
-    { id: "owners", label: "Controls have owners", href: "/controls",
-      done: ownedControls.length > 0 && ownedControls.every(r => r.Owner) },
+    { id: "owners", label: ownedControls.length ? "Assign an owner to each control" : "Add your first control", href: "/controls",
+      done: ownedControls.length > 0 && ownedControls.every(r => r.Owner?.trim()) },
+    ...(evidence ? [{ id: "evidence", label: "Save a file or written attestation", href: "/evidence-vault", done: evidence.length > 0 }] : []),
+    { id: "mapping", label: "Link evidence to a control", href: "/evidence-mapping",
+      done: !!evidence?.some(file => file.Control || mappings.some(m => m.Evidence === file.id)) },
     { id: "policy", label: "Approve a policy", href: "/policies", done: policyRows.some(r => r["Review state"] === "Approved") },
-    { id: "mapping", label: "Map evidence to a control", href: "/evidence-mapping", done: mappings.length > 0 },
-    { id: "audit", label: "Prepare an audit for sampling", href: auditRows.length ? "/audits" : "/evidence-mapping",
-      done: auditRows.some(r => Number(r.eligible) > 0 && !r.blocked) },
+    { id: "audit", label: "Prepare an audit for sampling", href: "/audits",
+      done: auditRows.some(r => !r.practice && Number(r.eligible) > 0 && !r.blocked) },
     { id: "export", label: "Save an encrypted export within the last day", href: "/system#export", done: exportAge <= 1,
       detail: "Confirm your backup schedule separately in the recovery guide." },
   ] : [];
-  const readyFrameworks = activePacks ? activePacks.length : summary ? frameworkReadiness(summary.rows).filter(f => f.total > 0).length : 0;
+  const readyFrameworks = frameworkData?.loadedFrameworks.filter(f => f.mappedRequirements > 0).length;
   // Setup offers identity support only after the initial configuration.
   const friction = frictionFor({
     route: route==="hosting" && location.hash==="#support" ? "hosting#support" : location.pathname.slice(1) || route,
@@ -946,8 +959,8 @@ export function App() {
   // Before the config loads, keep the page title so the first paint is never "Sign in".
   const login = !!config && !config.role && !visible(route);
   const known = Object.prototype.hasOwnProperty.call(pages, route);
-  const title = login ? "Sign in" : known ? pages[route] : config ? "Page unavailable" : "Loading workspace";
-  const subtitle = login ? "Use the operator passphrase or your identity provider." : known ? subtitles[route] : undefined;
+  const title = login ? (config.tourOnly ? "Explore CISOKit Self-Hosted" : "Sign in") : known ? pages[route] : config ? "Page unavailable" : "Loading workspace";
+  const subtitle = login ? (config.tourOnly ? "This instance is ready for a read-only tour." : config.provider ? "Use your operator passphrase or sign in through your organization." : "Use the operator passphrase for your live workspace.") : known ? subtitles[route] : undefined;
   const trustNav = visible("trust") ? "trust" : visible("public") ? "public" : null;
   const navKeys = (keys: string[]) =>
     keys.flatMap((k): string[] => k === "trust" ? (trustNav ? [trustNav] : []) : k in pages && visible(k) ? [k] : []);
@@ -968,14 +981,16 @@ export function App() {
       })
       .catch(() => setError("Sign out failed."));
   // Ctrl+K quick actions for staff. Overview actions run from a hash so they work from any page.
+  const canDraft = admin || role === "editor";
   const quickActions: QuickAction[] = [
+    ...(canDraft ? [{ title: "Security Questionnaires", detail: "Draft and review customer replies", href: "/vendors#security-questionnaires" }] : []),
     { title: "Customize dashboard", detail: "Show, hide and reorder Overview widgets", href: "/overview#" + OVERVIEW_ACTIONS.customize },
     { title: "Open My open items", detail: "Open work across every module, most urgent first", href: "/my-items" },
     { title: "Export executive summary", detail: "Download the Overview summary as Markdown", href: "/overview#" + OVERVIEW_ACTIONS.summary },
     { title: "Go to Controls", detail: "Owners, tests and compliance playbooks", href: "/controls" },
-    { title: "Go to Crosswalk", detail: "Requirement coverage by framework", href: "/control-crosswalk" },
-    { title: "Go to Risks", detail: "Risk register and heatmap", href: "/risks" },
-    ...(visible("auditor") ? [{ title: "Go to Auditor portal", detail: "Evidence requests and responses", href: "/auditor" }] : []),
+    { title: "Go to Control Crosswalk", detail: "Requirement coverage by framework", href: "/control-crosswalk" },
+    { title: "Go to Risk register", detail: "Risk register and heatmap", href: "/risks" },
+    ...(visible("auditor") ? [{ title: "Go to Auditor Portal", detail: "Evidence requests and responses", href: "/auditor" }] : []),
     { title: "Keyboard shortcuts", detail: "Press ? on any page", href: "#keyboard-shortcuts", event: SHORTCUTS_EVENT },
   ];
   const search =
@@ -1178,6 +1193,11 @@ export function App() {
   const bulk = !sample && writable && bulkRoutes.includes(route) ? bulkByRoute[route] ?? [] : [];
   const Icon = moduleIcons[route] ?? ListChecks;
   const noun = nouns[route] ?? "record";
+  const prerequisite = ["control-crosswalk", "evidence-mapping", "audits"].includes(route) && !references.Control?.length
+    ? { label: "Open Controls", href: "/controls", message: "Add a control first so you can " + (route === "audits" ? "choose what to audit." : route === "evidence-mapping" ? "link evidence to it." : "link it to a requirement.") }
+    : route === "evidence-mapping" && !references.Evidence?.length
+      ? { label: "Open Evidence Vault", href: "/evidence-vault", message: "Save evidence in the vault before linking it to a control." }
+      : null;
   const records = generic ? (
     <Surface as="section" aria-label={(navLabels[route] ?? pages[route]) + " records"} className="grid gap-3" data-list-first={route}>
       <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
@@ -1193,7 +1213,9 @@ export function App() {
             [],
             ["Notice", DISCLAIMER],
           ]))}>Download audit CSV</RowButton> : undefined}
-        empty={<EmptyState icon={Icon} message={emptyMessages[route] ?? "No records yet."}
+        empty={writable && prerequisite ? <EmptyState icon={Icon} message={prerequisite.message}
+          action={prerequisite.label} onAction={() => location.assign(prerequisite.href)}/> :
+          <EmptyState icon={Icon} message={writable ? emptyMessages[route] : subtitles[route] + " Ask your workspace administrator to add the first record."}
           action={writable ? createLabels[route] : undefined} onAction={() => setSheet({})}/>}
         renderTitle={r => <article id={r.id} className="record-title grid gap-1">
           <h3 className="!m-0 !text-sm !font-semibold">{r.title}</h3>
@@ -1300,7 +1322,12 @@ export function App() {
   );
   return (
     <div className="review">
-      <aside className="sidebar">
+      <aside className="sidebar" onKeyDown={event => {
+        if (menuOpen && event.key === "Escape") {
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }
+      }}>
         <div className="brand">
           <strong className="brand-wordmark">
             <svg className="brand-mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
@@ -1309,9 +1336,13 @@ export function App() {
             </svg>
             CISOKit
           </strong>
-          <small>{sample ? "Sample workspace" : config?.company || "Self-hosted"}</small>
+          <small>{sample ? "Sample workspace" : config?.company || "Self-Hosted"}</small>
         </div>
-        <nav aria-label="Workspace">
+        <button type="button" className="workspace-menu" ref={menuButton} aria-controls="workspace-nav"
+          aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>
+          {menuOpen ? "Close menu" : "Menu"}
+        </button>
+        <nav id="workspace-nav" data-open={menuOpen} aria-label="Workspace">
           {navGroups.map(([group, keys]) => {
             const items = navKeys(keys);
             if (!items.length) return null;
@@ -1329,7 +1360,7 @@ export function App() {
             );
           })}
           <div className="sidebar-foot">
-            {["help", "system"].filter(k => !sample && visible(k)).map(k => (
+            {["help", "system", "hosting"].filter(k => !sample && visible(k)).map(k => (
               <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{pages[k]}</a>
             ))}
           </div>
@@ -1343,18 +1374,20 @@ export function App() {
             {sample ? <a href="/">Leave sample</a> : role ? (
               <AccountMenu role={role} company={config?.company} onSignOut={signOut} />
             ) : (
-              route !== "overview" && <a href="/">Sign in</a>
+              !login && route !== "overview" && <a href="/">Sign in</a>
             )}
           </div>
         </header>
       <main data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
         <Stack gap="lg">
-          {sample && <p data-sample="" className="sample-banner">Sample workspace. Read only. Results come from synthetic records and replayed checks.</p>}
+          {sample && <p data-sample="" className="sample-banner">Sample workspace. Read only. These examples stay separate from your own records. Choose Leave sample to return.</p>}
           {/* The sample Trust Center renders its own public heading. */}
           {!(ready && route === "public") && <div className="page-header">
             <div>
               <h1 data-page-header>{title}</h1>
-              {subtitle && <p className="page-subtitle">{subtitle}</p>}
+              {subtitle && <p className="page-subtitle">{subtitle}
+                {route === "vendors" && canDraft && <> Answer customers in <a href="/vendors#security-questionnaires">Security Questionnaires</a>.</>}
+              </p>}
             </div>
             <div className="page-actions">
               {route === "access" && admin && ready && !login && (
@@ -1393,6 +1426,9 @@ export function App() {
           {ready &&
             (login ? (
               <Surface>
+                {config?.sampleWorkspace && <p>Open <a href="/sample">Sample workspace</a> to explore fictional records without signing in.</p>}
+                {config?.tourOnly ? <p>To save your own work, stop the tour and run cisokit-setup from the repository root.
+                  {config.publicGuides && <> <a href="/help/self-hosting">Read the setup guide</a>.</>}</p> :
                 <form onSubmit={submit}>
                   <label>
                     Operator passphrase
@@ -1407,14 +1443,13 @@ export function App() {
                   {config?.provider && (
                     <a href="/sso/start">Continue with {providers[config.provider]}</a>
                   )}
-                </form>
+                </form>}
                 <ul className="link-row !mt-4 text-sm" aria-label="Explore without signing in">
                   <li><a href="/public">Trust Center</a></li>
-                  {config?.sampleWorkspace && <li><a href="/sample">Sample workspace</a></li>}
                   {config?.publicGuides && <><li><a href="/help">Guides</a></li><li><a href="/help/getting-started">Getting started</a></li></>}
                 </ul>
               </Surface>
-            ) : !visible(route) ? (
+            ) : !known || !visible(route) ? (
               role === "guest" ? <a href="/trust">Open the Trust Center</a> : <a href={outsider ? "/auditor" : "/"}>{outsider ? "Open your Auditor Portal" : "Return to the overview"}</a>
             ) : route === "invite" ? (
               <p>Ask the person who invited you for a new link.</p>
@@ -1422,7 +1457,7 @@ export function App() {
               <>
                 {sample && route==="sample" && <>
                   <h2>Explore a quarterly review</h2>
-                  <p>Start with Overview, then follow a failed test from Controls to Remediation.</p>
+                  <p>Open Overview to start the tour. The records are fictional and checks use recorded results. Return here to restart the tour.</p>
                   <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
                 </>}
                 {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
@@ -1431,10 +1466,10 @@ export function App() {
                     next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}
                     steps={[
                     { title: "Company", summary: config?.company || undefined, done: !!config?.company, content: <>
-                      <p className="muted">Eight short steps. You can come back and change any of them later.</p>
+                      <p className="muted">This is your live workspace. Complete eight steps to save your settings. You can return to Setup later.</p>
                       <label>
                         Company name
-                        <input required name="title" defaultValue={config?.company ?? undefined} />
+                        <input required name="title" maxLength={200} defaultValue={config?.company ?? undefined} />
                       </label>
                     </> },
                     { title: "Sign-in", summary: providers[selected] || "Local operator", done: !!config?.setup && !config?.missing?.length, content: <>
@@ -1551,20 +1586,21 @@ export function App() {
                       </button>
                       {checks.length > 0 && <Checks checks={checks} />}
                     </> },
-                    { title: "Starter program", summary: "Essentials controls and draft policies", done: !!config?.setup, content: <>
-                      {config?.sampleWorkspace && <a href="/sample/overview" target="_blank" rel="noreferrer">See how a populated workspace looks</a>}
+                    { title: "Starter program", summary: starterSelected ? "Essentials controls and draft policies" : "Skip starter records", done: !!config?.setup, content: <>
+                      {config?.sampleWorkspace && <a href="/sample/overview" target="_blank" rel="noreferrer">Open the read-only sample in a new tab</a>}
                       <label>Policy approvals required
                         <select name="approvalCount" defaultValue={config?.approvalCount || "1"}><option>1</option><option>2</option></select>
                       </label>
                       <p className="muted">Two approvals require two different administrators. The operator counts once.</p>
                       <label>
-                        <input type="checkbox" name="starter" defaultChecked /> Add the Essentials set:
+                        <input type="checkbox" name="starter" checked={starterSelected} onChange={e => setStarterSelected(e.target.checked)} /> Add the Essentials set:
                         18 controls with test steps, mapped to 20 requirements, and 10 draft policies
                       </label>
+                      <p>To start empty, clear Essentials and skip the framework picker. Loading frameworks adds controls immediately. Changing Setup later keeps existing records.</p>
                       {admin && !sample && <ManageFrameworks canLoad label="Pick frameworks to load" />}
-                      <label><input type="checkbox" name="practice" /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>
+                      <label><input type="checkbox" name="practice" disabled={!starterSelected} /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>
                       <label>Evidence for a new practice audit
-                        <select name="practiceFormat">
+                        <select name="practiceFormat" disabled={!starterSelected}>
                           <option value="attestation">Synthetic written attestation</option>
                           <option value="file">Sealed CSV with synthetic access decisions</option>
                         </select>
@@ -1583,7 +1619,7 @@ export function App() {
                       <p>Before admitting staff, confirm the default role, provider groups, one test sign-in and one deactivation.</p>
                     </> },
                     { title: "Finish", blocked: !!config?.missing?.length || selected !== (config?.provider || "local"), content: <>
-                      <p>Check and finish saves these settings and adds the starter program. Your workspace opens with real counts.</p>
+                      <p>Check and finish saves your settings{starterSelected ? " and adds missing Essentials controls and draft policies" : " without adding starter records"}.</p>
                       {(!!config?.missing?.length || selected !== (config?.provider || "local")) &&
                         <p role="alert">Finish the sign-in step first: apply the provider settings on the server and restart the API.</p>}
                     </> },
@@ -1595,7 +1631,7 @@ export function App() {
                     <ul className="workspace-ready-stats">
                       <li><strong>{ownedControls?.length ?? attention.controls?.length ?? 0}</strong> controls</li>
                       <li><strong>{policyRows?.filter(r => r["Review state"] !== "Approved").length ?? 0}</strong> draft policies</li>
-                      <li><strong>{readyFrameworks}</strong> frameworks mapped</li>
+                      {readyFrameworks !== undefined && <li><strong>{readyFrameworks}</strong> frameworks mapped</li>}
                     </ul>
                     <p>Start with the queue below, then follow a control from evidence to audit.</p>
                     <button type="button" onClick={() => {
@@ -1610,7 +1646,7 @@ export function App() {
                   <p role="status">{frameworkError ? "Sample framework data could not be loaded." : "Loading sample frameworks..."}</p>
                 )}
                 {route === "overview" && (!sample || activePacks) && (
-                  <Overview loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
+                  <Overview canDraft={canDraft} loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
                     setupDone={!!config?.setup} summary={summary} lists={attention}
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
                     trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
@@ -1662,7 +1698,7 @@ export function App() {
                         <h3 id="control-links-title" className="!m-0">Control links</h3>
                         <p className="!m-0 text-sm text-muted-foreground">Each link counts one control toward one requirement.</p>
                       </div>
-                      {canCreate && <RowButton primary onClick={() => setSheet({})}>Link a control</RowButton>}
+                      {canCreate && !emptyOwnsCreate && <RowButton primary onClick={() => setSheet({})}>Link a control</RowButton>}
                     </div>
                     {records}
                   </section>
@@ -1680,7 +1716,7 @@ export function App() {
                       <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground">
                         <tr>
                           <th scope="col">Service</th>
-                          <th scope="col">Self-hosted</th>
+                          <th scope="col">CISOKit Self-Hosted</th>
                           <th scope="col">CISOKit Cloud</th>
                         </tr>
                       </thead>
@@ -1758,13 +1794,16 @@ export function App() {
                 {switcher}
                 {route === "auditor" && (
                   <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">
+                    {admin && !engagement ? <EmptyState icon={ClipboardCheck}
+                      message="Create an audit and assign its auditor before requesting evidence."
+                      action="Open Audit Manager" onAction={() => location.assign("/audits")}/> :
                     <AuditorRequestList key={engagement?.id} rows={rows} role={role || undefined} onReview={sample ? undefined : reviewRequest}
                       auditTitles={engagement ? {[engagement.id]:engagement.title} : {}}
                       onRespond={staff && !sample ? respond : undefined}
                       fileHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
                       receiptHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
                       onCreate={admin && !engagement?.closed ? data => saveRecord(route, data) : undefined}
-                      createOpen={creating} onCreateOpenChange={setCreating} />
+                      createOpen={creating} onCreateOpenChange={setCreating} />}
                     <div className="flex justify-end border-t border-border pt-3">
                       <button type="button" className="btn-secondary !w-auto !rounded-md !border !border-border !bg-card !px-3 !py-1.5 !text-sm !font-semibold !text-foreground" onClick={() => window.print()}>Print report</button>
                     </div>

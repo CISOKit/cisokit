@@ -30,7 +30,8 @@ export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:
 /** Linked control chip. Links to the control record. */
 export function ControlChip({ control }: { control?: Row }) {
   if (!control) return <span className="text-xs text-muted-foreground">No control linked</span>;
-  return <a href={"/controls#" + control.id}
+  const base = typeof location !== "undefined" && location.pathname.startsWith("/sample/") ? "/sample/controls" : "/controls";
+  return <a href={base + "#control=" + encodeURIComponent(control.id)}
     className="inline-flex max-w-56 items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium !text-foreground !no-underline hover:border-border-strong">
     <ShieldCheck size={12} aria-hidden="true" className="shrink-0 text-primary"/><span className="truncate">{control.title}</span>
   </a>;
@@ -139,7 +140,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
           {row.object ? <><FileLock2 size={14} aria-hidden="true"/>Sealed file</> : row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : "Description only"}
         </span> },
       ]}
-      empty={<EmptyState icon={UploadCloud} message="Add a file or written attestation to start your vault."
+      empty={<EmptyState icon={UploadCloud} message={onSave ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}
         action={onSave ? "New evidence" : undefined} onAction={() => start()}/>}
       renderTitle={file => <article id={file.id} className="record-title grid gap-0.5">
         <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <span className="inline-flex items-center gap-1"><Lock size={14} aria-hidden="true"/><StatusChip label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></span>}</h3>

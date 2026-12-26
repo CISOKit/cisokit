@@ -2,7 +2,7 @@
 
 Give yourself a concrete finish line for the first session. A second person should be able to sign in with the expected permissions, find one control, explain its latest result and open the evidence behind it. Start with a small review you can finish today. Five recent access grants work well.
 
-This walkthrough assumes your operator has brought up the instance and an administrator can open **Setup**. If you just want to look around, try **Sample workspace** when available. Its records are synthetic and read only. Leave the sample before entering your own work.
+This walkthrough assumes your operator has brought up the instance and an administrator can open **Setup**. If you just want to look around, try **Sample workspace** when available. Its records are synthetic and read only. Choose **Leave sample** to return to sign-in or your live workspace. Open **Sample workspace** again to restart the tour. No sample data carries over.
 
 ## 1. Company
 
@@ -42,7 +42,7 @@ Treat Failed as a finding to investigate, Error as an incomplete check and Not r
 
 ## 6. Starter program
 
-Choose **Policy approvals required**. Two approvals need two different administrators. Leave **Add the Essentials set** checked to add 18 baseline controls mapped to 20 requirements and 10 draft policies. Configured integrations can add more controls. Assign owners and review the drafts before relying on them.
+Choose **Policy approvals required**. Two approvals need two different administrators. Leave **Add the Essentials set** checked to add 18 baseline controls mapped to 20 requirements and 10 draft policies. For an empty workspace, clear Essentials and skip the picker. **Pick frameworks to load** offers 22 compliance frameworks plus Essentials. Loading a framework saves its controls immediately. Returning to Setup preserves existing records. Configured integrations can add more controls. Assign owners and review the drafts before relying on them.
 
 For a rehearsal, select **Include a practice audit with Essentials**. Choose a synthetic written attestation or a sealed CSV. After setup, add a test auditor in Audit Manager. Follow [Run your first audit sample](first-audit-sample.md) to inspect the draw without sending an invite. Practice evidence stays out of ordinary draws and coverage.
 
@@ -68,5 +68,9 @@ Press **Ctrl+K** or **Cmd+K** on macOS. Search for Approve access requests. Try 
 2. Compare each approval time with the grant time. Record exceptions even if someone fixed them later. Use **Record test** for the observed result.
 3. Save a dated review sheet in **Evidence Vault** with the control selected. In **Control Crosswalk**, follow Access approval back to the control and check its evidence.
 4. Ask the second reviewer to find the same file and explain the result. If the control failed, give the follow-up an owner and due date in **Remediation**.
+
+**Answer a customer questionnaire**
+
+Administrators and editors can open **Security Questionnaires** under **Vendor risk**. Choose one of four standard sets with 54 questions in total, or import a customer CSV. Review the matched controls and evidence before approving each answer. Only approved replies are exported. See [Answer a customer questionnaire](vendors-and-risks.md#answer-a-customer-questionnaire).
 
 Return to Overview. If coverage differs from what you expected, check the mapping, test and attachment age in [Controls and evidence](controls-and-evidence.md). Keep that first example as the pattern for the next owner.

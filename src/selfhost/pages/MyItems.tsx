@@ -48,7 +48,7 @@ export function MyItems({ lists, today, href }: MyItemsProps) {
           status={item => item.reason}
           columns={[{ label: "Type", render: item => item.type, sortValue: item => item.type, filter: item => item.type }]}
           searchText={item => [item.type, item.reason, item.detail].join(" ")}
-          empty={<EmptyState icon={Inbox} title="All clear" message="Nothing is waiting. New failed tests, stale evidence and due work appear here."/>}
+          empty={<EmptyState icon={Inbox} title="All clear" message="Review the latest test results in Controls." action="Open Controls" onAction={() => location.assign("/controls")}/>}
           renderTitle={item => (
             <div className="grid gap-0.5" data-open-item={item.type}>
               <a href={item.href} className="font-semibold">{item.title}</a>

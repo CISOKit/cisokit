@@ -5,7 +5,7 @@ import { sample } from "../api";
 import { ArrowRight, Layers } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { OverlapBadge, StatusPill } from "../pages/Crosswalk";
-import { ManageFrameworks, FrameworkPicker } from "./FrameworkPicker";
+import { ManageFrameworks } from "./FrameworkPicker";
 import {
   formalFrameworks, packHref, percent, usePackParam, useFrameworkState,
   type FrameworkControl, type FrameworkState, type LoadedFramework, type RequirementStatus,
@@ -271,7 +271,7 @@ export function FrameworkCrosswalk({ canLoad, enabled }: { canLoad: boolean; ena
         <FrameworkFilterPills frameworks={frameworks} value={selected?.id ?? ""} onChange={setPack} counts={counts}
           allCount={state.totals.requirements} noun="requirements" />
         {selected ? <FrameworkRequirementsView framework={selected} state={state} /> : <UnifiedCrosswalk state={state} />}
-      </> : <p className="!m-0 text-sm text-muted-foreground">No frameworks are loaded yet. Pick one to see its requirements here.</p>}
+      </> : <p className="!m-0 text-sm text-muted-foreground">No frameworks are loaded yet. {canLoad ? "Pick one to see its requirements here." : "Ask an administrator to load a framework."}</p>}
     </Surface>
   );
 }
@@ -340,9 +340,12 @@ export function LoadedFrameworkReadiness({ canLoad, enabled, crosswalk }: { canL
   const frameworks = state.loadedFrameworks;
   const formal = formalFrameworks(state);
   if (!formal.length && canLoad) return (
-    <div className="fw-overview" data-framework-readiness="">
-      <FrameworkPicker canLoad={canLoad} />
-    </div>
+    <Surface as="section" className="fw-overview grid gap-3" data-framework-readiness="">
+      <h2 className="!m-0">Choose your frameworks</h2>
+      <p className="!m-0">{state.frameworkCatalog.filter(f => f.category !== "Starter").length} compliance frameworks plus Essentials.
+        {frameworks.length ? " Essentials is loaded." : " Choose one to add controls and requirements."}</p>
+      <ManageFrameworks canLoad />
+    </Surface>
   );
   return (
     <Surface as="section" aria-labelledby="fw-readiness-title" className="fw-overview grid gap-4" data-framework-readiness="">

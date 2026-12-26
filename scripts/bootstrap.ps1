@@ -1,7 +1,7 @@
 param([ValidateSet('local','aws')][string]$Target='local')
 $ErrorActionPreference='Stop'
-if (Test-Path -LiteralPath STOP) { throw 'Review stopped' }
-if (Test-Path -LiteralPath .env) { throw 'Remove the local environment file from the review tree' }
+if (Test-Path -LiteralPath STOP) { throw 'STOP is present. Confirm why setup was paused with the operator before retrying.' }
+if (Test-Path -LiteralPath .env) { throw 'Move .env to a protected location outside the checkout and load settings in this shell. For generated settings use docker compose --env-file instead.' }
 if ($Target -eq 'aws') {
   if ($env:SCIM_TOKEN_HASH -or $env:SCIM_SOURCE_CIDRS) {
     node --input-type=module -e "import {sourceNetworks} from './selfhost/scim-gate.mjs'; try {if (!sourceNetworks(process.env.SCIM_SOURCE_CIDRS)) process.exit(2)} catch {process.exit(2)}"
@@ -37,7 +37,7 @@ if ($LASTEXITCODE) { throw 'Source inventory failed' }
 docker compose build --build-arg "SOURCE_DIGEST=$digest" api
 if ($LASTEXITCODE) { throw 'Image build failed' }
 docker compose up -d --no-build --wait --wait-timeout 150
-if ($LASTEXITCODE) { throw 'Local stack failed to become healthy' }
+if ($LASTEXITCODE) { throw 'Local stack failed to become healthy. Run docker compose ps and inspect docker compose logs for the failing service.' }
 foreach ($service in 'api','worker','web') {
   $container=docker compose ps -q $service
   if ($LASTEXITCODE -or !$container) { throw "Missing $service container" }
@@ -50,4 +50,6 @@ $ErrorActionPreference='Stop'
 $port=if ($env:REVIEW_PORT) { [int]$env:REVIEW_PORT } else { 8080 }
 $health=Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/health"
 if (!$health.ok) { throw 'Health probe failed' }
+$origin=if ($env:PUBLIC_ORIGIN) { $env:PUBLIC_ORIGIN } else { "http://127.0.0.1:$port" }
+Write-Output "Open $origin/setup and sign in with your operator passphrase."
 Write-Output 'CISOKit healthy on loopback. No AWS resources changed.'

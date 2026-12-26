@@ -41,6 +41,7 @@ export function UploadFields({ controls, required = true }: { controls: Choice[]
 export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
   row: CoverageRow; onClose: () => void; onRefresh: (rows: CoverageRow[]) => void; notStarted: boolean;
 }) {
+  const controlsPath = typeof location !== "undefined" && location.pathname.startsWith("/sample/") ? "/sample/controls" : "/controls";
   const [controls, setControls] = useState<Choice[]>();
   const [panel, setPanel] = useState<Panel>();
   const [busy, setBusy] = useState(false);
@@ -115,7 +116,7 @@ export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
           {row.controls.map(c => <div key={c.id} className="grid gap-1 border-b border-border py-2">
             <strong>{c.title}</strong><span className={c.ready ? "text-success" : "text-muted-foreground"}>
               {c.ready ? "Tested, evidence fresh" : c.reason}</span>
-            <a href={"/controls#control=" + encodeURIComponent(c.id)} className="w-fit text-sm font-semibold"
+            <a href={controlsPath + "#control=" + encodeURIComponent(c.id)} className="w-fit text-sm font-semibold"
               data-open-playbook={c.id}>Open compliance playbook</a>
           </div>)}
         </section>

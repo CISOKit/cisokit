@@ -84,7 +84,7 @@ const VALUE_TONE = { neutral:"text-foreground", danger:"text-destructive", succe
 
 function KpiChip({label,value,tone,onSelect}:{label:string;value:number;tone:keyof typeof CHIP_TONE;onSelect?:()=>void}) {
   const body = <>
-    <dt className="text-xs text-muted-foreground whitespace-nowrap">{label}</dt>
+    <dt className="text-xs text-muted-foreground">{label}</dt>
     <dd className={"m-0 text-2xl font-semibold leading-none tabular-nums "+VALUE_TONE[tone]}>{value}</dd>
   </>;
   const box = "relative grid gap-0.5 rounded-lg border px-3 py-2 "+CHIP_TONE[tone];
@@ -225,7 +225,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
   const overdue = actions.filter(a=>risks.has(a.risk) && a.Status==="Open" &&
     a["Due date"] && a["Due date"]<today).sort((a,b)=>a["Due date"].localeCompare(b["Due date"]));
   const kpis = riskKpis(rows,mode);
-  return <div className="grid gap-5">
+  return <div className="grid grid-cols-1 gap-5">
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4 m-0" aria-label="Risk summary">
       <KpiChip label="Total risks" value={kpis.total} tone="neutral" onSelect={()=>show([],"")}/>
       <KpiChip label={mode==="inherent" ? "High or critical" : "High or critical, residual"} value={kpis.highOrCritical} tone={kpis.highOrCritical ? "danger" : "neutral"}
@@ -237,7 +237,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
     </dl>
     {children}
     <RiskDetailDrawer rows={rows} actions={actions} controls={controls} controlsBase={controlsBase} history={showHistory}/>
-    <Surface className="grid gap-4">
+    <Surface className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="grid gap-1">
           <h2 className="!m-0">Illustrative risk matrix</h2>
@@ -245,7 +245,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
         </div>
         <ModeSwitch mode={mode} setMode={setMode}/>
       </div>
-      <div data-risk-matrix={mode}>
+      <div className="overflow-x-auto" data-risk-matrix={mode}>
         <RiskHeatmap mode={mode} risks={(mode==="inherent"?rows:assessed).map(r=>({
           id:r.id, title:r.title, owner_name:r.Owner, treatment:r.Treatment,
           status:r.Response==="Mitigate" ? "in_progress" : "open",
@@ -262,7 +262,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
     {overdue.length>0 && <details>
       <summary>Overdue treatment actions ({overdue.length})</summary>
       <ul>{overdue.map(a=><li key={a.id}>{a["Due date"]} · <a href={"/actions#"+a.id}>{a.title}</a>
-        {" · "}{a.Owner || "Unassigned"}{" · "}<a href={"/risks#"+a.risk}>{risks.get(a.risk)?.title}</a></li>)}</ul>
+        {" · "}{a.Owner || "Unassigned"}{" · "}<a href={href(a.risk)}>{risks.get(a.risk)?.title}</a></li>)}</ul>
     </details>}
     {comparisons.length>0 && <details>
       <summary>Compare assessed risks ({comparisons.length})</summary>
@@ -281,7 +281,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
       </table>
       <p><CountButton ids={changes.decreased} label="decreased" onSelect={show} suffix=" decreased"/> · <CountButton ids={changes.unchanged} label="unchanged" onSelect={show} suffix=" unchanged"/> · <CountButton ids={changes.increased} label="increased" onSelect={show} suffix=" increased"/></p>
       {increases.length>0 && <ul aria-label="Higher residual scores">{increases.map(({risk,before,after})=>
-        <li key={risk.id}><a href={"/risks#"+risk.id}>{risk.title}</a> from {before} to {after} · {risk.Owner || "Unassigned"}</li>)}</ul>}
+        <li key={risk.id}><a href={href(risk.id)}>{risk.title}</a> from {before} to {after} · {risk.Owner || "Unassigned"}</li>)}</ul>}
     </details>}
   </div>;
 }

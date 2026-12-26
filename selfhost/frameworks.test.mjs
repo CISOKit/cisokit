@@ -392,6 +392,31 @@ describe("framework API", () => {
     expect(mfa.requirements).toContainEqual({frameworkId:"soc2", frameworkName:"SOC 2", requirementCode:"CC6.1", requirementTitle:"Access security"});
     expect(state.totals).toEqual({controls:frameworkUnion(four).controls.length, requirements:frameworkUnion(four).requirements.length});
   });
+  it("identifies a sample-only start until an operator passphrase is configured", async () => {
+    const original = process.env.ADMIN_HASH;
+    const {createApi} = await import("./api.mjs");
+    try {
+      vi.stubEnv("SAMPLE_WORKSPACE", "on");
+      vi.stubEnv("ADMIN_HASH", "");
+      app = await createApi();
+      expect(await call("config", {cookie:""})).toMatchObject({sampleWorkspace:true, tourOnly:true});
+      vi.stubEnv("ADMIN_HASH", original);
+      app = await createApi();
+      expect(await call("config", {cookie:""})).toMatchObject({sampleWorkspace:true, tourOnly:false});
+    } finally {
+      vi.stubEnv("ADMIN_HASH", original);
+      vi.stubEnv("SAMPLE_WORKSPACE", "off");
+    }
+  });
+  it("remembers an empty setup without adding Essentials or exposing the starter choice to viewers", async () => {
+    await call("setup", {body:{title:"Empty workspace",provider:"local"}});
+    expect(await call("config")).toMatchObject({setup:true, starter:false});
+    expect(await call("config", {cookie:as("viewer")})).not.toHaveProperty("starter");
+    expect((await call("frameworks/state")).loadedFrameworks).toEqual([]);
+    await call("setup", {body:{title:"Starter workspace",provider:"local",starter:"on"}});
+    expect(await call("config")).toMatchObject({setup:true, starter:true});
+    expect((await call("frameworks/state")).loadedFrameworks).toMatchObject([{id:"essentials", mappedRequirements:20}]);
+  });
   it("counts a requirement as covered once a linked control is ready", async () => {
     await call("frameworks/load", {body:{frameworks:["essentials"]}});
     const id = stableId("CTL-ACC-01");

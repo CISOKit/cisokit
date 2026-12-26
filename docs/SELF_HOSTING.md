@@ -1,6 +1,6 @@
 # Self-hosting CISOKit
 
-This is the deployment and configuration handbook for CISOKit Self-Hosted Edition: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. For a quick look, run `docker compose up` from the repository root and open the [sample workspace](http://127.0.0.1:8080/sample). To save changes, stop the tour with Ctrl+C and follow [the three setup steps](../DEPLOY_WITH_CLAUDE.md#set-up-your-own-workspace). If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
+This is the deployment and configuration handbook for CISOKit Self-Hosted: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. For a quick look, run `docker compose up` from the repository root and open the [sample workspace](http://127.0.0.1:8080/sample). To save changes, stop the tour with Ctrl+C and follow [the three setup steps](../DEPLOY_WITH_CLAUDE.md#set-up-your-own-workspace). If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
 
 For a guided overview, watch the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) or follow the online [how-to guides](https://cisokit.com/how-to). See [cisokit.com](https://cisokit.com) for more info.
 
@@ -17,8 +17,8 @@ How it is shaped, in one paragraph: Docker Compose runs a one-off `init` job, Po
 
 Two requirements surprise people on a server:
 
-- **Preflight wants Terraform and Git even for a Compose-only install.** `scripts/preflight.sh` and `preflight.ps1` check for `node`, `npm`, `git`, `docker` and `terraform`, then format-check and validate the AWS module offline. Install Terraform rather than skipping preflight. It changes nothing in any account.
-- **Preflight refuses a checkout with a Git remote.** The review workflow expects an isolated tree. A release archive without `.git` passes on the POSIX script. If you cloned, remove the remote in your deployment copy (`git remote remove origin`).
+- **Preflight wants Terraform and Git even for a Compose-only install.** `scripts/preflight.sh` and `preflight.ps1` check for `node`, `npm`, `git`, `docker` and `terraform`, then check formatting and validate the AWS module. Initialization may download providers. Install Terraform rather than skipping preflight. It changes nothing in any account.
+- **Preflight refuses a checkout with a Git remote.** The review workflow expects an isolated tree. Use a release archive without `.git` or a separate deployment copy without remotes.
 
 See [Sizing](#sizing) for memory, CPU and disk guidance beyond the minimum.
 
@@ -147,7 +147,9 @@ Setup has eight steps: company, sign-in, directory, storage and keys, optional c
 
 ## Configuration reference
 
-All settings come from the process environment. `.env.example` lists the names with empty values; do not create a `.env` file in this tree.
+For the local generator, run `./cisokit-setup --target docker-local --non-interactive --out "$HOME/cisokit-local.env"` (use `./cisokit-setup.ps1` on Windows). Store the password from the adjacent .admin-password file in a password manager, then delete that password file. Start with `docker compose --env-file "$HOME/cisokit-local.env" up` and open the printed Setup address. This path disables the sample.
+
+For the preflight, configure and bootstrap workflow, all settings come from the process environment. `.env.example` lists the names with empty values; do not create a `.env` file in this tree.
 
 Why no `.env`: Compose would read it automatically, which puts secrets in a file next to the source and makes the source digest check meaningless. Preflight, configure and bootstrap all refuse to run if `.env` exists. Load values from your secret manager into the shell instead, and rerun `node selfhost/config-check.mjs` after any change. It prints missing or invalid names only.
 
@@ -276,7 +278,9 @@ After setup, choose a starter control and assign an owner. Add a synthetic text 
 
 ## Explore the sample
 
-Compose enables /sample by default. Start at Overview, open Controls and expand a test history. Open Access removal to see a failed check for a departed user. In Crosswalk, compare Access approval with Incident response. The first has several supporting controls. The second has a gap. The sample runs checks against synthetic records and recorded provider responses. No connector runs against your accounts during the tour. Set SAMPLE_WORKSPACE=off for both web and API to remove the tour. The standalone image and AWS tasks default to off.
+Base Compose enables /sample by default. Open **Sample workspace** again to restart the read-only tour. **Leave sample** returns to your own workspace or sign-in. No example records are copied. Restarting Compose keeps live data. For a clean instance, stop the stack and use a new, unused Compose project name with `-p` on every command. Preserve the old volumes together.
+
+Start at Overview, open Controls and expand a test history. Open Access removal to see a failed check for a departed user. In Crosswalk, compare Access approval with Incident response. The first has several supporting controls. The second has a gap. The sample runs checks against synthetic records and recorded provider responses. No connector runs against your accounts during the tour. Set SAMPLE_WORKSPACE=off for both web and API to remove the tour. The standalone image and AWS tasks default to off.
 
 ## Verify the first session
 

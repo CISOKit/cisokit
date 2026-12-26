@@ -3,7 +3,8 @@ param(
   [ValidateSet('oidc','saml')][string]$Protocol='oidc'
 )
 $ErrorActionPreference='Stop'
-if ((Test-Path -LiteralPath STOP) -or (Test-Path -LiteralPath .env)) { throw 'Review stopped' }
+if (Test-Path -LiteralPath STOP) { throw 'STOP is present. Confirm why setup was paused with the operator before retrying.' }
+if (Test-Path -LiteralPath .env) { throw 'Move .env to a protected location outside the checkout and load settings in this shell. For generated settings use docker compose --env-file instead.' }
 if ($Provider -eq 'google_workspace') {
   Write-Output 'Google Workspace SCIM requires an operator-managed bridge. Verify deactivation before admitting staff.'
 }
@@ -54,7 +55,7 @@ if (!$env:ADMIN_HASH) {
     if ($child) { $child.Dispose() }
   }
 }
-if ($env:ADMIN_HASH -cnotmatch '^s1:[a-f0-9]{32}:[a-f0-9]{64}$') { throw 'Invalid operator digest' }
+if ($env:ADMIN_HASH -cnotmatch '^s1:[a-f0-9]{32}:[a-f0-9]{64}$') { throw 'Invalid ADMIN_HASH. Reload the verifier or clear it and run configure.ps1 again for a new prompt.' }
 node selfhost/config-check.mjs --select
 if ($LASTEXITCODE) { throw "Identity configuration incomplete" }
 Write-Output "Configuration ready for $Provider in this shell."

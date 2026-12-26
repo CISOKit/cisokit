@@ -13,29 +13,44 @@ try {
   if (existsSync("STOP")) throw Error("STOP file present");
   const {values:v} = parseArgs({options});
   if (v.help) { console.log("Usage: cisokit-setup [--target docker-local|docker-prod|aws-terraform] [--domain NAME] [--tls caddy|internal-proxy|none] [--sso none|okta|entra|google] [--sso-domain NAME] [--siem-mode off|stdout|webhook|both] [--siem-url URL] [--backup-schedule hourly|daily|weekly] [--out PATH] [--non-interactive] [--force] [--rotate-backup-passphrase] [--skip-preflight] [--json]"); process.exit(0); }
-  const defaults = {target:"docker-local",domain:"localhost",tls:"none",sso:"none","siem-mode":"off","backup-schedule":"daily",out:".env"};
+  const defaults = {target:"docker-local",domain:"127.0.0.1",tls:"none",sso:"none","siem-mode":"off","backup-schedule":"daily",out:".env"};
   const choices = {target:["docker-local","docker-prod","aws-terraform"],tls:["caddy","internal-proxy","none"],sso:["none","okta","entra","google"],"siem-mode":["off","stdout","webhook","both"],"backup-schedule":["hourly","daily","weekly"]};
   if (!v["non-interactive"]) {
     const rl = createInterface({input:process.stdin,output:process.stderr});
+    console.error("Press Enter for the value in parentheses. For a local workspace, keep the defaults. For production, enter your domain and choose TLS. Use a private output path outside the checkout.");
     try { for (const n of ["target","domain","tls","sso","sso-domain","siem-mode","siem-url","backup-schedule","out"]) if (!v[n] && !(n === "sso-domain" && (v.sso || defaults.sso) === "none") && !(n === "siem-url" && !["webhook","both"].includes(v["siem-mode"] || defaults["siem-mode"]))) v[n] = (await rl.question(`${n}${choices[n] ? " [" + choices[n].join("|") + "]" : ""}${defaults[n] ? " (" + defaults[n] + ")" : ""}: `)).trim() || defaults[n]; } finally { rl.close(); }
   }
   for (const [k,val] of Object.entries(defaults)) v[k] ||= val;
-  for (const [k,allowed] of Object.entries({target:["docker-local","docker-prod","aws-terraform"],tls:["caddy","internal-proxy","none"],sso:["none","okta","entra","google"],"siem-mode":["off","stdout","webhook","both"],"backup-schedule":["hourly","daily","weekly"]})) if (!allowed.includes(v[k])) throw Error(`Invalid ${k}`);
-  if (!/^(localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i.test(v.domain)) throw Error("Invalid domain");
-  if (v.target !== "docker-local" && v.tls === "none") throw Error("TLS is required for production");
+  for (const [k,allowed] of Object.entries(choices)) if (!allowed.includes(v[k])) throw Error("Choose --" + k + " from " + allowed.join(", ") + ".");
+  const local = v.target === "docker-local" && v.tls === "none";
+  const port = Number(process.env.REVIEW_PORT || 8080);
+  if (local && (!Number.isInteger(port) || port < 1 || port > 65535)) throw Error("Set REVIEW_PORT to a number from 1 to 65535.");
+  if (v.target !== "docker-local" && ["127.0.0.1","localhost"].includes(v.domain)) throw Error("Set --domain to your production host name and choose --tls caddy or internal-proxy.");
+  if (!/^(localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i.test(v.domain)) throw Error("Enter --domain as a host name without a scheme, port or path.");
+  if (v.target !== "docker-local" && v.tls === "none") throw Error("TLS is required for production. Choose --tls caddy or --tls internal-proxy.");
   const webhook = ["webhook","both"].includes(v["siem-mode"]);
   if (webhook) { let u; try { u = new URL(v["siem-url"]); } catch { throw Error("A valid HTTPS SIEM URL is required"); } if (u.protocol !== "https:" || u.username || u.password) throw Error("A valid HTTPS SIEM URL is required"); }
-  if (existsSync(v.out) && !v.force) throw Error("Configuration already exists; use --force to preserve existing credentials");
+  if (existsSync(v.out) && !v.force) throw Error("Configuration already exists. Choose a new --out path or back up the file before using --force. Only the operator hash, image tag and unrotated backup passphrase carry over.");
   const previous = existsSync(v.out) ? parseEnv(readFileSync(v.out,"utf8")) : {};
+  if (!previous.ADMIN_HASH && existsSync(v.out + ".admin-password")) throw Error("A password file already exists. Secure it in your password manager and choose a new --out path.");
   const password = randomBytes(32).toString("base64url");
-  const env = { ADMIN_HASH:previous.ADMIN_HASH || await encode(password), PUBLIC_DOMAIN:v.domain, CADDY_TLS_DIRECTIVE:v.tls === "internal-proxy" ? "tls internal" : "", REVIEW_IMAGE_TAG:previous.REVIEW_IMAGE_TAG || "local", SIEM_AUDIT_STDOUT:["stdout","both"].includes(v["siem-mode"]) ? "on" : "off", PUBLIC_ORIGIN:`${v.tls === "none" ? "http" : "https"}://${v.domain}`, SSO_PROVIDER:({none:"local",okta:"okta",entra:"entra_id",google:"google_workspace"})[v.sso], SAMPLE_WORKSPACE:"off", SSO_DEFAULT_ROLE:"none", BACKUP_SCHEDULE:v["backup-schedule"], BACKUP_PASSPHRASE:!v["rotate-backup-passphrase"] && previous.BACKUP_PASSPHRASE || randomBytes(32).toString("base64url"), SIEM_SINK:v["siem-mode"] };
+  const env = { ADMIN_HASH:previous.ADMIN_HASH || await encode(password), PUBLIC_DOMAIN:v.domain, CADDY_TLS_DIRECTIVE:v.tls === "internal-proxy" ? "tls internal" : "", REVIEW_IMAGE_TAG:previous.REVIEW_IMAGE_TAG || "local", SIEM_AUDIT_STDOUT:["stdout","both"].includes(v["siem-mode"]) ? "on" : "off", PUBLIC_ORIGIN:`${v.tls === "none" ? "http" : "https"}://${v.domain}${local && port !== 80 ? ":" + port : ""}`, SSO_PROVIDER:({none:"",okta:"okta",entra:"entra_id",google:"google_workspace"})[v.sso], SAMPLE_WORKSPACE:"off", SSO_DEFAULT_ROLE:"none", BACKUP_SCHEDULE:v["backup-schedule"], BACKUP_PASSPHRASE:!v["rotate-backup-passphrase"] && previous.BACKUP_PASSPHRASE || randomBytes(32).toString("base64url"), SIEM_SINK:v["siem-mode"] };
+  if (local) env.REVIEW_PORT = String(port);
   if (v.sso !== "none") { env.SSO_PROTOCOL = process.env.SSO_PROTOCOL || "oidc"; env.SSO_DOMAIN = v["sso-domain"] || ""; for (const n of ["OKTA_ISSUER","ENTRA_TENANT_ID","OIDC_CLIENT_ID","OIDC_CLIENT_SECRET","SAML_ISSUER","SAML_ENTRY_POINT","SAML_CERT","SSO_GROUP_ROLES","SSO_GROUPS_CLAIM","SSO_JIT"]) if (process.env[n] && !["OIDC_CLIENT_SECRET","SAML_CERT"].includes(n)) env[n] = process.env[n]; }
   if (webhook) { env.SIEM_WEBHOOK_URL = v["siem-url"]; env.SIEM_HMAC_KEY = randomBytes(32).toString("hex"); }
-  const check = checkConfig({...process.env,...env}); if (check.missing.length) throw Error("Missing or invalid settings: " + check.missing.join(", "));
+  const check = checkConfig({...process.env,...env}); if (check.missing.length) throw Error("Missing or invalid settings: " + check.missing.join(", ") + ". Load protected settings in this shell and retry. See docs/SSO_SETUP.md for sign-in settings.");
   if (!v["skip-preflight"] && v.target !== "aws-terraform") {
-    for (const args of [["compose","version"],["info"],["compose","config","--quiet"]]) { const p = spawnSync("docker",args,{stdio:"ignore"}); if (p.status !== 0) throw Error("Docker preflight failed"); }
-    const ports = v.target === "docker-prod" ? [80,443] : [8080];
-    for (const port of ports) await new Promise((resolve,reject) => { const s=createServer(); s.once("error",e=>e.code === "EACCES" ? resolve() : reject(Error(`Port ${port} unavailable`))); s.listen(port,"0.0.0.0",()=>s.close(resolve)); });
+    const files = v.target === "docker-prod" ? ["-f","docker-compose.yml","-f","docker-compose.prod.yml"] : [];
+    for (const [args,fix] of [
+      [["compose","version"], "Install Docker Compose v2 and check docker compose version."],
+      [["info"], "Start Docker and check docker info."],
+      [["compose",...files,"config","--quiet"], "Run docker compose " + files.join(" ") + " config --quiet from the repository root and correct the reported settings."],
+    ]) {
+      const p = spawnSync("docker",args,{stdio:"ignore",env:{...process.env,...env}});
+      if (p.status !== 0) throw Error("Docker preflight failed. " + fix);
+    }
+    const ports = v.target === "docker-prod" ? [80,443] : [port];
+    for (const port of ports) await new Promise((resolve,reject) => { const s=createServer(); s.once("error",e=>e.code === "EACCES" ? resolve() : reject(Error(`Port ${port} unavailable. Stop the service using it, then retry setup.`))); s.listen(port,"0.0.0.0",()=>s.close(resolve)); });
   }
   const secure = path => { if (process.platform === "win32") { const account = process.env.USERDOMAIN + "\\" + process.env.USERNAME; const result = spawnSync("icacls",[path,"/inheritance:r","/grant:r",account + ":(F)"],{stdio:"ignore"}); if (result.status !== 0) throw Error("Unable to secure file ACL"); } else chmodSync(path,0o600); };
   const fd = openSync(v.out, v.force ? "w" : "wx", 0o600); try { secure(v.out); writeFileSync(fd,Object.entries(env).map(([k,val]) => `${k}=${JSON.stringify(val)}`).join("\n")+"\n"); } finally { closeSync(fd); }
@@ -44,5 +59,9 @@ try {
   if (passwordPath) console.error(`Move the password to your password manager, then delete ${passwordPath}.`);
   if (v["rotate-backup-passphrase"]) console.error("Backup passphrase rotated. Preserve the old passphrase to restore earlier backups.");
   if (v.json) console.log(JSON.stringify({ok:true,path:v.out,settings:Object.keys(env).length,adminPasswordPath:passwordPath}));
-  else console.log(`Wrote ${Object.keys(env).length} settings to ${v.out}${passwordPath ? `. Administrator password file: ${passwordPath}` : ""}`);
+  else {
+    console.log(`Wrote ${Object.keys(env).length} settings to ${v.out}${passwordPath ? `. Administrator password file: ${passwordPath}` : ""}`);
+    if (local) console.log("Run docker compose --env-file PATH up with the settings path above, then open " + env.PUBLIC_ORIGIN + "/setup.");
+    else console.log("Review " + (v.target === "aws-terraform" ? "docs/TERRAFORM.md" : "docs/SELF_HOSTING.md") + " before starting services.");
+  }
 } catch (e) { console.error(e.message); process.exitCode=2; }
