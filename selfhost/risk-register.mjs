@@ -1,7 +1,7 @@
 /**
  * Calculate illustrative risk scores and synchronize mitigation actions.
- * The API authorizes writes and supplies the transaction. A complete acceptance
- * with a past review date is expired even if it has an approver.
+ * The API authorizes writes and supplies the transaction. Once the review
+ * date passes, an otherwise complete acceptance expires even with approval.
  */
 import { levels } from "./model.mjs";
 

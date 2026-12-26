@@ -1,7 +1,8 @@
 /**
- * Rotate encrypted records and rewrap tenant keys in the supplied key ring.
- * Record rotation rebuilds keyed indexes. Rewrapping preserves the data keys
- * and versions so existing ciphertext remains readable.
+ * Rotate records and rewrap tenant data keys during maintenance.
+ * The caller supplies the tenant and holds the exclusive transaction for bulk updates.
+ * Rotation rebuilds keyed indexes. Rewrapping keeps key bytes and versions intact
+ * so existing records and evidence remain readable.
  */
 import { recordTerms } from "./search.mjs";
 import { seal, open, index } from "./crypto.mjs";

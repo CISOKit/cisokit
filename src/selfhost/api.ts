@@ -1,5 +1,5 @@
 /**
- * Send JSON requests from the browser and retain request IDs for diagnostics.
+ * Send browser requests and keep the last response ID for diagnostics.
  * Sample mode rejects calls with a body before sending. The generic result
  * type describes the expected response without validating it at runtime.
  */

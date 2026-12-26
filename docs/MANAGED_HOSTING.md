@@ -1,6 +1,6 @@
 # Hosting and migration
 
-Use the hosting comparison from system health, Help or Hosting and support. Configure MANAGED_HOSTING_URL with an approved HTTPS start page. Without a reviewed destination the prompt stays local. Opening the link does not upload data. Migration is a separate operator decision. Both editions share the core readiness and evidence workflows. Features, scoring calibration, integrations, support and who operates the service differ by edition.
+Compare the responsibilities below before you move. If you configure `MANAGED_HOSTING_URL` with a valid HTTPS destination, hosting links add the entry point (`from`) and release (`v`) to the URL. Otherwise they open the local hosting page. Opening a link never uploads your workspace.
 
 | Area | Self-hosted | Ask the hosted team to confirm |
 | --- | --- | --- |
@@ -22,11 +22,11 @@ Use the [encrypted CSK1 archive](ARCHIVE_FORMAT.md) for Self-Hosted recovery. Ke
 
 ## Prepare a migration
 
-Pause writes and follow [Move from Self-Hosted to CISOKit Cloud](MIGRATE_TO_CLOUD.md). The migration ZIP contains unencrypted evidence. Protect the file, verify its checksum and review the import preview. Opening a hosting link does not upload the ZIP.
+Pause writes and follow [Move from Self-Hosted to CISOKit Cloud](MIGRATE_TO_CLOUD.md). The migration ZIP contains confidential records and unencrypted evidence. Keep it private, compare its SHA-256 with the checksum saved at export and review the import preview before confirming. Delete the ZIP when you finish.
 
 ## Check the handoff
 
-Compare record counts and file hashes. Verify staff sign-in, auditor assignments and guest access before cutover. Keep the source available for rollback until you have checked the destination.
+Compare counts by record kind and check file hashes. Some items stay in the Cloud import store. The roster creates no accounts and source approvals grant no Cloud permissions. Reconnect sign-in, issue fresh access links and verify staff, auditor and guest access before cutover. Keep the source available for rollback until you have checked the destination.
 
 ## Decide who owns recovery
 

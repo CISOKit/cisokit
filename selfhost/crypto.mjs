@@ -1,6 +1,6 @@
 /**
  * Seal application data and wrap tenant keys locally or with AWS KMS.
- * Callers must reproduce the exact JSON bytes of the authenticated context.
+ * Opening a sealed box requires the same JSON context bytes, including field order.
  * Key wrapping binds the tenant, version and purpose to the wrapped key.
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, hkdfSync } from "node:crypto";

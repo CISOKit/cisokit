@@ -18,11 +18,15 @@ Use the [administrator guide](ADMIN_GUIDE.md) for workspace decisions and the [r
 
 ## Moving between Self-Hosted and Cloud
 
-[Compare hosting responsibilities](MANAGED_HOSTING.md), then follow [the Self-Hosted to Cloud migration guide](MIGRATE_TO_CLOUD.md) to review the export before importing it. The Cloud ZIP contains unencrypted evidence. Use a [CSK1 archive](ARCHIVE_FORMAT.md) for Self-Hosted recovery.
+[Compare hosting responsibilities](MANAGED_HOSTING.md), then follow [the Self-Hosted to Cloud migration guide](MIGRATE_TO_CLOUD.md) to review the export before importing it. The migration ZIP contains unencrypted evidence. Use a [CSK1 archive](ARCHIVE_FORMAT.md) for Self-Hosted recovery.
 
 ## Find your role
 
-Choose a trail below. Most guides also open in Help. Press Ctrl+K (Cmd+K on macOS) to search their sections alongside your records.
+Welcome! Start with the role closest to yours. Most guides also open in Help. Press Ctrl+K (Cmd+K on macOS) to search their sections alongside your records.
+
+CISOKit helps you prepare for audits and organize evidence. It is not legal advice, an accredited audit, or a formal certification.
+
+On [cisokit.com](https://cisokit.com), watch the [walkthrough video](https://cisokit.com/#why-we-did-it), follow the [how-to guides](https://cisokit.com/how-to) or [compare Self-Hosted and Cloud features](https://cisokit.com/features).
 
 ## First-time evaluator
 
@@ -35,6 +39,8 @@ You want to know whether CISOKit fits before you commit any real data. Good inst
 5. [Workspace glossary](guides/glossary.md): the terms you will see everywhere, such as Covered, Partial, Gap and mapping receipt.
 6. [Hosting and migration](MANAGED_HOSTING.md): how self-hosting compares with CISOKit Cloud, so you can decide who should operate it.
 7. [GRC inventory](GRC_INVENTORY.md): what ships today and what is still being ported. Read this before you promise anything to your leadership.
+
+**First run.** The [three-step review workflow](../README.md#set-up-your-own-docker-workspace) needs a checkout with no git remotes and no `.env` at the root. If you use `./cisokit-setup`, choose an output path outside the checkout with `--out` to avoid its `.env` default.
 
 ## Security engineer or administrator
 
@@ -140,6 +146,10 @@ For quick reference, here is every guide in [guides/](guides/) in one list:
 [Self-host verification](SELF_HOST_REVIEW.md) records local checks and browser drills for the build under review.
 
 When you check the authenticated browser run, compare the route list, restore drill and tenant isolation results with the same build's evidence index. A signed-out visit only checks public navigation. Confirm the source digest in `e2e-flows.json` matches the review before relying on its restore or access results.
+
+## Not documentation
+
+`docs/ollama-drafts/`, `docs/xai-reviews/`, `docs/claude-design/` and `docs/design/` are for machine drafts, review notes and design work. They can be stale. Rely on the guides above and the code when they disagree.
 
 ## Example: find the restore drill
 

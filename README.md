@@ -15,7 +15,9 @@ If someone just asked you to "get us audit ready," this is for you. CISOKit brin
 
 ## Why we built it
 
-You shouldn't need an expensive commercial suite to run a compliance program. When two frameworks ask for the same access review, you should be able to collect it once, link it to both and share just the evidence your auditor needs.
+Some companies pay $30,000 to $100,000 a year for GRC tools. That shouldn't be the price of getting a compliance program off the ground.
+
+We built CISOKit for the security lead who just got handed "get us audit ready" and a deadline. Whether you're the first security hire or a fractional CISO juggling several clients, you can collect an access review once, link it to two frameworks and share just what your auditor needs.
 
 With Self-Hosted, your data stays in your Postgres database and object store. You control the key service, whether you use a local wrapping key or AWS KMS. See [what the software sends to CISOKit](#what-the-software-sends-to-cisokit) before connecting outside services.
 
@@ -107,19 +109,19 @@ Stop the tour with Ctrl+C before setting up your own instance.
 
 ### Generate instance settings
 
-With Node 24 and Docker running, use `./cisokit-setup` to generate configuration. Give it a new path in a private directory outside the checkout.
+For a local workspace with operator sign-in, run this from the repository root with Node 24 and Docker Compose v2. Choose a new file in a private directory outside the checkout.
 
 ```sh
-./cisokit-setup --target docker-local --out "$HOME/cisokit-local.env"
+./cisokit-setup --target docker-local --non-interactive --out "$HOME/cisokit-local.env"
 ```
 
-Move the generated password from the adjacent `.admin-password` file into your password manager, then delete the password file. Protect the settings file too. It contains the backup passphrase. Set `PUBLIC_ORIGIN` to the exact URL you will open, including the port.
+Move the generated password from `$HOME/cisokit-local.env.admin-password` into your password manager, then delete the password file. Protect the settings file too. It contains the backup passphrase. The generated origin omits the port. Override it on each start to match the URL you open.
 
 ```sh
 PUBLIC_ORIGIN=http://127.0.0.1:8080 docker compose --env-file "$HOME/cisokit-local.env" up
 ```
 
-Open [Setup](http://127.0.0.1:8080/setup) and sign in. The generator writes `.env` in the checkout if you omit `--out`. The separate review workflow below rejects that file and reads settings from your shell.
+Open [Setup](http://127.0.0.1:8080/setup) and sign in. The default output path is `.env` in the checkout. Interactive setup lets you choose another path. The separate review workflow below rejects that file and reads settings from your shell.
 
 ### Set up your own Docker workspace
 
@@ -141,7 +143,7 @@ For a deployment with preflight and bootstrap checks, follow [the three setup st
 
 **Three gotchas to know before you start:**
 
-1. **Do not create a `.env` file.** `.env.example` is a list of setting names, not a template to copy. Preflight, configure and bootstrap all refuse to run if a `.env` file exists in the tree. Settings come from your shell environment, loaded from your secret manager.
+1. **Do not create a `.env` file.** `.env.example` is a list of setting names, not a template to copy. Preflight, configure and bootstrap all refuse to run if a `.env` file exists at the repository root. Settings come from your shell environment, loaded from your secret manager.
 2. **The checkout must have no git remote.** Preflight stops with `Review requires an isolated repository` if `git remote` prints anything. If you cloned the repository, run `git remote remove origin` in that local copy. A release archive without `.git` skips this check.
 3. **On macOS or Linux, clone on that machine.** A tree copied from Windows can carry CRLF line endings and the `.sh` scripts fail with `$'\r': command not found`. The fix is in [the three steps](DEPLOY_WITH_CLAUDE.md#macos-and-linux).
 
@@ -231,7 +233,26 @@ Use only mocked plans. No AWS calls, secrets, pushes, DNS changes or apply.
 
 ## Architecture and security model
 
-Follow a request from the browser to encrypted storage in [Architecture](docs/ARCHITECTURE.md). The [data model](docs/DATA_MODEL.md) explains what Postgres holds. Use the [threat model](docs/THREAT_MODEL.md) and [access matrix](docs/ACCESS_MATRIX.md) to review who can read or change it.
+| Service | What it does |
+| --- | --- |
+| `web` | Serves the React app with CSP and security headers and proxies `/api`, `/sso` and `/scim`. In the base Compose stack, only `web` publishes a port, bound to `127.0.0.1`. |
+| `api` | Handles setup, sessions, roles, OIDC, SAML, SCIM, invites, sampling, audit packs, Trust Center requests and exports. |
+| `worker` | Runs read-only provider checks, records test history and opens drift actions. It waits a minute between runs. |
+| `postgres` | PostgreSQL 17 stores `tenant_keys`, `records` and `transient`. |
+| `store` | Holds sealed evidence in SeaweedFS locally or Amazon S3 with KMS encryption on AWS. |
+| `init` | Runs offline in Compose and writes the tenant ID, local wrapping key and service credentials once to named volumes. |
+
+**Tenant isolation.** All three tables force row level security. Each database transaction sets `app.tenant` locally, and the app role cannot bypass those policies. [ADR 0003](docs/adr/0003-tenant.md) explains the checks.
+
+**Envelope encryption.** AES-256-GCM binds each record body to its tenant, kind, ID and key version. AWS KMS or a local 32-byte key wraps the tenant data key. HMAC indexes support contact and session lookups. See [ADR 0002](docs/adr/0002-envelope.md).
+
+**CSK1 encrypted archives.** A [recovery archive](docs/ARCHIVE_FORMAT.md) contains a version tag, salt and authenticated ciphertext. A per-export passphrase supplies the key through scrypt. Sessions, invites, directory accounts and wrapping keys stay behind.
+
+**No phone-home telemetry.** The app sends no usage analytics or error reports to CISOKit.
+
+**Minimal runtime image.** The final stage starts `FROM scratch` and runs Node as `1000:1000` without a shell or package manager. Compose makes the app root filesystem read-only, drops all capabilities and blocks privilege escalation.
+
+Read [Architecture](docs/ARCHITECTURE.md) and the [Data model](docs/DATA_MODEL.md) to trace a request into storage. Review the [Threat model](docs/THREAT_MODEL.md) and [Access matrix](docs/ACCESS_MATRIX.md) to see who can reach that data.
 
 ## Operating your program
 
@@ -239,7 +260,7 @@ Start with the [administrator guide](docs/ADMIN_GUIDE.md) to assign roles and se
 
 ### Enterprise lifecycle tools
 
-For day-two operations, use the lifecycle tools from the repository root. Supply credentials through the protected operator environment and review each command's help before use.
+Run these commands from the repository root. If you generated settings above, add `--env "$HOME/cisokit-local.env"` to each command. Otherwise the tools look for `.env` by default.
 
 - `./cisokit-doctor` checks configuration and instance readiness.
 - `./cisokit-upgrade --to v1.2.3 --dry-run` prints the upgrade plan. Execution is disabled in this release.
@@ -255,7 +276,7 @@ For production, combine `docker-compose.yml` with `docker-compose.prod.yml` and 
 
 ### SIEM streaming
 
-With the production Compose override, set `SIEM_AUDIT_STDOUT=on` to stream structured JSON audit events to container stdout. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET`. Protect the secret in the operator environment. In System, administrators can use Instance Security & Lockdown to review readiness and remediation steps.
+With the production Compose override, set `SIEM_AUDIT_STDOUT=on` to stream structured JSON audit events to container stdout. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET`. The generator supplies `SIEM_HMAC_KEY` as a fallback signing secret in webhook mode. Keep either secret private. In System, administrators can use Instance Security & Lockdown to review readiness and remediation steps.
 
 ### Audits and the auditor view
 
@@ -294,7 +315,7 @@ Both editions share the same core readiness and evidence workflows. The shared m
 
 ### Moving from Self-Hosted to Cloud
 
-[Export a migration ZIP](docs/MIGRATE_TO_CLOUD.md), preview it in Cloud and confirm the import. You transfer the file yourself. It contains **unencrypted evidence**, so protect it in transit and delete it when you're done. Keep a separate [encrypted recovery archive](docs/ARCHIVE_FORMAT.md) for restores.
+[Export a migration ZIP](docs/MIGRATE_TO_CLOUD.md), preview it in Cloud and confirm the import. You transfer the file yourself. It contains confidential records and **unencrypted evidence**, so protect it in transit and delete it when you're done. Keep a separate [encrypted recovery archive](docs/ARCHIVE_FORMAT.md) for restores.
 
 ## License and support
 
@@ -310,4 +331,4 @@ If you find a security issue, please report it through the [security policy](SEC
 
 ### Documentation map
 
-[Find your path through the docs](docs/README.md) by role, from a first evaluation to an audit or a restore drill.
+The [documentation hub](docs/README.md) follows five steps from why we built CISOKit through quick start, architecture and security, operating your program, and moving between Self-Hosted and Cloud. You can also jump straight to the guides for your role.

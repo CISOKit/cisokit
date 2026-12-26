@@ -1,7 +1,7 @@
 /**
  * Manage tenant keys and encrypted records on pooled Postgres connections.
- * Set app.tenant locally to each transaction for RLS. Pass the scoped repository
- * to nested work so it shares the connection and its transaction locks.
+ * Scope app.tenant to each transaction for row level security. Nested work
+ * needs the scoped repository to share the connection and its locks.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createSiemEmitter } from "./siem-audit.mjs";
