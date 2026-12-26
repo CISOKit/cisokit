@@ -8,6 +8,7 @@ If someone just asked you to "get us audit ready," this is for you. CISOKit brin
 **Start here**
 
 - **Watch:** the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) on cisokit.com
+- **Try Cloud:** the interactive [7-step CISOKit Cloud walkthrough](https://cisokit.com/demo), no account needed
 - **How-to and setup:** [Deploy with Claude](DEPLOY_WITH_CLAUDE.md) (three steps), [Self-hosting](docs/SELF_HOSTING.md), [Get started](docs/guides/getting-started.md), the [documentation hub](docs/README.md), and the online [how-to guides](https://cisokit.com/how-to)
 - **Compare:** [Self-Hosted vs CISOKit Cloud](https://cisokit.com/features), or the [summary below](#self-hosted-or-cisokit-cloud)
 - **More info:** [cisokit.com](https://cisokit.com)
@@ -301,7 +302,7 @@ Both editions share the same core readiness and evidence workflows. The shared m
 | Price | No charge | $79 per user per month |
 | External auditor access | No charge | Free |
 
-**Moving between them.** You can create an encrypted CSK1 export from System health at any time. A verified managed destination and migration intake are not implemented in this release, and the software never transfers an archive for you. Opening a hosting link sends only `from` (the page it came from) and `v` (the release), and only when `MANAGED_HOSTING_URL` is set. [Hosting and migration](docs/MANAGED_HOSTING.md) has the questions to ask before any handoff.
+**Moving between them.** You can move a Self-Hosted workspace to CISOKit Cloud in three steps: export a migration bundle from System health or with the export command, preview it in your Cloud workspace, then confirm the import. See [Move from Self-Hosted to CISOKit Cloud](docs/MIGRATE_TO_CLOUD.md) for the full walkthrough. The software never transfers an archive for you. Opening a hosting link sends only `from` (the page it came from) and `v` (the release), and only when `MANAGED_HOSTING_URL` is set. [Hosting and migration](docs/MANAGED_HOSTING.md) has the questions to ask before any handoff.
 
 ## License and support
 
