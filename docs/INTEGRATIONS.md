@@ -145,9 +145,9 @@ Calls, all `GET` with `redirect: "error"`:
 | `idp-stale-accounts` | No active account has gone 90 days without sign-in (creation date counts if it never signed in) |
 | `idp-directory-drift` | The set of active in-domain Okta accounts equals the set of active in-domain SCIM users in CISOKit |
 
-One snapshot is read per collection and shared by all four checks. Limits: 2000 rows and 30 pages per listing, and one 15 second time budget for the whole snapshot. A directory larger than 2000 active users reports `Not run` with "Directory larger than this check reads".
+One snapshot is read per collection and shared by the Okta checks. Limits: 2000 rows and 30 pages per listing, and one 15 second time budget for the whole snapshot. A directory larger than 2000 active users reports `Not run` with "Directory larger than this check reads".
 
-Permissions: Okta API tokens act with the permissions of the admin who created them. Create the token from a dedicated service admin holding a read-only administrator role. If the factor or role reads are refused, those two checks show `Error` with "Permission missing for this check" while the drift and stale checks keep working, by design.
+Permissions: Okta API tokens act with the permissions of the admin who created them. Create the token from a dedicated service admin holding a read-only administrator role. If the factor or role reads are refused, the affected checks show `Error` with "Permission missing for this check" while the drift and stale checks keep working, by design.
 
 Gotcha: in a larger org, per-user factor and role calls can use up the 15 second budget. When that happens `idp-mfa-enrolled` and `idp-admin-count` show `Error` ("Check could not complete") even though permissions are fine. Okta rate limits make this worse.
 
@@ -450,8 +450,8 @@ Then look at the platform:
 
 AI is off by default. Leave `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` and `QUESTIONNAIRE_LLM_URL` empty for zero AI egress. Drafting and matching run locally. Only an explicit request from an admin or editor can start inference. Choose `openai` or `anthropic` with a model and key, or `openai-compatible` with a model and explicit base URL. Compatible servers may omit the key.
 
-Use `POST /api/ai/review-evidence` with `controlId` to review a control and its linked evidence. Use `POST /api/ai/advisor` with a `question` of up to 1,000 characters for computed workspace facts. Inference shares a per-user limit of 12 requests per minute. OpenAI and compatible servers use Chat Completions. Anthropic uses Messages. For Ollama, vLLM or a private gateway, include the API path prefix in the base. The adapter appends `/chat/completions`. See [server settings](SELF_HOSTING.md#byo-enterprise-ai).
+Use `POST /api/ai/review-evidence` with `controlId` to review a control and its linked evidence. Use `POST /api/ai/advisor` with a `question` of up to 1,000 characters for computed workspace facts. Advice, evidence review and polish share a limit of 12 requests per user per minute on each API instance. OpenAI and compatible servers use Chat Completions. Anthropic uses Messages. For Ollama, vLLM or a private gateway, include the API path prefix in the base. The adapter appends `/chat/completions`. See [server settings](SELF_HOSTING.md#byo-enterprise-ai).
 
-The provider receives redacted question text and selected metadata or counts, never files or workspace credentials. Keep secrets out of questions and record descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
+The provider receives selected text and counts. Evidence files stay local. Redaction filters recognizable credentials and email addresses but can miss sensitive text. Keep secrets out of questions, titles, test procedures and descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
 
 Workspace events record `ai.review_evidence`, `ai.advisor` and `ai.questionnaire_polish` with actor, target, provider, model and outcome. Prompts and answers stay out of the audit trail.

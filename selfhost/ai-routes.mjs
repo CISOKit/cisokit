@@ -11,8 +11,11 @@ import { reminders } from "./program.mjs";
 import { riskAssessment } from "./risk-register.mjs";
 import { polishStatus } from "./questionnaire-drafter.mjs";
 
+const recordId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const canInfer = user => ["admin","editor"].includes(user.role);
+
 function metadata(row) {
-  const fields = ["title","Description","Type","Status","Test result","Last tested","Review state",
+  const fields = ["title","Description","Test procedure","Type","Status","Test result","Last tested","Review state",
     "Review date","uploadedAt","expiresAt","freshness"];
   return Object.fromEntries(fields.filter(name => typeof row[name] === "string").map(name => [name,row[name]]));
 }
@@ -37,10 +40,8 @@ async function program(db) {
     "evidence-mapping","control-crosswalk","exceptions"];
   const data = Object.fromEntries(await Promise.all(kinds.map(async kind => [kind, await db.list(kind)])));
   const {controls, risks, exceptions} = data;
-  const {totals} = coverage({requirements, controls, exceptions, evidence:data["evidence-vault"],
+  const {totals, freshness} = coverage({requirements, controls, exceptions, evidence:data["evidence-vault"],
     mapping:data["evidence-mapping"], crosswalk:data["control-crosswalk"]});
-  const files = fileDeadlines(data["evidence-vault"].filter(row => !row.supersededBy && !row.practice &&
-    row.source !== "replay"), controls, data["evidence-mapping"]);
   const overdue = reminders(data).filter(row => row.state === "overdue");
   const failing = controls.filter(row => ["Failed","Error"].includes(row["Test result"]));
   const untested = controls.filter(row => !["Passed","Failed","Error"].includes(row["Test result"]));
@@ -51,7 +52,7 @@ async function program(db) {
   return {coverage:totals, controls:controls.length, risks:risks.length, topRisks,
     overdueReminders:overdue.length, earliestOverdue:titles(overdue),
     failing:failing.length, failingExamples:titles(failing), untested:untested.length, untestedExamples:titles(untested),
-    staleEvidence:files.filter(row => row.freshness === "Stale").length};
+    staleEvidence:freshness.Stale};
 }
 
 export function mountAI(app, {db, env, actorOf}) {
@@ -69,26 +70,34 @@ export function mountAI(app, {db, env, actorOf}) {
       const {provider, model} = polish ? polishStatus(env) : aiStatus(env);
       const id = polish ? req.params.id : action === "ai.review_evidence" ? req.body?.controlId : null;
       // Audit only record identifiers, never arbitrary request text.
-      const record = typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)
+      const record = typeof id === "string" && recordId.test(id)
         && !(env.AI_API_KEY && id.includes(env.AI_API_KEY.trim())) ? id : "workspace";
-      req.auditAI = outcome => db.put("events", {kind:"ai", title:action, action, record,
-        actor:actorOf(req.user), actorRole:req.user.role, provider, model, outcome});
-      if (!["admin","editor"].includes(req.user.role)) {
+      req.aiRecord = record;
+      req.auditAI = async outcome => {
+        await db.put("events", {kind:"ai", title:action, action, record,
+          actor:actorOf(req.user), actorRole:req.user.role, provider, model, outcome});
+        req.aiAudited = true;
+      };
+      if (!canInfer(req.user)) {
         await req.auditAI("failed");
         return res.status(403).json({advisory, message:"Access denied."});
+      }
+      if (polish && !recordId.test(id)) {
+        await req.auditAI("failed");
+        return res.status(400).json({advisory, message:"Invalid questionnaire ID."});
       }
       return limit(req,res,next);
     };
   }
   app.get("/api/ai/status", (req,res) =>
-    req.user.role === "guest" ? res.sendStatus(403) : res.json(aiStatus(env)));
+    !canInfer(req.user) ? res.sendStatus(403) : res.json(aiStatus(env)));
 
   function route(path, action, instruction, evidence = false) {
     app.post(path, guard(action), async (req,res) => {
       const status = aiStatus(env);
       const id = req.body?.controlId;
       const question = req.body?.question;
-      const valid = evidence ? typeof id === "string" && /^[\w.-]{1,100}$/.test(id)
+      const valid = evidence ? typeof id === "string" && recordId.test(id)
         : typeof question === "string" && question.trim() && question.length <= 1000;
       const finish = async (code, outcome, body) => {
         await req.auditAI(outcome);
@@ -103,7 +112,7 @@ export function mountAI(app, {db, env, actorOf}) {
     });
   }
   route("/api/ai/review-evidence", "ai.review_evidence",
-    "Would the linked evidence satisfy an auditor? Identify gaps and missing proof from metadata only. You cannot inspect files. Flag incomplete samples.", true);
+    "Compare the control and test procedure with the supplied evidence metadata. Identify gaps and missing proof. Never assert compliance or approval. You cannot inspect files. Flag incomplete samples.", true);
   route("/api/ai/advisor", "ai.advisor",
     "Answer the practitioner question only from the supplied workspace facts. State when the facts do not cover the question.");
   const polishGuard = guard("ai.questionnaire_polish");

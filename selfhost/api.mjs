@@ -190,7 +190,7 @@ export async function createApi() {
       const action = req.path.startsWith('/scim/') ? 'scim.' + resource.toLowerCase() + '.' + req.method.toLowerCase() : (parts[1] === 'data' ? [resource] : parts.slice(1).filter(part => !part.startsWith(':'))).join('.') + '.' + req.method.toLowerCase();
       logs.record({ timestamp: new Date().toISOString(), requestId: req.requestId, actor: req.user?.email || req.logActor?.email || null,
         actorRole: req.user?.role || req.logActor?.role || 'unknown', action, resourceType: resource,
-        resourceId: /^[A-Za-z0-9._-]{1,80}$/.test(req.params?.id || '') ? req.params.id : null,
+        resourceId: req.aiRecord ?? (/^[A-Za-z0-9._-]{1,80}$/.test(req.params?.id || '') ? req.params.id : null),
         method: req.method, route, status, durationMs: Date.now() - started,
         level: req.logError || status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', kind: req.logError || status >= 400 ? 'error' : 'activity', summary: req.logError || (status >= 400 ? 'Request failed' : 'Request completed') });
     });
@@ -1437,7 +1437,7 @@ export async function createApi() {
         !Number.isSafeInteger(revision) || revision < 1 || !["edit","approve","polish"].includes(action)) return reject(400);
     if (action === "edit" && (typeof reply !== "string" || !reply.trim() ||
         reply.length > 16000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]/u.test(reply))) return res.sendStatus(400);
-    let polished;
+    let polished, polishAccepted;
     if (action === "polish") {
       if (!polishStatus(env).enabled) {
         await req.auditAI("disabled");
@@ -1448,16 +1448,15 @@ export async function createApi() {
       if (!run?.rows[index]) return reject(404);
       // The model never sees manual edits, so it cannot safely rewrite them.
       if (run.revision !== revision || run.rows[index].state !== "Drafted" || run.rows[index].edited) return reject(409);
-      let accepted = false;
-      polished = await polishDraft(run.rows[index],env, () => { accepted = true; });
-      await req.auditAI(accepted ? "ok" : "failed");
-      if (polished === run.rows[index].reply) return res.json({...run, advisory});
+      polishAccepted = false;
+      polished = await polishDraft(run.rows[index],env, () => { polishAccepted = true; });
     }
     const result = await db.transaction(async store => {
       const run = await store.lockRecord(runKind,id);
       const row = run?.rows[index];
       if (!row) return 404;
       if (revision !== run.revision) return 409;
+      if (action === "polish" && polished === row.reply) return run;
       // Human sign-off applies only to the reviewed text. Never accept reviewer fields from clients.
       if (action === "approve") {
         if (row.state !== "Drafted") return 409;
@@ -1475,8 +1474,9 @@ export async function createApi() {
       await store.put("events",{title:action+" questionnaire reply",action,kind:runKind,record,index,actor:actorOf(req.user)});
       return run;
     });
-    if (typeof result === "number") return res.sendStatus(result);
-    res.json(action === "polish" ? {...result, advisory} : result);
+    if (typeof result === "number") return reject(result);
+    if (action === "polish") await req.auditAI(polishAccepted ? "ok" : "failed");
+    res.json(action === "polish" ? {...result, advisory, polishAccepted} : result);
   });
   app.get("/api/questionnaires/:id/export/:format", staffOnly, vendorWriter, async (req,res) => {
     const {id,format} = req.params;
@@ -1756,8 +1756,12 @@ export async function createApi() {
   mountReviews(app, {db, actorOf, evidenceLocked});
   mountInteractivity(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
-  app.use((err, req, res, next) => {
+  app.use(async (err, req, res, next) => {
     log("rejected");
+    if (req.auditAI) {
+      if (!req.aiAudited) await req.auditAI("failed").catch(() => log("failed"));
+      return res.status(500).json({advisory, message:"AI request failed."});
+    }
     const clientError = /^(Invalid archive|Invalid passphrase|Archive limit|Concurrent edit|Expired session|Identity rejected|Invalid ZIP path|Invalid ZIP entry)$/.test(err?.message || '');
     const status = err instanceof GroupOverage ? 403 : clientError ? 400 : Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
     if (status >= 500) req.logError = redact(String(err?.name || "Error") + ": " + String(err?.message || "Server error")).slice(0, 300);

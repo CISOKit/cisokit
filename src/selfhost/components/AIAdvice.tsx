@@ -8,16 +8,19 @@ import { api, RequestError } from "../api";
 
 export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<string,string>[]}) {
   const [enabled, setEnabled] = useState<boolean>();
+  const [unavailable, setUnavailable] = useState(false);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   useEffect(() => {
-    api<{enabled:boolean}>("ai/status").then(status => setEnabled(status.enabled)).catch(() => {});
+    api<{enabled:boolean}>("ai/status").then(status => setEnabled(status.enabled)).catch(() => setUnavailable(true));
   }, []);
+  if (unavailable) return <p role="status">Could not check AI availability. Reload to retry.</p>;
   if (!enabled) return enabled === false && admin && !controls
     ? <p className="text-sm text-muted-foreground">Configure BYO AI in .env</p> : null;
 
   async function request() {
+    if (busy || !value.trim()) return;
     setBusy(true);
     setResult("");
     try {
@@ -31,8 +34,9 @@ export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<str
   }
 
   return <Surface as="section" className="grid gap-3" aria-labelledby="advice-title">
-    <h2 id="advice-title" className="!m-0">{controls ? "Evidence quality" : "AI Advisor"}</h2>
+    <h2 id="advice-title" className="!m-0">{controls ? "Evidence quality" : "Program Advisor"}</h2>
     <p className="!m-0 text-sm">Advisory only: human review required</p>
+    {controls && !controls.length ? <p>Add a control before reviewing evidence.</p> :
     <form className="grid gap-3" onSubmit={event => {event.preventDefault(); void request();}}>
       {controls ? <label className="grid gap-1">Control and linked evidence
         <select required disabled={busy} value={value} onChange={event => {setValue(event.target.value); setResult("");}}>
@@ -44,12 +48,12 @@ export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<str
           onChange={event => {setValue(event.target.value); setResult("");}}/>
       </label>}
       <p className="!m-0 text-sm text-muted-foreground">{controls
-        ? "Sends redacted control and evidence details to your configured model. Files stay here."
+        ? "Sends redacted test procedures and evidence metadata to your configured model. Files stay here."
         : "Sends your redacted question and workspace facts to your configured model. Leave out sensitive details."}</p>
       <button className="btn-primary justify-self-start" disabled={busy || !value.trim()}>
         {busy ? "Reviewing..." : controls ? "Review evidence quality" : "Ask advisor"}
       </button>
-    </form>
-    <div role="status" className="whitespace-pre-wrap break-words">{result}</div>
+    </form>}
+    <div role="status" className="whitespace-pre-wrap break-words">{busy ? "Waiting for model advice..." : result}</div>
   </Surface>;
 }

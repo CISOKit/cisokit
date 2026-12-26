@@ -1,4 +1,7 @@
-/** Loopback API regression tests with isolated sessions and encrypted storage fixtures. */
+/**
+ * Exercise the Express request pipeline with isolated sessions on loopback.
+ * Storage and external services use test fixtures.
+ */
 import { assignedRequest, decideTrustRequest, visibleRows } from "./workflows.mjs";
 import { lastTestOf, latestResultOf } from "../src/lib/control-gaps";
 import { readZip } from "./audit-pack.mjs";
@@ -21,8 +24,6 @@ import { drawSample } from "./sampling.mjs";
 import { unpack, archiveNotice, kinds, restoreRecord } from "./archive.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 
-// Exercise the actual Express middleware and routes on loopback. Only the
-// persistence, storage transport and collector connections are fixtures.
 const tenant=randomUUID(), key=randomBytes(32), objects=new Map(), rows=new Map(), sessions=new Map();
 const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
 const db={
@@ -72,7 +73,7 @@ beforeAll(async()=>{
   vi.stubEnv("ADMIN_HASH",["s1",randomBytes(16).toString("hex"),randomBytes(32).toString("hex")].join(":"));
 });
 beforeEach(async()=>{
-  for (const key of ["AI_PROVIDER","AI_API_KEY","AI_BASE_URL","AI_MODEL"]) vi.stubEnv(key,"");
+  for (const key of ["AI_PROVIDER","AI_API_KEY","AI_BASE_URL","AI_MODEL","QUESTIONNAIRE_LLM_MODEL","QUESTIONNAIRE_LLM_URL"]) vi.stubEnv(key,"");
   const {createApi}=await import("./api.mjs");
   app=await createApi();
   vi.stubEnv("TRUST_WEBHOOK_URL","");
@@ -312,6 +313,7 @@ it("keeps model routing in server configuration and requires sign-off after poli
   outbound.mockRejectedValueOnce(Error("timeout"));
   const fallback = await (await call(path,{...body,revision:2})).json();
   expect(fallback.rows[0]).toEqual(run.rows[0]);
+  expect(fallback.polishAccepted).toBe(false);
 });
 
 it("binds approval to the reviewed revision and session and reopens edited replies",async()=>{
@@ -1173,7 +1175,7 @@ it("keeps inference offline by default and enforces roles before reading records
   const outbound = mockAI();
   expect(await get("ai/status")).toEqual({enabled:false,provider:null,model:null});
   await call("ai/status",undefined,await member("guest"),403);
-  for (const role of ["viewer","auditor"]) await call("ai/status",undefined,await member(role));
+  for (const role of ["viewer","auditor"]) await call("ai/status",undefined,await member(role),403);
   for (const path of ["ai/advisor","ai/review-evidence"]) {
     const body = {question:"Check coverage",controlId:"control",AI_PROVIDER:"openai",AI_BASE_URL:"https://client.invalid"};
     expect(await (await call(path,body,admin,503)).json()).toMatchObject({message:"BYO AI is disabled."});
@@ -1191,7 +1193,7 @@ it("grounds advisory answers, excludes file contents and audits only metadata",a
   vi.stubEnv("AI_API_KEY","provider-private");
   const editor = await member("editor");
   expect(await get("ai/status")).toEqual({enabled:true,provider:"openai",model:"sample"});
-  const controlId = await db.put("controls",{title:"MFA",Status:"Active","Test result":"Failed"});
+  const controlId = await db.put("controls",{title:"MFA",Status:"Active","Test result":"Failed","Test procedure":"Check enrollment"});
   const Evidence = await db.put("evidence-vault",{title:"Access log",Description:"Bearer sensitive",
     object:"raw-file",content:"raw-content",uploadedAt:"2020-01-01"});
   await db.put("evidence-mapping",{Control:controlId,Evidence});
@@ -1200,7 +1202,7 @@ it("grounds advisory answers, excludes file contents and audits only metadata",a
   const advisory = "Advisory only: human review required";
   expect(await (await call("ai/review-evidence",{controlId},editor)).json()).toEqual({answer:"Check retention.",advisory});
   const prompt = index => JSON.parse(JSON.parse(outbound.mock.calls[index][1].body).messages.at(-1).content);
-  expect(prompt(0)).toMatchObject({control:{title:"MFA"},evidence:[{title:"Access log",freshness:"Stale","Review state":"Accepted"}]});
+  expect(prompt(0)).toMatchObject({control:{title:"MFA","Test procedure":"Check enrollment"},evidence:[{title:"Access log",freshness:"Stale","Review state":"Accepted"}]});
   expect(JSON.stringify(prompt(0))).not.toMatch(/raw-|sensitive|private-reviewer/);
   const question = "Which records need attention?";
   await call("ai/advisor",{question:"q".repeat(1001)},admin,400);
@@ -1227,4 +1229,61 @@ it("limits inference by actor across routes",async()=>{
   await call("ai/review-evidence",{controlId:"control"},admin,429);
   await call("ai/advisor",{question:"Check"},await member("editor"),503);
   expect(outbound).not.toHaveBeenCalled();
+});
+
+it("rejects missing sessions and cross-origin requests before inference",async()=>{
+  const outbound = mockAI();
+  vi.stubEnv("AI_PROVIDER","openai-compatible");
+  vi.stubEnv("AI_BASE_URL","http://localhost:8000/v1");
+  vi.stubEnv("AI_MODEL","sample");
+  await call("ai/status",undefined,"",401);
+  const controlId = await db.put("controls",{title:"MFA",Status:"Active"});
+  const run = await (await call("questionnaires",{csv:"Question\nMFA?"})).json();
+  const body = {question:"Review",controlId,index:0,revision:1};
+  for (const path of ["ai/advisor","ai/review-evidence","questionnaires/"+run.id+"/polish"]) {
+    await call(path,body,"",401);
+    for (const role of ["guest","auditor","viewer"]) await call(path,body,await member(role),403);
+    for (const origin of ["","https://other.invalid"]) {
+      const response = await fetch(base+path,{method:"POST",headers:{cookie:admin,origin,"content-type":"application/json"},
+        body:JSON.stringify(body)});
+      expect(response.status).toBe(403);
+    }
+  }
+  await call("questionnaires/bad-id/polish",body,admin,400);
+  expect(JSON.stringify(await db.list("instance-logs"))).not.toContain("bad-id");
+  await call("ai/review-evidence",{controlId:"bad-id"},admin,400);
+  expect(outbound).not.toHaveBeenCalled();
+});
+
+it("rechecks the revision even when inference falls back to identical wording",async()=>{
+  const outbound = mockAI();
+  vi.stubEnv("QUESTIONNAIRE_LLM_URL","https://legacy.invalid/chat");
+  await db.put("controls",{title:"MFA",Status:"Active"});
+  const run = await (await call("questionnaires",{csv:"Question\nMFA?"})).json();
+  const path = "questionnaires/"+run.id;
+  const body = {index:0,revision:1};
+  outbound.mockImplementationOnce(async()=>{
+    await call(path+"/edit",{...body,reply:"New manual reply"});
+    return Response.json({});
+  });
+  await call(path+"/polish",body,admin,409);
+  expect((await get(path)).rows[0].reply).toBe("New manual reply");
+  expect(await db.list("events")).toContainEqual(expect.objectContaining({
+    record:run.id,action:"ai.questionnaire_polish",outcome:"failed",provider:"questionnaire",
+  }));
+});
+
+it("audits a failed projection without logging exception details or calling a provider",async()=>{
+  const outbound = mockAI();
+  vi.stubEnv("AI_PROVIDER","openai");
+  vi.stubEnv("AI_MODEL","sample");
+  vi.stubEnv("AI_API_KEY","provider-private");
+  const list = vi.spyOn(db,"list").mockRejectedValueOnce(Error("provider-private"));
+  try {
+    const response = await call("ai/advisor",{question:"Investigate"},admin,500);
+    expect(await response.json()).toMatchObject({message:"AI request failed."});
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({action:"ai.advisor",outcome:"failed"}));
+    expect(JSON.stringify(await db.list("instance-logs"))).not.toContain("provider-private");
+    expect(outbound).not.toHaveBeenCalled();
+  } finally { list.mockRestore(); }
 });

@@ -1,4 +1,7 @@
-/** Staff workspace for generating, reviewing and exporting customer replies. */
+/**
+ * Review generated replies against their workspace sources.
+ * Approval and export eligibility are determined by the server.
+ */
 import { useEffect, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { api, RequestError } from "../api";
@@ -16,7 +19,7 @@ type Reply = {
   gap:boolean; state:"Drafted"|"Approved"; reviewer?:string; approvedAt?:string; edited?:boolean;
   controls:(Reference & {status:string})[]; policies:Reference[]; evidence:Reference[];
 };
-type Run = Summary & {rows:Reply[]; revision:number};
+type Run = Summary & {polishAccepted?:boolean; rows:Reply[]; revision:number};
 
 export function SecurityQuestionnaires() {
   const [catalog,setCatalog] = useState<Catalog>();
@@ -55,7 +58,7 @@ export function SecurityQuestionnaires() {
       setEdit(undefined);
       setRun(next);
     } catch (e) {
-      setError(e instanceof RequestError ? e.problem?.message || (e.status === 409 ? "This draft changed. Reload and review it again." : "Request failed. Reload and try again.") :
+      setError(e instanceof RequestError ? e.problem?.message || (e.status === 429 ? "Too many requests. Try again in a minute." : e.status === 409 ? "This draft changed. Reload and review it again." : "Request failed. Reload and try again.") :
         e instanceof TypeError ? "Could not reach the workspace. Check your connection and retry." :
         e instanceof Error ? e.message : "Could not open the questionnaire. Reload and try again.");
     } finally {
@@ -79,7 +82,8 @@ export function SecurityQuestionnaires() {
     void perform(async () => {
       const next = await api<Run>("questionnaires/"+run.id+"/"+action,
         {index, revision:run.revision, reply:action === "edit" ? edit : undefined});
-      if (action === "polish" && next.rows[index].reply === row.reply) setNotice("No changes returned. The draft is unchanged.");
+      if (action === "polish" && next.polishAccepted === false) setNotice("Model wording was unavailable or invalid. Review the original template below.");
+      else if (action === "polish" && next.rows[index].reply === row.reply) setNotice("No changes returned. The draft is unchanged.");
       else setNotice(action === "approve" ? "Reply approved. It is now included in both exports." :
         action === "edit" ? "Draft saved. Review and approve it before export." : "Draft updated. Review the changes before approval.");
       return next;

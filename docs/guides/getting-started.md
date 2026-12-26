@@ -71,6 +71,6 @@ Press **Ctrl+K** or **Cmd+K** on macOS. Search for Approve access requests. Try 
 
 **Answer a customer questionnaire**
 
-Administrators and editors can open **Security Questionnaires** under **Vendor risk**. Choose one of four standard sets with 54 questions in total, or import a customer CSV. Review the matched controls and evidence before approving each answer. Only approved replies are exported. See [Answer a customer questionnaire](vendors-and-risks.md#answer-a-customer-questionnaire).
+Administrators and editors can open **Security Questionnaires** under **Vendor risk**. Choose a standard question set or import a customer CSV. Review the matched controls and evidence before approving each answer. Only approved replies are exported. See [Answer a customer questionnaire](vendors-and-risks.md#answer-a-customer-questionnaire).
 
 Return to Overview. If coverage differs from what you expected, check the mapping, test and attachment age in [Controls and evidence](controls-and-evidence.md). Keep that first example as the pattern for the next owner.

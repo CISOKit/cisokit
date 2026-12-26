@@ -10,10 +10,10 @@ How it is shaped, in one paragraph: Docker Compose runs a one-off `init` job, Po
 
 ## Requirements
 
-- Windows 11, macOS or Linux with Docker Engine 24 or later and Compose v2 (Docker Desktop with Linux containers on Windows and macOS). Windows uses the PowerShell scripts; macOS and Linux use the `.sh` equivalents listed in [the three steps](../DEPLOY_WITH_CLAUDE.md#macos-and-linux).
+- Windows 11, macOS or Linux with Docker Engine 24 or later and Compose v2 (Docker Desktop with Linux containers on Windows and macOS). Windows uses the PowerShell scripts; macOS and Linux use the `.sh` equivalents listed in [the deployment guide](../DEPLOY_WITH_CLAUDE.md#macos-and-linux).
 - Node 24 and npm for checks and the E2E. Terraform 1.9 or later for the AWS module.
 - 4 GB of free memory for the stack. Registry access for the first build.
-- On macOS and Linux, clone the repository on that machine. A tree copied from a Windows checkout can carry Windows line endings that break the `.sh` scripts. [The three steps](../DEPLOY_WITH_CLAUDE.md#macos-and-linux) show how to check and repair this.
+- On macOS and Linux, clone the repository on that machine. A tree copied from a Windows checkout can carry Windows line endings that break the `.sh` scripts. [The deployment guide](../DEPLOY_WITH_CLAUDE.md#macos-and-linux) shows how to check and repair this.
 
 Two requirements surprise people on a server:
 
@@ -39,7 +39,7 @@ The [runbook](RUNBOOK.md#health-checks) explains each health signal and what to 
 
 ## Install
 
-Follow [the three steps](../DEPLOY_WITH_CLAUDE.md): preflight, configure, bootstrap. The first start generates a tenant id, a local wrapping key and service passwords into named volumes (`local`, `database`, `storage`). Keep those volumes. Losing `local` makes every record unreadable.
+Follow [the deployment guide](../DEPLOY_WITH_CLAUDE.md): preflight, configure, bootstrap. The first start generates a tenant id, a local wrapping key and service passwords into named volumes (`local`, `database`, `storage`). Keep those volumes. Losing `local` makes every record unreadable.
 
 There is no admin account to create by email. The operator signs in with the passphrase chosen in `configure.ps1`. Staff sign in with your identity provider once it is set up.
 
@@ -213,7 +213,7 @@ The table above is the summary. This one is what each setting does in code, whic
 
 ## Sizing
 
-CISOKit is small. Most of the work is decrypting JSON records, and the database holds three tables. What grows is evidence files and the number of records per register.
+CISOKit is small. Most of the work is decrypting JSON records. What grows is evidence files and the number of records per register.
 
 | Shape | Suggested host | Notes |
 | --- | --- | --- |
@@ -312,8 +312,8 @@ On Auditor Portal, staff and assigned auditors can comment. Editors, administrat
 
 AI is off by default. Leave `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` and `QUESTIONNAIRE_LLM_URL` empty for zero AI egress. Drafting and matching run locally. Only an explicit request from an admin or editor can start inference. Choose `openai` or `anthropic` with a model and key, or `openai-compatible` with a model and explicit base URL. Compatible servers may omit the key.
 
-Set these values in `.env` and recreate the API container. The defaults for official providers are `https://api.openai.com/v1` and `https://api.anthropic.com`. Each requires its own HTTPS origin. Only compatible mode accepts private and loopback servers. In Compose, localhost points inside the API container. Use a reachable service name for a separate model server. Prefer HTTPS. URLs with credentials, queries or fragments disable the adapter. Requests reject redirects and time out after 20 seconds.
+Set these values in `.env` and recreate the API container. The defaults for official providers are `https://api.openai.com/v1` and `https://api.anthropic.com`. Each requires its own HTTPS origin. For `AI_BASE_URL`, only compatible mode accepts private and loopback servers. The separate legacy questionnaire endpoint still supports local servers. Use trusted DNS and restrict outbound access to your chosen destinations. In Compose, localhost points inside the API container. Use a reachable service name for a separate model server. Prefer HTTPS. A base URL with credentials, a query or a fragment disables BYO AI. An invalid dedicated questionnaire endpoint disables polish without switching providers. Requests reject redirects and time out after 20 seconds.
 
-The provider receives redacted question text and selected metadata or counts, never files or workspace credentials. Keep secrets out of questions and record descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
+The provider receives selected text and counts. Evidence files stay local. Redaction filters recognizable credentials and email addresses but can miss sensitive text. Keep secrets out of questions, titles, test procedures and descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
 
 Workspace events record `ai.review_evidence`, `ai.advisor` and `ai.questionnaire_polish` with actor, target, provider, model and outcome. Prompts and answers stay out of the audit trail.

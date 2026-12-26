@@ -109,7 +109,7 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
 | POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
-| GET | `/api/ai/status` | N | N | Y | Y | Enabled flag, provider and model only |
+| GET | `/api/ai/status` | N | N | N | Y | Admin or editor. Enabled flag, provider and model only |
 | POST | `/api/ai/advisor`, `/api/ai/review-evidence` | N | N | N | Y | Admin or editor. Rate limit shared with questionnaire polish per user |
 | GET, POST | `/api/questionnaires` | N | N | N | Y | Admin or editor. List packs and runs or generate new templated drafts |
 | GET | `/api/questionnaires/:id` | N | N | N | Y | Admin or editor. Read a saved run |
@@ -215,9 +215,9 @@ WITH CHECK (tenant = NULLIF(current_setting('app.tenant', true), '')::uuid)
 **Startup checks.** The API and worker refuse to start when:
 
 - the connected role is a superuser, has `BYPASSRLS` or `CREATEROLE`, or is a member of `cisokit_owner` ("Unsafe database role"), or
-- any of the three tables lacks enabled, forced and active row security with exactly the `tenant_scope` policy carrying both predicates ("Database migration required").
+- any of the tenant tables lacks enabled, forced and active row security with exactly the `tenant_scope` policy carrying both predicates ("Database migration required").
 
-**Roles.** In Compose, `selfhost/postgres.sh` creates `app` (`LOGIN NOSUPERUSER NOBYPASSRLS`) and a non-login `cisokit_owner` that owns the DDL. `app` gets only `SELECT, INSERT, UPDATE, DELETE` on the three tables. For your own server or RDS, give the app role the same shape; `DATABASE_URL` must never point at an owner or admin role.
+**Roles.** In Compose, `selfhost/postgres.sh` creates `app` (`LOGIN NOSUPERUSER NOBYPASSRLS`) and a non-login `cisokit_owner` that owns the DDL. `app` gets only `SELECT, INSERT, UPDATE, DELETE` on the tenant tables. For your own server or RDS, give the app role the same shape; `DATABASE_URL` must never point at an owner or admin role.
 
 **Encryption binds rows too.** Record ciphertext is sealed with AES-256-GCM using additional data of tenant, kind, id and key version. A row copied into another tenant or kind fails to open.
 

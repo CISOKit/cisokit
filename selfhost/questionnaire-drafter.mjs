@@ -1,5 +1,8 @@
-/** Rank workspace records, draft factual references and export human-approved replies. */
-import { aiStatus, askAI, modelText } from "./ai-advisor.mjs";
+/**
+ * Draft from local records and export only human-approved replies.
+ * Optional model wording must preserve the original references and statuses.
+ */
+import { aiStatus, askAI } from "./ai-advisor.mjs";
 import { fileDeadlines } from "./coverage.mjs";
 import { formulaPrefix } from "./inventory-import.mjs";
 import { packs } from "./questionnaire-templates.mjs";
@@ -32,7 +35,7 @@ function rank(records, {terms, domain, alternatives}, links = new Set()) {
     .slice(0, 2).map(({row}) => row);
 }
 
-// At most six titles are quoted in a reply. Keep the result within the editor limit.
+// Bound quoted titles so the full reply fits the editor.
 const real = row => typeof row.id === "string" && row.id && typeof row.title === "string" &&
   row.title.trim() && row.title.length <= 2048 && !row.practice && row.source !== "replay" && !row.archived;
 const reference = ({id, title}) => ({id, title});
@@ -85,26 +88,17 @@ export function draftQuestions(questions, {controls = [], policies = [], evidenc
   });
 }
 
-export function modelUrl(env) {
-  try {
-    const url = new URL(env.QUESTIONNAIRE_LLM_URL?.trim());
-    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) return url;
-  } catch { /* Disabled or invalid configuration. */ }
-}
-
 // Redact by inclusion. Only public topic words and enumerated statuses can leave the workspace.
 const vocabulary = new Set(packs.flatMap(p => p.questions.flatMap(q => q.keywords.flatMap(phrase => phrase.split(" ")))));
 function redact(text) {
   // Drop the entire suffix after a credential marker, including quoted passphrases.
-  return text.toLowerCase().split(/authorization|password|passphrase|token|secret|key|bearer|credential|https?:\/\//, 1)[0]
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase()
+    .split(/authorization|password|passphrase|passcode|passwd|pwd|token|secret|key|bearer|credential|session|cookie|signature|https?:\/\//, 1)[0]
     .split(/\s+/).filter(word => vocabulary.has(word)).slice(0, 24).join(" ");
 }
 
 export function polishStatus(env) {
-  if (!env.QUESTIONNAIRE_LLM_URL?.trim()) return aiStatus(env);
-  const model = env.QUESTIONNAIRE_LLM_MODEL || "";
-  return {enabled:!!modelUrl(env), provider:"questionnaire", model:
-    /^[\w.:/-]{1,160}$/.test(model) && !(env.AI_API_KEY && model.includes(env.AI_API_KEY.trim())) ? model : null};
+  return aiStatus(env, true);
 }
 
 /**
@@ -112,7 +106,6 @@ export function polishStatus(env) {
  * Skip ineligible rows unchanged. On inference failure, rebuild the template locally.
  */
 export async function polishDraft(row, env, onAccepted = () => {}) {
-  const url = modelUrl(env);
   // Zero egress by default. Only the unapproved control summary is eligible.
   if (!polishStatus(env).enabled || row.edited || row.state !== "Drafted" || !row.controls.length || row.gap) return row.reply;
   const fallback = deterministicReply(row);
@@ -121,17 +114,7 @@ export async function polishDraft(row, env, onAccepted = () => {}) {
     const summary = row.controls.map(c => ({topic: redact(c.title), status: c.status}));
     const instruction = "Choose the clearest wording for each control in order. Return only sentences in one of these forms: The register shows {0} as Active. We record {0} as Active. The recorded status of {0} is Active. Keep the numbered placeholders {0}, {1} and use the exact supplied status instead of Active.";
     const facts = {question:redact(row.question), controls:summary};
-    const text = url ? await modelText(await fetch(url, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({
-        model: env.QUESTIONNAIRE_LLM_MODEL || undefined,
-        messages: [
-          {role:"system", content:instruction},
-          {role:"user", content: JSON.stringify(facts)},
-        ],
-      }),
-    })) : await askAI(env, instruction, facts);
+    const text = await askAI(env, instruction, facts, {polish:true});
     // Accept wording changes only. Restore private titles locally and preserve source facts.
     if (!text || text.length > 1500) return fallback;
     const sentences = text.split(/\s+(?=The |We )/);

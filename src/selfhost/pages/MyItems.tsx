@@ -1,3 +1,7 @@
+/**
+ * Scope the visible work queue to the signed-in account when possible.
+ * Saved views and explicit filters must retain access to the team queue.
+ */
 import { useState } from "react";
 import { loadViews } from "@/lib/saved-views";
 import { readTableState } from "@/lib/table-state";
@@ -26,7 +30,9 @@ const normalize = (value = "") => value.trim().replace(/\s+/g, " ").toLowerCase(
 export function itemScope(rows: OpenItem[], email = "", people: MyItemsProps["people"] = [],
   search = "", saved = false, choice?: Scope) {
   const identity = normalize(email);
-  const names = people.filter(p => identity && normalize(p.Email) === identity).map(p => normalize(p.title));
+  const others = new Set(people.filter(p => normalize(p.Email) !== identity).map(p => normalize(p.title)));
+  const names = people.filter(p => identity && normalize(p.Email) === identity)
+    .map(p => normalize(p.title)).filter(name => !others.has(name));
   const aliases = new Set([identity, ...names].filter(Boolean));
   const mine = rows.filter(row => aliases.has(normalize(row.Owner)));
   const { q, status, filters, ids, view } = readTableState(search);
@@ -53,7 +59,7 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
               : "Nothing is waiting. Failed tests, stale evidence, due reviews and open actions appear here."}
           </p>
         </div>
-        <div role="group" aria-label="Assignment scope" className="flex gap-2">
+        <div role="group" aria-label="Assignment scope" className="flex flex-wrap gap-2">
           <button className={scope === "mine" ? "btn-primary" : "btn-secondary"} disabled={!mine.length}
             aria-pressed={scope === "mine"} onClick={() => setChoice("mine")}>My items ({mine.length})</button>
           <button className={scope === "team" ? "btn-primary" : "btn-secondary"}
@@ -72,7 +78,6 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
           </ul>
         )}
       </Surface>
-      <OwnerDigestPanel lists={lists} today={today} href={href}/>
       <Surface as="section" aria-label="Open items" className="grid gap-3">
         <RecordTable<OpenItem> rows={items} label="Item" urlKey="my-items" exportName="my-open-items" savedViews
           status={item => item.reason}
@@ -89,6 +94,7 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
             ? <a href={item.href} className="text-xs font-semibold">Open playbook</a>
             : <StatusChip label={item.type}/>} />
       </Surface>
+      <OwnerDigestPanel lists={lists} today={today} href={href}/>
     </div>
   );
 }

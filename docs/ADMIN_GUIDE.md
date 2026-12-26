@@ -25,7 +25,7 @@ One rule shapes everything else: **the server decides access, the SPA only hides
 
 ### Before you start
 
-Follow [the three steps](../DEPLOY_WITH_CLAUDE.md): preflight, configure, bootstrap. On Windows:
+Follow [the deployment guide](../DEPLOY_WITH_CLAUDE.md): preflight, configure, bootstrap. On Windows:
 
 ```powershell
 ./scripts/preflight.ps1
@@ -51,7 +51,7 @@ Gotcha: the API refuses any non-GET request whose `Origin` header does not equal
 
 ### Walk through Setup
 
-Setup (`/setup`, admin only) has eight steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff and finish. The [Get started guide](guides/getting-started.md) walks each screen. A few things the server enforces that the screens only hint at:
+Setup (`/setup`, admin only) covers company details, sign-in, directory sync, storage and keys, optional cloud checks, the starter program and staff access. The [Get started guide](guides/getting-started.md) walks each screen. A few things the server enforces that the screens only hint at:
 
 - The company title is required and capped at 200 characters.
 - The provider you pick must equal the server's `SSO_PROVIDER` (or `local` when unset). The SPA cannot switch providers; only server configuration can.
@@ -236,7 +236,7 @@ Widgets adapt to the role. A list the role cannot read is left out, so its measu
 
 Other ways to shape daily work:
 
-- **My open items** (`/my-items`) gathers each person's failed tests, stale evidence, open actions, auditor requests and pending access decisions in one queue. With no saved view or URL filter, it matches your email and the name linked to it in People. Choose **All team items** for the full queue. This is also the fallback when no assignment matches.
+- **My open items** (`/my-items`) gathers each person's failed tests, stale evidence, open actions, auditor requests and pending access decisions in one queue. With no saved view or URL filter, it matches your email and an unambiguous name linked to it in People. Choose **All team items** for the full queue. This is also the fallback when no assignment matches.
 - **Search** (Ctrl+K or Command+K) covers staff records and guides. Auditors search only their assigned requests. Guests see guides only. Queries are capped at 100 characters and 60 searches per minute.
 - **Bulk edit** on Controls, Remediation, Access reviews and Evidence Mapping changes `Owner`, `Cadence days`, `Status`, `Decision` or `Due date` on up to 200 records at once. All records are locked first, so one missing id changes nothing.
 - `PUBLIC_GUIDES=false` hides signed-out guide links and guide search. `SAMPLE_WORKSPACE=off` on both web and api removes the synthetic sample tour.

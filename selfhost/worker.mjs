@@ -1,3 +1,7 @@
+/**
+ * Schedule collections and directory reconciliation without overlapping runs.
+ * The heartbeat tracks liveness independently of collector success.
+ */
 import { initialize, repository } from "./db.mjs";
 import { log } from "./crypto.mjs";
 import { writeFileSync } from "node:fs";
@@ -6,7 +10,8 @@ import { googleDirectoryReader } from "./idp-checks.mjs";
 import { reconcileGoogleSessions } from "./auth.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
-export async function runCollectionCycle(db, context, collectNow = collect, heartbeat = writeFileSync) {
+
+async function runCollectionCycle(db, context, collectNow, heartbeat) {
   try {
     const result = await collectNow(db, context);
     log("collection", console.info, { failing: result.failing, drift: result.drift });
@@ -14,7 +19,6 @@ export async function runCollectionCycle(db, context, collectNow = collect, hear
     // Collector exceptions may include provider credentials.
     log("failed", console.info, {source:"collection", error:"CollectionError"});
   }
-  // The heartbeat indicates worker liveness even during provider outages.
   heartbeat("/tmp/heartbeat", String(Date.now()));
 }
 
@@ -23,6 +27,10 @@ async function run() {
   const db = repository(ring);
   const context = collectorContext(ring);
   const readDirectory = googleDirectoryReader(process.env);
+  await workerLoop(db, context, readDirectory);
+}
+
+export async function workerLoop(db, context, readDirectory, {collectNow = collect, heartbeat = writeFileSync, pause = wait} = {}) {
   let nextPoll = 0;
   for (;;) {
     if (readDirectory && Date.now() >= nextPoll) {
@@ -33,8 +41,8 @@ async function run() {
         log("failed", console.info, {source:"directory"});
       }
     }
-    await runCollectionCycle(db, context);
-    await wait(60000);
+    await runCollectionCycle(db, context, collectNow, heartbeat);
+    await pause(60000);
   }
 }
 if (import.meta.main) run().catch(() => {
