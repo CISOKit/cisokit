@@ -28,6 +28,9 @@ export const gdpr = {
       ["Art. 15", "Right of access", "Give people a copy of their personal data on request.", "PRV-04"],
       ["Art. 16", "Right to rectification", "Correct inaccurate personal data on request.", "PRV-04"],
       ["Art. 17", "Right to erasure", "Erase personal data when there is no longer a reason to keep it.", "PRV-04 DAT-06"],
+      ["Art. 8", "Child consent checks", "Record applicable age thresholds and how parental authority was verified for online services.", "PRV-03"],
+      ["Art. 18", "Restricted processing", "Follow a restriction flag through scheduled jobs and confirm blocked uses stay paused.", "PRV-04 PRV-06"],
+      ["Art. 19", "Recipient updates", "Reconcile a corrected record with notices sent to prior recipients and explain any omissions.", "PRV-04 PRV-01"],
       ["Art. 20", "Right to data portability", "Provide personal data in a portable format on request.", "PRV-04 CLD-02"],
       ["Art. 21", "Right to object", "Stop processing when a person objects and no overriding reason applies.", "PRV-04"],
       ["Art. 22", "Automated decisions", "Protect people from significant decisions made only by automated means.", "AIG-04"],
@@ -45,6 +48,15 @@ export const gdpr = {
     ]],
     ["International transfers", [
       ["Art. 44-46", "Transfer safeguards", "Transfer personal data outside the EU only with an adequacy decision or approved safeguards.", "PRV-05"],
+    ]],
+    ["Accountability across organizations", [
+      ["Art. 26", "Joint decisions", "Document which controller handles notices and requests and how people can find the arrangement.", "PRV-07 SUP-02"],
+      ["Art. 27", "Local representation", "Record the appointment or rationale for an exemption and verify published contact details.", "PRV-07 GOV-06"],
+      ["Art. 29", "Processing instructions", "Match staff permissions and processing tasks to written controller instructions.", "ACC-07 PRV-01"],
+      ["Art. 31", "Regulator inquiries", "Track authority correspondence to assigned owners and dated responses.", "PRV-07 GOV-06"],
+      ["Art. 36", "Residual privacy risk", "Check whether unresolved high risk triggered consultation before launch.", "PRV-02 PRV-07"],
+      ["Art. 47", "Group transfer rules", "Match covered affiliates and transfer paths to the approved internal rules.", "PRV-05"],
+      ["Art. 49", "Exceptional transfers", "Record the specific exception and supporting circumstances for each exceptional transfer.", "PRV-05 GOV-06"],
     ]],
   ],
 };

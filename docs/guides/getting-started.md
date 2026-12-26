@@ -42,7 +42,7 @@ Treat Failed as a finding to investigate, Error as an incomplete check and Not r
 
 ## 6. Starter program
 
-Choose **Policy approvals required**. Two approvals need two different administrators. Leave **Add the Essentials set** checked to add 18 baseline controls mapped to 18 requirements and 10 draft policies. Configured integrations can add more controls. Assign owners and review the drafts before relying on them.
+Choose **Policy approvals required**. Two approvals need two different administrators. Leave **Add the Essentials set** checked to add 18 baseline controls mapped to 20 requirements and 10 draft policies. Configured integrations can add more controls. Assign owners and review the drafts before relying on them.
 
 For a rehearsal, select **Include a practice audit with Essentials**. Choose a synthetic written attestation or a sealed CSV. After setup, add a test auditor in Audit Manager. Follow [Run your first audit sample](first-audit-sample.md) to inspect the draw without sending an invite. Practice evidence stays out of ordinary draws and coverage.
 

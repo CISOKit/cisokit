@@ -255,8 +255,6 @@ const referencePrompt: Record<string, string> = {
 };
 const readyKey = "cisokit.workspace-ready";
 const readinessKey = "cisokit.readiness";
-/** Synthetic change in points over the last 30 days, shown only in the read-only sample workspace. */
-const sampleGains: Record<string, number> = { soc2: 6, "nist-csf": 4, iso27001: 9, pci: 3 };
 /** Last saved readiness reading in this browser, used for the Overview trend delta. Saves a new one when none is stored or the stored one is 30 days old. Cleared on sign out. */
 function readinessTrend(current: Record<string, number>) {
   try {
@@ -512,8 +510,8 @@ export function App() {
   const writable = admin || (role === "editor" && !adminKinds.includes(route));
   // Loaded framework packs drive the picker, the Controls framework filter and the Crosswalk views.
   const frameworkRoutes = ["overview", "controls", "control-crosswalk", "setup"];
-  const frameworkEnabled = staff && !sample && frameworkRoutes.includes(route);
-  const { state: frameworkData } = useFrameworkState(frameworkEnabled);
+  const frameworkEnabled = (staff || sample) && frameworkRoutes.includes(route);
+  const { state: frameworkData, error: frameworkError } = useFrameworkState(frameworkEnabled);
   const activePacks = formalFrameworks(frameworkData).length ? frameworkData?.loadedFrameworks : undefined;
   const frameworkNames = frameworksByControl(frameworkData);
   const controlFrameworks = (r: Row) => frameworkNames.get(r.id) ?? [];
@@ -992,13 +990,7 @@ export function App() {
   const trendRef = useRef<{ at: string; values: Record<string, number> } | null | undefined>(undefined);
   if (summary && route === "overview" && !sample && trendRef.current === undefined)
     trendRef.current = readinessTrend(Object.fromEntries(frameworkReadiness(summary.rows).map(f => [f.id, f.percent])));
-  // The sample workspace has no browser history, so it ships a synthetic reading from 30 days earlier.
-  const sampleTrend = sample && summary && route === "overview" ? {
-    at: new Date(Date.now() - 30 * 86400000).toISOString(),
-    values: Object.fromEntries(frameworkReadiness(summary.rows).map(f =>
-      [f.id, Math.max(0, f.percent - (sampleGains[f.id] ?? 0))])),
-  } : undefined;
-  const trend = sampleTrend ?? trendRef.current ?? undefined;
+  const trend = trendRef.current ?? undefined;
 
   /* ---------------------------------------------------------------- */
   /* Generic module records: one table template for every module.     */
@@ -1562,7 +1554,7 @@ export function App() {
                       <p className="muted">Two approvals require two different administrators. The operator counts once.</p>
                       <label>
                         <input type="checkbox" name="starter" defaultChecked /> Add the Essentials set:
-                        18 controls with test steps, mapped to 18 requirements, and 10 draft policies
+                        18 controls with test steps, mapped to 20 requirements, and 10 draft policies
                       </label>
                       {admin && !sample && <ManageFrameworks canLoad label="Pick frameworks to load" />}
                       <label><input type="checkbox" name="practice" /> Include a practice audit with Essentials. Add a test auditor in Audit Manager to draw a sample.</label>
@@ -1608,8 +1600,11 @@ export function App() {
                   </Surface>
                 )}
                 {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
-                {route === "overview" && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
-                {route === "overview" && (
+                {route === "overview" && !sample && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
+                {route === "overview" && sample && !activePacks && (
+                  <p role="status">{frameworkError ? "Sample framework data could not be loaded." : "Loading sample frameworks..."}</p>
+                )}
+                {route === "overview" && (!sample || activePacks) && (
                   <Overview loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
                     setupDone={!!config?.setup} summary={summary} lists={attention}
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
@@ -1617,7 +1612,7 @@ export function App() {
                 )}
                 {route === "my-items" && <MyItems lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
-                {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
+                {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
                 {route === "system" && (
                   <>
                     {admin && <><Surface><InstancePosture /></Surface><Surface><InstanceLogs /></Surface></>}
@@ -1654,8 +1649,8 @@ export function App() {
                   </>
                 )}
                 {route === "control-crosswalk" && writable && !sample && <Libraries admin={admin} state={frameworkData}/>}
-                {route === "control-crosswalk" && <FrameworkCrosswalk canLoad={admin} enabled={frameworkEnabled} />}
-                {route === "control-crosswalk" && <CoverageTable frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rows={summary?.rows || []}>
+                {route === "control-crosswalk" && <FrameworkCrosswalk canLoad={admin && !sample} enabled={frameworkEnabled} />}
+                {route === "control-crosswalk" && <CoverageTable frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rows={summary?.rows || []}>
                   <section aria-labelledby="control-links-title" className="grid gap-3 border-t border-border pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="grid gap-0.5">
@@ -1769,7 +1764,7 @@ export function App() {
                   </Surface>
                 )}
                 {route === "controls" && !sample && <AssignedRuns controls={rows} tests={references["control-tests"] || []} files={references["evidence-vault"] || []} writable={writable}/>}
-                {route === "controls" && <ControlsFrameworkBar canLoad={admin} enabled={frameworkEnabled} total={rows.length} />}
+                {route === "controls" && <ControlsFrameworkBar canLoad={admin && !sample} enabled={frameworkEnabled} total={rows.length} />}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
                   <Surface as="section" aria-label="Issued invitations">

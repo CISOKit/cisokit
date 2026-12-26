@@ -42,6 +42,12 @@ export const glba = {
     ["Incident response and notice", [
       ["314.4(h)", "Written incident response plan", "Keep a written plan for responding to and recovering from security events.", "OPS-01 RES-03"],
       ["314.4(j)", "Regulator notification", "Notify the regulator within 30 days of discovering an event affecting 500 or more consumers.", "INC-01"],
+      ["314.4(h)(1)", "Response goals", "Link plan objectives to outcomes observed in a recent exercise.", "OPS-01 RES-05"],
+      ["314.4(h)(2)", "Response workflow", "Trace a simulated event from intake through escalation and recovery.", "OPS-01"],
+      ["314.4(h)(3)", "Decision authority", "Check who can authorize containment and who acts when the lead is absent.", "GOV-04 OPS-01"],
+      ["314.4(h)(4)", "Communication routes", "Test internal call lists and external reporting channels during an exercise.", "INC-01 OPS-01"],
+      ["314.4(h)(5)", "Corrective work", "Link each incident cause to a tracked fix with a named owner.", "GOV-08 INC-02"],
+      ["314.4(h)(6)", "Event record", "Reconstruct the response sequence from tickets, logs and decision notes.", "INC-02 OPS-04"],
       ["314.4(h)(7)", "Post event review", "Review and revise the plan after each security event.", "INC-02"],
     ]],
   ],

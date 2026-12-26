@@ -1,6 +1,7 @@
 // Ported from Controls
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ClipboardCheck, FileUp, ListChecks } from "lucide-react";
+import type { LoadedFramework } from "../components/framework-state";
 import { frameworkExamples } from "../../../selfhost/coverage.mjs";
 import Surface from "@/components/primitives/Surface";
 import { formatDateTime, formatDay } from "@/lib/format";
@@ -45,7 +46,7 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
   const ids = new Set(linked("evidence-mapping").map(m=>m.Evidence));
   const files = (data["evidence-vault"]||[]).filter(f=>ids.has(f.id)||f.Control===control.id);
   const requirements = new Set(linked("control-crosswalk").map(m=>m.Requirement));
-  const examples = frameworkExamples.filter(e=>requirements.has(e.requirement));
+  const examples = frameworkCount !== undefined ? [] : frameworkExamples.filter(e=>requirements.has(e.requirement));
   const tests = (data["control-tests"]||[]).filter(t=>t.control===control.id).slice(0,10);
   const { playbook } = resolvePlaybook({ key: control.key, check: control.check, title: control.title,
     procedure: control["Test procedure"], requirements: [...requirements] });
@@ -143,7 +144,7 @@ export function linkedControl(href: string, origin = "http://localhost"): string
  * Hosts the Control Compliance Playbook drawer. Overview, Crosswalk and My open items
  * open it in place from any control link. Controls also opens it from a row click.
  */
-export function ControlPlaybookHost({ rowClicks = true, frameworkNames }: { rowClicks?: boolean; frameworkNames?: Map<string, string[]> }) {
+export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }: { packs?: LoadedFramework[]; rowClicks?: boolean; frameworkNames?: Map<string, string[]> }) {
   const [id, show, hide] = useDrawerParam("control");
   const [panel, setPanel] = useState<Panel>(null);
   const [role, setRole] = useState<string | null | undefined>(undefined);
@@ -243,6 +244,10 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames }: { rowC
       window.dispatchEvent(new CustomEvent(RECORDS_CHANGED_EVENT));
     }
   };
+  const frameworkLabels = packs && control ? packs.flatMap(pack => {
+    const count = pack.requirements.filter(r => r.controls.includes(control.id)).length;
+    return count ? [pack.shortName + " (" + count + " of " + pack.requirementCount + " mapped)"] : [];
+  }) : undefined;
   const requirements = control ? (records?.["control-crosswalk"] || []).filter(r => r.Control === control.id).map(r => r.Requirement) : [];
   return <>
     {rowClicks && <style>{"[data-record-list] tbody[data-record] > tr:first-child { cursor: pointer; }"}</style>}
@@ -252,7 +257,7 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames }: { rowC
       onChanged={() => { setDirty(true); setVersion(v => v + 1); }}
       data={{
         tests: records?.["control-tests"], evidence: records?.["evidence-vault"], mappings: records?.["evidence-mapping"],
-        policies: records?.policies, actions: records?.actions, requirements, frameworks: frameworkNames && control ? frameworkNames.get(control.id) ?? [] : frameworksFor(requirements),
+        policies: records?.policies, actions: records?.actions, requirements, frameworks: frameworkLabels ?? (frameworkNames && control ? frameworkNames.get(control.id) ?? [] : frameworksFor(requirements)),
       }}/>
   </>;
 }

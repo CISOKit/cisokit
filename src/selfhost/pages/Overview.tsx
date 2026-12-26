@@ -165,8 +165,13 @@ export function Overview(props: OverviewProps) {
   const link = (key: string, params: Record<string, string> = {}, hash?: string) => deepLink(href(key), params, hash);
   const crosswalk = href("control-crosswalk");
 
+  const totals = props.loadedFrameworks?.reduce((sum, f) => ({
+    Covered: sum.Covered + f.totals.Covered,
+    Partial: sum.Partial + f.totals.Partial,
+    Gap: sum.Gap + f.totals.Gap,
+  }), { Covered: 0, Partial: 0, Gap: 0 }) ?? summary?.totals;
   const kpis = overviewKpis({
-    controls: lists.controls, freshness: summary?.freshness, totals: summary?.totals,
+    controls: lists.controls, freshness: summary?.freshness, totals,
     actions: lists.actions, risks: lists.risks, today,
   }, link);
   const fixes = fixFirstItems({
@@ -200,7 +205,7 @@ export function Overview(props: OverviewProps) {
   const results = lists.controls ? controlResults(lists.controls) : null;
   const visitCounts: VisitCounts = {
     ...(results ? { passing: results.passed, failed: results.failed } : {}),
-    ...(summary ? { stale: summary.freshness.Stale ?? 0, covered: summary.totals.Covered ?? 0 } : {}),
+    ...(summary ? { stale: summary.freshness.Stale ?? 0, covered: totals?.Covered ?? 0 } : {}),
     ...(lists.actions ? { openActions: openActions(lists.actions, today).open } : {}),
     attention: attention.length,
   };
@@ -227,7 +232,7 @@ export function Overview(props: OverviewProps) {
   const widgets: Record<WidgetId, () => ReactNode> = {
     kpis: () => kpis.length > 0 && <KpiStrip kpis={kpis} />,
     readiness: () => props.loadedFrameworks
-      ? <LoadedFrameworkReadiness canLoad={admin} enabled={staff && !sample} crosswalk={crosswalk} />
+      ? <LoadedFrameworkReadiness canLoad={admin && !sample} enabled={staff || sample} crosswalk={crosswalk} />
       : summary && (
       <FrameworkReadiness rows={summary.rows} crosswalkLink={crosswalk} previous={trend?.values} since={trend?.at}
         hrefFor={(s) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title })}
@@ -254,8 +259,8 @@ export function Overview(props: OverviewProps) {
       <ReadinessChart title="Evidence freshness" counts={summary.freshness} href={href("evidence-vault")} action="Open Evidence Vault"
         hrefFor={(name) => link("evidence-vault", { freshness: name })} noun={["file", "files"]} />
     ),
-    coverage: () => summary && (
-      <ReadinessChart title="Requirement coverage" counts={summary.totals} href={crosswalk} action="Open Crosswalk"
+    coverage: () => totals && (
+      <ReadinessChart title="Requirement coverage" counts={totals} href={crosswalk} action="Open Crosswalk"
         hrefFor={(name) => link("control-crosswalk", { status: name })} noun={["requirement", "requirements"]} />
     ),
     checks: () => (

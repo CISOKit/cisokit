@@ -14,7 +14,7 @@ export const cmmc2 = {
   name: "Cybersecurity Maturity Model Certification 2.0 Level 2",
   shortName: "CMMC 2.0",
   version: "Level 2 (32 CFR Part 170)",
-  description: "The US Department of Defense certification for contractors that handle CUI. Level 2 covers 110 practices across 14 domains, with the 17 Level 1 practices marked.",
+  description: "Scope the systems that handle controlled unclassified information and review 110 practices in 14 domains. The codes distinguish the 17 practices shared with Level 1.",
   category: "Federal & Defense",
   recommended: false,
   groups: cuiFamilies.map(([abbr, name, rows]) => [

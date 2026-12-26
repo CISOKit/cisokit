@@ -38,7 +38,7 @@ export const iso42001 = {
       ["A.6.1.3", "Responsible design processes", "Define processes for responsible design and development.", "AIG-05 OPS-12"],
       ["A.6.2.2", "System requirements", "Document requirements for new AI systems or changes.", "AIG-07"],
       ["A.6.2.3", "Design and development records", "Record design and development choices.", "AIG-07"],
-      ["A.6.2.4", "Verification and validation", "Test and validate AI systems against their requirements.", "AIG-05"],
+      ["A.6.2.4", "Verification and validation", "Compare evaluation results by use case to release thresholds and document unresolved limitations.", "AIG-05 AIG-07"],
       ["A.6.2.5", "Deployment", "Plan deployment and confirm requirements are met before release.", "AIG-05 OPS-02"],
       ["A.6.2.6", "Operation and monitoring", "Monitor AI systems in operation and repair issues.", "AIG-08"],
       ["A.6.2.7", "Technical documentation", "Keep technical documentation for each AI system.", "AIG-07"],
@@ -64,7 +64,7 @@ export const iso42001 = {
     ]],
     ["A.10 Third-party and customer relationships", [
       ["A.10.2", "Allocating responsibilities", "Divide AI duties between the organization, suppliers and customers.", "CLD-01 AIG-09"],
-      ["A.10.3", "Suppliers", "Make sure AI suppliers meet the organization's approach.", "SUP-01 SUP-03"],
+      ["A.10.3", "Suppliers", "Verify that supplier model changes trigger reassessment of risks and contractual duties.", "SUP-01 SUP-03 AIG-02"],
       ["A.10.4", "Customers", "Consider customer needs and expectations for AI systems.", "AIG-06"],
     ]],
   ],

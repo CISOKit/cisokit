@@ -1,0 +1,5 @@
+/cisokit-setup text eol=lf
+/cisokit-doctor text eol=lf
+/cisokit-upgrade text eol=lf
+/cisokit-restore-drill text eol=lf
+/cisokit-export text eol=lf

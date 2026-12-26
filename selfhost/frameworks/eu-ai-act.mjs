@@ -46,5 +46,18 @@ export const euAiAct = {
       ["Art. 50(4)", "Disclose deepfakes", "Disclose deepfakes and AI generated public interest text.", "AIG-06"],
       ["Art. 53", "General purpose model duties", "Providers of general purpose models keep documentation and a copyright policy.", "AIG-07 GOV-06"],
     ]],
+    ["Model distribution and systemic risk", [
+      ["Art. 51", "Systemic risk screening", "Retain the compute estimate and any designation decision for each general-purpose model.", "AIG-01 AIG-02"],
+      ["Art. 52", "Designation notices", "Track threshold crossings to the provider assessment and regulator correspondence.", "AIG-01 GOV-11"],
+      ["Art. 54", "Provider representation", "Verify the mandate and contact details of the representative for applicable overseas providers.", "GOV-06 AIG-09"],
+      ["Art. 55", "Systemic risk response", "Review model evaluations, mitigation decisions and serious incident records together.", "AIG-05 AIG-08"],
+    ]],
+    ["Market participants", [
+      ["Art. 18", "Provider records", "Check that prior versions of technical files can be retrieved throughout the retention period.", "AIG-07 DAT-06"],
+      ["Art. 20", "Corrective interventions", "Trace a nonconforming release through withdrawal or correction and communication to users.", "AIG-08 GOV-08"],
+      ["Art. 23", "Importer review", "Inspect an incoming release for provider identification, documentation and conformity records.", "SUP-01 AIG-07"],
+      ["Art. 24", "Distributor review", "Sample a shipment and confirm the required markings and instructions reached the recipient.", "SUP-03 AIG-07"],
+      ["Art. 25", "Role changes", "Review modifications and rebranding decisions for a transfer of provider duties.", "AIG-09 SUP-02"],
+    ]],
   ],
 };

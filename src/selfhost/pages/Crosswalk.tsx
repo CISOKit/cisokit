@@ -124,7 +124,7 @@ export function OverlapBadge({ count }: { count: number }) {
 export function CoverageTable({ rows: initial, children, frameworkNames }: { frameworkNames?: Map<string, string[]>; rows: CoverageRow[]; children?: ReactNode }) {
   const [updated, setUpdated] = useState<CoverageRow[]>();
   const rows = updated ?? initial;
-  const examples = frameworkRows(rows);
+  const examples = frameworkNames ? [] : frameworkRows(rows);
   const libraries = [...new Set(examples.map(row => row.library))];
   const [requirement, show, close] = useDrawerParam("requirement");
   const open = rows.find(r => r.requirement === requirement);
@@ -183,7 +183,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
     <Surface className="grid gap-3" data-crosswalk="">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid max-w-3xl gap-1">
-          <h2 className="!m-0">Map once, satisfy many</h2>
+          <h2 className="!m-0">{frameworkNames ? "CISOKit baseline" : "Map once, satisfy many"}</h2>
           <p className="!m-0 text-sm text-muted-foreground">
             A requirement is covered when at least one linked control passed its last test and has fresh evidence. One
             control counts for every requirement it is linked to. Select a row for its mapped requirements and evidence.
@@ -203,12 +203,12 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
           No controls are linked yet, so each requirement shows as not started rather than failing.
         </p>
       )}
-      <label className="max-w-sm">Framework
+      {!frameworkNames && <label className="max-w-sm">Framework
         <select aria-label="Crosswalk view" value={library} onChange={e => change("framework", e.target.value)}>
           <option value="">CISOKit baseline</option>
           {libraries.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
-      </label>
+      </label>}
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex-1">Search crosswalk<input type="search" value={view.q} placeholder="Requirement, reference or control"
           onChange={e => change("q", e.target.value)}/></label>

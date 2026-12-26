@@ -21,20 +21,22 @@ export const requirementCatalog = [
   { id: "REQ-16", title: "Key management", domain: "Data", text: "Encryption keys are protected, rotated and can be destroyed on request." },
   { id: "REQ-17", title: "Secure configuration", domain: "Operations", text: "Cloud and system settings follow an approved secure baseline." },
   { id: "REQ-18", title: "Business continuity", domain: "Resilience", text: "Critical services have a tested plan to keep running or recover." },
+  { id: "REQ-19", title: "Storage access boundaries", domain: "Data", text: "Evidence stores block anonymous reads and public sharing through bucket policies and access lists." },
+  { id: "REQ-20", title: "Version retention", domain: "Resilience", text: "Evidence stores retain earlier object versions so an operator can undo an accidental overwrite." },
 ];
 export const requirementTitles = requirementCatalog.map((r) => r.title);
 
 // Essentials starter set. `check` names the collector check that tests the control automatically.
 export const starterControls = [
-  { key: "CTL-ACC-01", title: "Approve access requests", requirements: ["Access approval"], cadenceDays: 90, procedure: "Pick five recent grants and confirm each has a recorded owner approval." },
-  { key: "CTL-ACC-02", title: "Remove access at departure", requirements: ["Access removal"], cadenceDays: 30, check: "directory-deactivated", procedure: "Compare people marked as left with active directory accounts. Expect none." },
+  { key: "CTL-ACC-01", title: "Approve access requests", requirements: ["Access approval"], cadenceDays: 90, procedure: "Sample five grants. Compare the owner decision with the role assigned and confirm approval preceded provisioning." },
+  { key: "CTL-ACC-02", title: "Remove access at departure", requirements: ["Access removal"], cadenceDays: 30, check: "directory-deactivated", procedure: "Match the departure roster to disabled accounts and investigate sessions that survived the cutoff." },
   { key: "CTL-ACC-03", title: "Review access each quarter", requirements: ["Periodic access review", "Access approval"], cadenceDays: 90, check: "access-review-current", procedure: "Confirm every access review entry from the last campaign has a decision." },
   { key: "CTL-ACC-04", title: "Protect administrator accounts", requirements: ["Privileged access"], cadenceDays: 90, procedure: "Confirm administrator and root accounts use multi-factor sign-in." },
   { key: "CTL-DAT-01", title: "Encrypt stored evidence", requirements: ["Data protection", "Key management"], cadenceDays: 1, check: "instance-sealed", procedure: "Seal and open a canary object with the current data key." },
   { key: "CTL-DAT-02", title: "Rotate encryption keys", requirements: ["Key management"], cadenceDays: 365, check: "key-rotation", procedure: "Confirm automatic rotation is on for customer keys and the data key age is under one year." },
-  { key: "CTL-DAT-03", title: "Block public storage", requirements: ["Data protection", "Secure configuration"], cadenceDays: 1, check: "storage-private", procedure: "Confirm every public access block setting is on for the evidence bucket." },
+  { key: "CTL-DAT-03", title: "Block public storage", requirements: ["Data protection", "Secure configuration", "Storage access boundaries"], cadenceDays: 1, check: "storage-private", procedure: "Confirm every public access block setting is on for the evidence bucket." },
   { key: "CTL-RES-01", title: "Test a restore", requirements: ["Recovery testing", "Business continuity"], cadenceDays: 30, check: "export-recent", procedure: "Restore the latest encrypted export into an isolated instance and open one evidence file." },
-  { key: "CTL-RES-02", title: "Keep storage versioned", requirements: ["Recovery testing"], cadenceDays: 1, check: "storage-versioned", procedure: "Confirm object versioning is enabled on the evidence bucket." },
+  { key: "CTL-RES-02", title: "Keep storage versioned", requirements: ["Recovery testing", "Version retention"], cadenceDays: 1, check: "storage-versioned", procedure: "Confirm object versioning is enabled on the evidence bucket." },
   { key: "CTL-SUP-01", title: "Review suppliers before use", requirements: ["Supplier review"], cadenceDays: 365, check: "vendors-reviewed", procedure: "Confirm each active supplier has a reviewed questionnaire and a decision." },
   { key: "CTL-OPS-01", title: "Respond to incidents", requirements: ["Incident response"], cadenceDays: 365, procedure: "Run a tabletop exercise and record actions in Remediation." },
   { key: "CTL-OPS-02", title: "Review production changes", requirements: ["Change review"], cadenceDays: 90, procedure: "Sample changes from the period and confirm each had an approval." },

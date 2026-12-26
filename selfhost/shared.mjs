@@ -1,6 +1,7 @@
 // Edition adapters supply persistence, identity and provider connections.
 export const sharedCore = [
   "selfhost/sample-seed.mjs",
+  "selfhost/framework-state.mjs",
   "selfhost/catalog.mjs",
   "selfhost/frameworks/index.mjs",
   "selfhost/frameworks/essentials.mjs",
