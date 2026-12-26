@@ -26,6 +26,8 @@ It is also honest about its limits. Risk scoring is illustrative, and framework 
 
 ## What you actually get
 
+**Third-party / vendor risk management (TPRM) is built in.** Vendor risk is a core part of a compliance program, so the free Self-Hosted edition ships it at **Vendor risk** (`/vendors`): a vendor inventory, risk tiers, review dates, CSV questionnaire rounds, evidence links, reviewer comments and approval decisions. External supplier portal logins and automated vendor reminders are part of CISOKit Cloud.
+
 Start in the **Framework Picker**: search for SOC 2 and ISO 27001, load them, then open the **unified crosswalk** or filter it down to one framework. Live **Satisfies N frameworks** badges show where a single control does double duty, so you do the work once instead of once per framework.
 
 When you sit down to do the work, the guidance is right there. For an access review, the built-in **evidence playbook** tells you which approvals to keep. **Auditor prompts** help you rehearse the questions you will actually get, like "How did you confirm that departed staff lost access?"
@@ -65,6 +67,14 @@ Risks are scored as likelihood times impact on five levels (1 to 25), with inher
 Two server rules keep the register honest. A new or changed Mitigate treatment creates a linked remediation action, so the plan never lives only in a text field. An Accept response needs an owner, treatment, review date and administrator approval bound to that record revision. The scoring is labeled illustrative on purpose: production calibration and quantified loss scoring are not in this package.
 
 ![Risk drawer with inherent 16 High, residual 6 Medium and a linked POAM action](docs/screenshots/risk-heatmap-drilldown.png)
+
+### Third-party / vendor risk management (TPRM)
+
+Open **Vendor risk** to keep a vendor inventory with an owner, contact email, risk tier (Low, Medium, High or Critical) and review date for each supplier. A past review date marks the vendor **Review overdue**, and the default review interval follows the tier: 180 days for Critical, 365 for High or Medium and 730 for Low.
+
+Select **Start questionnaire**, download the questionnaire as a CSV and share it with the supplier through a channel you approve. Import the returned Question and Answer CSV, check the imported and unmatched counts, and link evidence from the Evidence Vault to each answer. Record a reviewer comment on any answer that needs follow up, accept each answer once you have reviewed it, and record the vendor's approval decision. **Start another round** keeps earlier rounds, so you can compare this year's answers with last year's at renewal.
+
+External supplier portal logins, where a supplier signs in to answer directly, and automated vendor reminders are part of CISOKit Cloud. See [Vendors and risks](docs/guides/vendors-and-risks.md) for the full walkthrough.
 
 ### Trust Center, access logs and the owner digest
 
@@ -279,7 +289,7 @@ Both editions share the same core readiness and evidence workflows. The shared m
 | Area | Free Self-Hosted | Cloud Member |
 | --- | --- | --- |
 | Who runs it | You, on your laptop, servers or AWS account | Operated as a hosted service |
-| Readiness and evidence workflows | Shared core: controls, crosswalk coverage, evidence, policies, risks, vendors, audits and sampling, Trust Center | The same shared modules, adopted in staged rollouts |
+| Readiness and evidence workflows | Shared core: controls, crosswalk coverage, evidence, policies, risks, third-party / vendor risk management (TPRM), audits and sampling, Trust Center | The same shared modules, adopted in staged rollouts |
 | Risk scoring | Illustrative likelihood times impact on five levels | Production calibration and quantified loss scoring (Cloud only) |
 | Backups and restore | You schedule copies and rehearse recovery | Confirm retention, recovery points and restore ownership |
 | Upgrades | You review the lockfile, test and schedule maintenance | Confirm maintenance windows and rollback handling |
