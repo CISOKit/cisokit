@@ -17,7 +17,9 @@ export function versionsFor(file, history) {
   const objects = new Map();
   for (const row of [file,...history.filter(h=>h.kind==="evidence-vault" && h.previous?.id===file.id).map(h=>h.previous)]) {
     if (row.object && !objects.has(row.object)) objects.set(row.object, {
-      Evidence:file.id, Object:row.object, Uploaded:row.uploadedAt || row.updated, Digest:row.digest || null, Form:row.form || "file"
+      Evidence:file.id, Object:row.object, Digest:row.digest || null, Form:row.form || "file",
+      // A metadata revision becomes available at revision time but keeps the original freshness clock.
+      Uploaded:Date.parse(row.versionedAt) > Date.parse(row.uploadedAt) ? row.versionedAt : row.uploadedAt || row.updated
     });
   }
   return [...objects.values()].sort((a,b)=>Date.parse(a.Uploaded)-Date.parse(b.Uploaded))

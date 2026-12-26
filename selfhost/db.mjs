@@ -246,14 +246,17 @@ export function repository(ring, txFor = tx) {
         data: JSON.parse(open(keys.get(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext)),
       }));
     },
+    async removeRecord(kind, id) {
+      await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind=$2 AND id=$3", [tenant, kind, id]));
+    },
     // Use inside transaction() so a decision and any resulting grant commit together.
-    async lockRecord(kind, id) {
+    async lockRecord(kind, id, includeUpdated = false) {
       const { rows: [r] } = await txFor(c => c.query(
-        "SELECT version,ciphertext FROM records WHERE tenant=$1 AND kind=$2 AND id=$3 FOR UPDATE",
+        "SELECT version,ciphertext,updated FROM records WHERE tenant=$1 AND kind=$2 AND id=$3 FOR UPDATE",
         [tenant, kind, id],
       ));
       if (!r) return null;
-      return { ...JSON.parse(open(keys.get(r.version), [tenant, kind, id, r.version], r.ciphertext)), id };
+      return { ...JSON.parse(open(keys.get(r.version), [tenant, kind, id, r.version], r.ciphertext)), id, ...(includeUpdated && {updated:r.updated}) };
     },
     async list(kind, lookup = null) {
       const { rows } = await txFor((c) =>

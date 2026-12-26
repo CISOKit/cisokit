@@ -20,7 +20,7 @@ In this exercise, record a failed result and preserve all five rows. Keep a refe
 
 ## Map evidence once
 
-1. In **Evidence Vault**, select **Browse files** or drop one file up to 4 MB. Check **Title**, **Owner**, **Control** and **Description**. Include the review period, source and exceptions. Select **Save record**.
+1. In **Evidence Vault**, select **Browse files** or drop files, up to 4 MB each. For one file, review the title, owner, control and description, then select **Save record**. For several files, optionally set a batch owner and control, then select **Upload queued files**. Each filename becomes a title. Check the result beside each file. A failed file does not stop the others.
 2. For a second control, open **Evidence Mapping**, choose **Evidence** and **Control**, and write a **Rationale**. Save the link. The second reviewer should know exactly which page, worksheet or rows to inspect.
 3. In **Control Crosswalk**, connect each control to its **Requirement**. Explain why the procedure addresses that outcome. Return to **Overview** to inspect coverage and freshness.
 
@@ -48,6 +48,12 @@ Open Control details to inspect the last ten automated results and linked files.
 
 If the business needs a temporary exception, an administrator can enter **Reason** and **Expires**, then select **Approve exception**. Include the affected system, interim check and who will reassess it. An active exception gives partial coverage for an unmet requirement. It never turns a failed test into a pass.
 
-To replace a file, edit the Evidence Vault record and attach the replacement. Open File versions to compare upload dates and digests. Editing the description alone keeps the current version.
+## Maintain the vault
+
+Select **Edit** to change the title, description, owner, tags, primary control or additional controls. Set **Cadence days** to require an earlier refresh. The earliest applicable deadline wins. Use **Upload new version** to replace an attachment. Open **File versions** to compare dates and digests.
+
+An accepted item or one locked by a closed audit keeps its sealed history. Editing it creates a new version. Editing file metadata alone does not restart the freshness clock.
+
+Use **Delete** on one row or filter the list and select the visible rows. Confirm **Reassign owner**, **Link to control** or **Delete** and check the counts. These actions skip locked items. Deleting a draft removes it and its links from the vault. Encrypted history and audit records remain.
 
 For G02, find out how the operator bypassed the approval sequence. After the workflow changes, retest a new set of grants and keep the failed sample alongside the retest. If an auditor asks for the original period, show both dates. A later pass helps establish recovery while the earlier failure remains part of the period record.

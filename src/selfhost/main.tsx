@@ -1845,7 +1845,7 @@ export function App() {
                 {route === "evidence-vault" && (
                   <EvidenceVault rows={rows} controls={references.Control || []} versions={references["evidence-versions"] || []}
                     audits={references.audits || []} crosswalk={references["control-crosswalk"] || []}
-                    mappings={references["evidence-mapping"] || []} onSave={writable ? data => saveRecord(route, data) : undefined}
+                    mappings={references["evidence-mapping"] || []} writable={writable}
                     createOpen={creating} onCreateOpenChange={setCreating} />
                 )}
                 {route === "trust-requests" && admin && <a href="/trust#signed-documents">Review signed NDA documents</a>}

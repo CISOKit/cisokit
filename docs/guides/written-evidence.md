@@ -49,7 +49,9 @@ Changing the title, Owner, Description or Control on a confirmed statement creat
 
 Suppose version 1 said 12 accounts and the reviewer later discovers a filtered row. Preserve the original export. Reconcile the extra account, explain the correction in the description and seal the revised statement. Check the new version and advise the audit lead which conclusion changed. A request already drawn against version 1 retains version 1.
 
-Uploading a report on the same record replaces the current statement with a file. If both need to be independently selectable, save the report as a separate vault record and link both to the control. Recheck the population with the auditor because two records for one review can give that review two chances of selection.
+Uploading a report on the same record replaces the current statement with a file. For locked statements, **Edit** and **Upload new version** preserve the sealed original. Bulk changes and deletion skip locked statements. Reassigning an unlocked statement seals the revised owner with the text.
+
+If both the report and statement need to be independently selectable, save the report as a separate vault record and link both to the control. Recheck the population with the auditor because two records for one review can give that review two chances of selection.
 
 A mapping receipt records a missing attachment. It omits the internal description and cannot stand in for a sealed observation. See [Run your first audit sample](first-audit-sample.md) for the two draw modes and pack verification.
 

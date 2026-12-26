@@ -9,6 +9,7 @@ import type { StatusTone } from "@/design/tailwind-tokens";
 import { controlGaps, type ControlGap, type ControlHealth, type Row } from "@/lib/control-gaps";
 import { effortLabels } from "@/lib/control-playbooks/catalog";
 import { resolvePlaybook } from "@/lib/control-playbooks/resolver";
+import { checkFile, encodeFile } from "@/lib/evidence-upload";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { ManualTestForm, ui, type ManualTestBody, type RecordedTest } from "./ManualTestForm";
 
@@ -19,7 +20,7 @@ export interface TimelineEvidence { evidence: string; title: string; version?: n
 export interface TimelineData { tests: TimelineTest[]; evidence: TimelineEvidence[] }
 
 export interface GapTaskBody { title: string; Owner: string; "Due date": string; control: string }
-export interface EvidenceBody { title: string; Owner: string; Description: string; Control: string; file?: string; form?: "attestation" }
+export interface EvidenceBody { title: string; Owner: string; Description: string; Control: string; file?: string; filename?: string; form?: "attestation" }
 
 /** Server calls the drawer makes. Injected so the component stays testable and route agnostic. */
 export interface PlaybookClient {
@@ -113,14 +114,6 @@ function Fact({ label, value, muted }: { label: string; value: ReactNode; muted?
   </div>;
 }
 
-function readFile(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
 
 /* -------------------------------------------------------------------------- */
 /* Drawer                                                                     */
@@ -482,14 +475,14 @@ function EvidenceForm({ control, reviewer, hint, submit, onSaved, onCancel, onEr
     const description = str(form.get("Description")).trim();
     if (!name) return setProblem("Add a title.");
     if (mode === "file" && !file) return setProblem("Choose a file to seal.");
-    if (mode === "file" && file && (!file.size || file.size > 4000000)) return setProblem("Choose a nonempty file up to 4 MB.");
+    if (mode === "file" && file && checkFile(file)) return setProblem(checkFile(file));
     if (mode === "attestation" && !description) return setProblem("Write the attestation so an auditor can read it.");
     setProblem("");
     setBusy(true);
     try {
       await submit({
         title: name, Owner: str(control.Owner) || reviewer || "", Description: description, Control: str(control.id),
-        ...(mode === "file" && file ? { file: await readFile(file) } : { form: "attestation" as const }),
+        ...(mode === "file" && file ? { file: await encodeFile(file), filename:file.name } : { form: "attestation" as const }),
       });
       onSaved(name);
     } catch {
