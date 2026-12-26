@@ -225,7 +225,7 @@ export async function createApi(mailDeps = {}) {
     const test = req.query.test === "1";
     if (test) {
       const current = await db.recall("session", req.cookies.sid);
-      if (!current || current.invite || (!current.local &&
+      if (!current || current.invite || (current.local && !localEnabled()) || (!current.local &&
           await roleFor(env, db, current.email, current.groups) !== "admin")) return res.sendStatus(403);
     }
     const auth = await adapter(env);
@@ -284,13 +284,26 @@ export async function createApi(mailDeps = {}) {
     next();
   });
   const localEnabled = () => env.LOCAL_PASSWORD_LOGIN !== "off" && /^s1:[a-f0-9]{32}:[a-f0-9]{64}$/.test(env.ADMIN_HASH);
-  const resetEnabled = () => localEnabled() && mailbox(env.LOCAL_OPERATOR_EMAIL) && isMailConfigured(env);
+  const linkOriginReady = () => {
+    try {
+      const url = new URL(env.PUBLIC_ORIGIN);
+      return env.PUBLIC_ORIGIN === origin && url.origin === origin && (url.protocol === "https:" ||
+        (url.protocol === "http:" && ["127.0.0.1","localhost","[::1]"].includes(url.hostname)));
+    } catch { return false; }
+  };
+  const resetEnabled = () => localEnabled() && mailbox(env.LOCAL_OPERATOR_EMAIL) && isMailConfigured(env) && linkOriginReady();
+  const resetScope = () => digest(JSON.stringify([origin,env.LOCAL_OPERATOR_EMAIL.toLowerCase(),env.ADMIN_HASH])).toString("hex");
   const operatorHash = async store => {
     const [override] = await store.list("operator-credential");
     return override ? override.hash : env.ADMIN_HASH;
   };
-  const notify = (template,to,link,detail) => sendMail(notification(template,to,link,detail),
-    {...mailDeps,env,store:db,actor:template === "password-reset" ? "System" : "Admin"});
+  const notify = async (template,to,link,detail) => {
+    try {
+      if (!isMailConfigured(env) || !linkOriginReady()) return {attempted:false,sent:false,outcome:"skipped"};
+      return await sendMail(notification(template,to,link,detail),
+        {...mailDeps,env,store:db,actor:template === "password-reset" ? "System" : "Admin"});
+    } catch { return {attempted:false,sent:false,outcome:"failed"}; }
+  };
   const resetLimits = action => [
     rateLimit({windowMs:600000,limit:5}),
     async (_req,res,next) => await db.reserveReset(action) ? next() : res.sendStatus(429)
@@ -304,7 +317,7 @@ export async function createApi(mailDeps = {}) {
       const token = randomBytes(32).toString("hex");
       await db.transaction(async store => {
         await store.lockOperator();
-        await store.replaceReset(digest(token).toString("hex"));
+        await store.replaceReset(digest(token).toString("hex"),resetScope());
       });
       await notify("password-reset",env.LOCAL_OPERATOR_EMAIL,origin+"/reset-password#"+token);
     } catch { log("failed"); }
@@ -315,7 +328,7 @@ export async function createApi(mailDeps = {}) {
         typeof newPassword !== "string" || newPassword.length < 24 || newPassword.length > 512) return res.sendStatus(400);
     const changed = await db.transaction(async store => {
       await store.lockOperator();
-      if (!await store.consumeReset(digest(token).toString("hex"))) return false;
+      if (!await store.consumeReset(digest(token).toString("hex"),resetScope())) return false;
       await store.put("operator-credential",{hash:await encode(newPassword)},singleton);
       await store.purgeSessions(null);
       return true;
@@ -329,7 +342,7 @@ export async function createApi(mailDeps = {}) {
     const hash = localEnabled() && await operatorHash(db);
     const signedIn = hash && await verify(password,hash) && await db.transaction(async store => {
       await store.lockOperator();
-      if (!localEnabled() || hash !== await operatorHash(store)) return false;
+      if (!localEnabled() || !equal(hash,await operatorHash(store))) return false;
       await session(store,res,{local:true});
       return true;
     });
@@ -433,7 +446,7 @@ export async function createApi(mailDeps = {}) {
       let role = null,
         email = user.email,
         nda = false;
-      if (user.local) role = "admin";
+      if (user.local) role = localEnabled() ? "admin" : null;
       else if (user.invite) {
         const scoped = await inviteRole(db, user.invite);
         if (scoped) {
@@ -462,7 +475,8 @@ export async function createApi(mailDeps = {}) {
       sampleWorkspace: Boolean(sample),
       passwordReset: resetEnabled(),
       localLogin: localEnabled(),
-      emailConfigured: admin ? isMailConfigured(env) : undefined,
+      emailConfigured: admin ? isMailConfigured(env) && linkOriginReady() : undefined,
+      operatorMailbox: admin ? mailbox(env.LOCAL_OPERATOR_EMAIL) : undefined,
       tourOnly: Boolean(sample && !env.ADMIN_HASH && (!env.SSO_PROVIDER || env.SSO_PROVIDER === "local")),
       publicGuides: env.PUBLIC_GUIDES !== "false",
       missing: admin ? checkConfig(env).missing : undefined,
@@ -488,10 +502,14 @@ export async function createApi(mailDeps = {}) {
   });
   app.use((req, res, next) => (req.user ? next() : res.sendStatus(401)));
   const adminOnly = (req, res, next) => (can(req.user.role, "admin") ? next() : res.sendStatus(403));
-  app.get("/api/email/status", adminOnly, (req, res) => res.json(mailStatus(env)));
+  app.get("/api/email/status", adminOnly, (req, res) => {
+    const status = mailStatus(env);
+    if (status.provider && !linkOriginReady()) status.missing.push("PUBLIC_ORIGIN");
+    res.json({...status,configured:!status.missing.length});
+  });
   app.post("/api/email/test", adminOnly, rateLimit({windowMs:600000,limit:5}), async (req, res) => {
     const outcome = await notify("test",req.body?.to ?? req.body?.email ?? env.LOCAL_OPERATOR_EMAIL);
-    res.json({configured:isMailConfigured(env),...outcome});
+    res.json({configured:isMailConfigured(env) && linkOriginReady(),...outcome});
   });
   app.post('/api/client-errors', rateLimit({ windowMs: 60000, limit: 10 }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -1300,7 +1318,7 @@ export async function createApi(mailDeps = {}) {
     res.json(result);
   });
   app.post("/api/access/nudge", adminOnly, rateLimit({windowMs:600000,limit:5}), async (req, res) => {
-    if (!isMailConfigured(env)) return res.json({configured:false});
+    if (!isMailConfigured(env) || !linkOriginReady()) return res.json({configured:false});
     const pending = (await db.list("access")).filter(row => row.Reviewer && (!row.Decision || row.Decision === "Pending"));
     res.json({email:await emailOwners(db,pending.map(row=>({owner:row.Reviewer})),notify,"access",origin+"/access")});
   });
@@ -1816,6 +1834,7 @@ export async function createApi(mailDeps = {}) {
     if (kind==="evidence-vault") return res.json({id,form:data.form,digest:data.digest});
     res.json({ id });
   });
+  app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
   mountReviews(app, {db, actorOf, evidenceLocked, returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;

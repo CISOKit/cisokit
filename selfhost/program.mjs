@@ -145,7 +145,8 @@ export async function emailOwners(db,items,notify,template,link) {
       const match = (mailbox(owner) ? addresses : names).get(owner);
       const recipient = match === undefined ? item.owner : match?.Email;
       if (typeof item.owner !== "string" || /\p{Cc}/u.test(item.owner) || !mailbox(recipient) ||
-          /^(left|inactive|departed)$/i.test(normalize(match?.Status))) {
+          (match && addresses.get(normalize(recipient)) !== match) ||
+          /^(left|inactive|departed|disabled|terminated)$/i.test(normalize(match?.Status))) {
         counts.unresolved++;
         continue;
       }
@@ -176,7 +177,8 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notif
     res.json(reminders(await load()));
   });
   app.post("/api/reminders/send", adminOnly, async (req,res) => {
-    if (req.body?.sendEmail === true && isMailConfigured(env)) {
+    if (Object.hasOwn(req.body ?? {},"sendEmail")) {
+      if (req.body.sendEmail !== true || !isMailConfigured(env)) return res.json({sent:false,configured:false});
       const data = await load(["evidence-vault","evidence-mapping"]);
       const items = reminders(data).filter(row=>row.state === "overdue");
       for (const file of fileDeadlines(data["evidence-vault"],data.controls,data["evidence-mapping"])) {

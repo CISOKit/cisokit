@@ -87,7 +87,7 @@ In **Vendor risk**, administrators and editors can open **Security Questionnaire
 
 The Trust Center publishes the statements you choose with a public request form. An exact email or administrator-approved domain rule marks a request Preapproved, while a company name rule only flags it for review, and the form never returns a link. An administrator approves with a 30 or 90 day term and a statement list. The guest accepts a click-through confidentiality agreement before reading, every view and download lands in the access log, and revoking the invite or rule ends access on the next request. An optional CRM lookup sends only the requester's email domain.
 
-Internally, **My open items** gathers open actions, failed tests, stale evidence, auditor requests and due reviews into one queue, and the **Weekly Owner Digest** groups it per owner as CSV, summary or print. CISOKit does not email it, so there is no mail relay to configure or leak through.
+Internally, **My open items** gathers open actions, failed tests, stale evidence, auditor requests and due reviews into one queue, and the **Weekly Owner Digest** groups it per owner as CSV, summary or print. The digest is a manual export. Administrators can separately [configure outbound email](docs/EMAIL_SETUP.md) for overdue reminders, invitations and local operator recovery.
 
 ![My open items with the Weekly Owner Digest grouped by owner](docs/screenshots/trust-center-owner-digest.png)
 

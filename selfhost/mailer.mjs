@@ -1,8 +1,3 @@
-/**
- * Only explicitly configured transports may cross the network boundary.
- * Mailbox headers are untrusted. Transport details stay inside this module.
- * Callers receive delivery metadata even when the audit store fails.
- */
 import net from "node:net";
 import tls from "node:tls";
 import { createHash, createHmac, randomUUID } from "node:crypto";
@@ -18,7 +13,7 @@ export function mailbox(value) {
 export function mailConfig(e = process.env) {
   const provider = ["smtp","ses","microsoft-graph"].includes(e.EMAIL_PROVIDER) ? e.EMAIL_PROVIDER : null;
   const missing = [];
-  const need = (key, ok = e[key]?.trim()) => { if (!ok) missing.push(key); };
+  const need = (key, ok = e[key]?.trim()) => { if (!ok || control.test(e[key] || "")) missing.push(key); };
   need("EMAIL_PROVIDER",provider);
   need("EMAIL_FROM",mailbox(e.EMAIL_FROM));
   if (e.EMAIL_REPLY_TO) need("EMAIL_REPLY_TO",mailbox(e.EMAIL_REPLY_TO));
@@ -37,6 +32,9 @@ export function mailConfig(e = process.env) {
     need("AWS_SES_REGION",/^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/.test(region));
     if (e.AWS_ACCESS_KEY_ID || e.AWS_SECRET_ACCESS_KEY || e.AWS_SESSION_TOKEN) {
       need("AWS_ACCESS_KEY_ID"); need("AWS_SECRET_ACCESS_KEY");
+      if (e.AWS_SESSION_TOKEN) need("AWS_SESSION_TOKEN");
+    } else if (containerURL(e) === null) {
+      missing.push(e.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI ? "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" : "AWS_CONTAINER_CREDENTIALS_FULL_URI");
     }
   }
   return {provider, configured:!missing.length, missing, fromDomain:mailbox(e.EMAIL_FROM) ? e.EMAIL_FROM.split("@")[1] : null,
@@ -72,30 +70,44 @@ export function mime({to,subject,text,html}, e) {
       ...part("plain",text),"--"+boundary,...part("html",html),"--"+boundary+"--"] : part("plain",text))].join("\r\n");
 }
 
-async function smtp(m, e, config, deps, signal) {
+async function smtp(m, e, config, deps, signal, accepted) {
   const options = {host:e.SMTP_HOST,port:config.port,servername:e.SMTP_HOST,rejectUnauthorized:true};
   const connect = deps.smtpConnect || ((opts,secure) => secure ? tls.connect(opts) : net.connect(opts));
-  let socket, buffer = "", pending;
-  const fail = () => pending?.reject(Error("SMTP unavailable"));
-  const read = chunk => {
-    buffer += chunk.toString();
-    if (buffer.length > 65536 || !pending) return fail();
-    const lines = buffer.split("\r\n");
-    if (lines.at(-1) !== "" || /^\d{3}-/.test(lines.at(-2))) return;
-    const code = Number(buffer.slice(0,3));
-    if (!pending.codes.includes(code) || lines.slice(0,-1).some((line,i) =>
-      !line.startsWith(code + (i === lines.length-2 ? " " : "-")))) return fail();
-    pending.resolve(buffer);
+  let socket, buffer = "", pending, failed = false;
+  const fail = () => {
+    failed = true;
+    pending?.reject(Error("SMTP unavailable"));
     pending = null;
-    buffer = "";
+  };
+  const read = chunk => {
+    if (!pending) return fail();
+    buffer += chunk.toString("latin1");
+    if (buffer.length > 65536) return fail();
+    let end;
+    while ((end = buffer.indexOf("\r\n")) !== -1) {
+      const line = buffer.slice(0,end);
+      buffer = buffer.slice(end+2);
+      const match = /^(\d{3})(?:([ -])[^\r\n\0]*)?$/.exec(line);
+      if (end > 510 || !match || !pending.codes.includes(Number(match[1])) ||
+          (pending.code && pending.code !== match[1])) return fail();
+      pending.code = match[1];
+      pending.reply += line+"\r\n";
+      if (pending.reply.length > 65536) return fail();
+      if (match[2] === "-") continue;
+      if (buffer) return fail();
+      pending.resolve(pending.reply);
+      pending = null;
+      return;
+    }
+    if (buffer.length > 511) fail();
   };
   function attach(secure, existing) {
     socket = connect(existing ? {...options,socket:existing} : options, secure);
     socket.on("error",fail).on("close",fail).on("data",read);
   }
   const command = (line,...codes) => new Promise((resolve,reject) => {
-    if (signal.aborted || socket.destroyed) return reject(Error("SMTP closed"));
-    pending = {resolve,reject,codes};
+    if (failed || signal.aborted || socket.destroyed) return reject(Error("SMTP closed"));
+    pending = {resolve,reject,codes,reply:""};
     if (line !== null) socket.write(line+"\r\n");
   });
   const stop = () => socket?.destroy();
@@ -105,7 +117,7 @@ async function smtp(m, e, config, deps, signal) {
     await command(null,220);
     let hello = await command("EHLO localhost",250);
     if (!config.implicit) {
-      if (!/^250[ -]STARTTLS\b/im.test(hello)) throw Error("TLS required");
+      if (!/^250[ -]STARTTLS[ \t]*\r$/im.test(hello)) throw Error("TLS required");
       await command("STARTTLS",220);
       socket.off("data",read);
       attach(true,socket);
@@ -113,8 +125,13 @@ async function smtp(m, e, config, deps, signal) {
     }
     if (e.SMTP_USER) {
       const auth = hello.match(/^250[ -]AUTH[ =](.*)/im)?.[1] || "";
-      if (/\bPLAIN\b/i.test(auth)) await command("AUTH PLAIN "+b64("\0"+e.SMTP_USER+"\0"+e.SMTP_PASS),235);
-      else if (/\bLOGIN\b/i.test(auth)) {
+      if (/(?:^| )PLAIN(?: |$)/i.test(auth)) {
+        const value = b64("\0"+e.SMTP_USER+"\0"+e.SMTP_PASS);
+        if (value.length + 11 > 510) {
+          await command("AUTH PLAIN",334);
+          await command(value,235);
+        } else await command("AUTH PLAIN "+value,235);
+      } else if (/(?:^| )LOGIN(?: |$)/i.test(auth)) {
         await command("AUTH LOGIN",334);
         await command(b64(e.SMTP_USER),334);
         await command(b64(e.SMTP_PASS),235);
@@ -124,6 +141,7 @@ async function smtp(m, e, config, deps, signal) {
     await command("RCPT TO:<"+m.to+">",250,251);
     await command("DATA",354);
     await command(dotStuff(mime(m,e))+"\r\n.",250);
+    accepted();
     await command("QUIT",221).catch(()=>{});
   } finally { stop(); }
 }
@@ -139,7 +157,7 @@ async function graph(m,e,request,now) {
       method:"POST",body:new URLSearchParams({client_id:e.MS_GRAPH_CLIENT_ID,client_secret:e.MS_GRAPH_CLIENT_SECRET,
         grant_type:"client_credentials",scope:"https://graph.microsoft.com/.default"})});
     const {access_token,expires_in} = await response.json();
-    if (!access_token) throw Error("Authorization failed");
+    if (typeof access_token !== "string" || !access_token.trim() || control.test(access_token)) throw Error("Authorization failed");
     token = {key,value:access_token,until:now + Number(expires_in)*1000};
     tokens.set(e,token);
   }
@@ -148,27 +166,40 @@ async function graph(m,e,request,now) {
     method:"POST",headers:{Authorization:"Bearer "+token.value,"Content-Type":"application/json"},
     body:JSON.stringify({saveToSentItems:false,message:{subject:m.subject,toRecipients:recipient(m.to),
       replyTo:e.EMAIL_REPLY_TO ? recipient(e.EMAIL_REPLY_TO) : undefined,
-      body:{contentType:m.html ? "HTML" : "Text",content:m.html || m.text}}})});
+      body:{contentType:m.html ? "HTML" : "Text",content:m.html || m.text}}})},true).catch(error=>{
+    if (error.status === 401 && tokens.get(e) === token) tokens.delete(e);
+    throw error;
+  });
+}
+
+function containerURL(e) {
+  const relative = e.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI;
+  const endpoint = relative ? "http://169.254.170.2"+relative : e.AWS_CONTAINER_CREDENTIALS_FULL_URI;
+  if (!endpoint) return undefined;
+  try {
+    const url = new URL(endpoint);
+    if (control.test(endpoint) || url.username || url.password || url.hash ||
+        (relative && (!relative.startsWith("/") || url.origin !== "http://169.254.170.2"))) return null;
+    if (url.protocol === "https:" || (url.protocol === "http:" &&
+        ["169.254.170.2","169.254.170.23","127.0.0.1","[::1]","[fd00:ec2::23]","localhost"].includes(url.hostname)))
+      return url.href;
+  } catch { return null; }
+  return null;
 }
 
 async function credentials(e,request,now) {
   if (e.AWS_ACCESS_KEY_ID) return {AccessKeyId:e.AWS_ACCESS_KEY_ID,SecretAccessKey:e.AWS_SECRET_ACCESS_KEY,Token:e.AWS_SESSION_TOKEN};
-  const relative = e.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI;
-  const endpoint = relative ? "http://169.254.170.2"+relative : e.AWS_CONTAINER_CREDENTIALS_FULL_URI;
+  const endpoint = containerURL(e);
+  if (endpoint === null) throw Error("Invalid credential endpoint");
   const cached = roles.get(e);
   if (cached?.endpoint === endpoint && cached?.until > now + 60000) return cached.value;
   let response;
   if (endpoint) {
-    const url = new URL(endpoint);
-    if (url.username || url.password || (relative && url.origin !== "http://169.254.170.2") ||
-      !(url.protocol === "https:" || (url.protocol === "http:" &&
-        ["169.254.170.2","169.254.170.23","127.0.0.1","[::1]","[fd00:ec2::23]","localhost"].includes(url.hostname))))
-      throw Error("Invalid credential endpoint");
-    response = await request(url.href);
+    response = await request(endpoint);
   } else {
     const base = "http://169.254.169.254/latest/";
     const token = await (await request(base+"api/token",{method:"PUT",headers:{"X-aws-ec2-metadata-token-ttl-seconds":"60"}})).text();
-    if (!token) throw Error("Missing metadata token");
+    if (!token.trim() || control.test(token)) throw Error("Missing metadata token");
     const options = {headers:{"X-aws-ec2-metadata-token":token}};
     const path = base+"meta-data/iam/security-credentials/";
     const name = (await (await request(path,options)).text()).trim();
@@ -176,7 +207,7 @@ async function credentials(e,request,now) {
     response = await request(path+encodeURIComponent(name),options);
   }
   const value = await response.json();
-  if (!value.AccessKeyId || !value.SecretAccessKey || !value.Token || !(Date.parse(value.Expiration)>now))
+  if (![value.AccessKeyId,value.SecretAccessKey,value.Token].every(v=>typeof v === "string" && v.trim() && !control.test(v)) || !(Date.parse(value.Expiration)>now))
     throw Error("Missing credentials");
   roles.set(e,{endpoint,value,until:Date.parse(value.Expiration)});
   return value;
@@ -199,7 +230,7 @@ async function ses(m,e,region,request,now) {
   const key = scope.reduce(mac,"AWS4"+SecretAccessKey);
   const signature = mac(key,["AWS4-HMAC-SHA256",date,scope.join("/"),sha(canonical)].join("\n")).toString("hex");
   headers.authorization = "AWS4-HMAC-SHA256 Credential="+AccessKeyId+"/"+scope.join("/")+", SignedHeaders="+signed+", Signature="+signature;
-  await request("https://"+host+path,{method:"POST",headers,body});
+  await request("https://"+host+path,{method:"POST",headers,body},true);
 }
 
 const messages = {
@@ -230,19 +261,20 @@ export async function sendMail(m,deps={}) {
         !control.test(m.subject) && [m.displayName,m.fromName,m.toName].every(v=>v === undefined || (typeof v==="string" && !control.test(v)))) {
       const controller = new AbortController(), signal = controller.signal;
       try {
-        const request = async (url,options) => {
+        const request = async (url,options,discardBody=false) => {
           signal.throwIfAborted();
           const response = await (deps.fetch || fetch)(url,{...options,redirect:"error",signal});
-          if (!response.ok) throw Error("Delivery failed");
+          if (discardBody || !response.ok) void response.body?.cancel().catch(()=>{});
+          if (!response.ok) throw Object.assign(Error("Delivery failed"),{status:response.status});
           return response;
         };
         const now = (deps.now || Date.now)();
         await Promise.race([new Promise((_,reject)=>{
           timer = setTimeout(()=>{ controller.abort(); reject(Error("Delivery timed out")); },deps.timeoutMs ?? 15000);
-        }), config.provider === "smtp" ? smtp(m,e,config,deps,signal) :
+        }), config.provider === "smtp" ? smtp(m,e,config,deps,signal,()=>{ outcome = "sent"; }) :
           config.provider === "ses" ? ses(m,e,config.region,request,now) : graph(m,e,request,now)]);
         outcome = "sent";
-      } catch { outcome = "failed"; }
+      } catch { if (outcome !== "sent") outcome = "failed"; }
       finally { clearTimeout(timer); }
     }
   }

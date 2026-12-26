@@ -1,8 +1,3 @@
-/**
- * Admin controls use only the public configuration flags and safe status fields.
- * The API checks permissions and selects recipients for workspace notices.
- * The reset fragment stays in memory until the form is submitted.
- */
 import { createContext, useContext, useEffect, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { api } from "../api";
@@ -13,22 +8,23 @@ function SetupLink() {
 }
 export function EmailChoice({label,checked,onChange}:{label:string;checked:boolean;onChange:(value:boolean)=>void}) {
   const enabled = useContext(EmailEnabled);
-  if (enabled === undefined) return null;
-  return enabled ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checked}
-    onChange={e=>onChange(e.target.checked)}/>{label}</label> : <SetupLink/>;
+  if (!enabled) return null;
+  return <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checked}
+    onChange={e=>onChange(e.target.checked)}/>{label}</label>;
 }
 
 type Status = {configured:boolean;provider:string|null;fromDomain:string|null;missing:string[]};
-export function EmailPanel() {
+const providers:Record<string,string> = {smtp:"SMTP",ses:"Amazon SES","microsoft-graph":"Microsoft Graph"};
+export function EmailPanel({operatorMailbox}:{operatorMailbox:boolean}) {
   const [status,setStatus] = useState<Status>();
   const [message,setMessage] = useState("");
   const [busy,setBusy] = useState(false);
   useEffect(()=>{ void api<Status>("email/status").then(setStatus,()=>setMessage("Could not load email settings.")); },[]);
-  return <Surface as="section" className="grid gap-2">
+  return <Surface as="section" data-email-panel="" className="grid min-w-0 gap-2 [overflow-wrap:anywhere]">
     <h2>Outbound email</h2>
     {status && <>{status.configured ? <>
-      <p>{status.provider} from {status.fromDomain}. <a href="/help/email-setup">Email setup guide</a></p>
-      <form onSubmit={async e=>{
+      <p>{providers[status.provider!]} from {status.fromDomain}. <a href="/help/email-setup">Email setup guide</a></p>
+      <form className="min-w-0" onSubmit={async e=>{
         e.preventDefault();
         const to = String(new FormData(e.currentTarget).get("to") || "");
         setBusy(true);
@@ -39,10 +35,12 @@ export function EmailPanel() {
         } catch { setMessage("Could not send. Check settings or wait ten minutes before retrying."); }
         finally { setBusy(false); }
       }}>
-        <label>Test recipient (defaults to the operator mailbox)<input type="email" name="to" maxLength={254}/></label>
+        <label className="min-w-0">Test recipient{operatorMailbox && " (leave blank for the operator mailbox)"}
+          <input className="w-full min-w-0" type="email" name="to" required={!operatorMailbox} maxLength={254}/></label>
         <button disabled={busy}>Send test email</button>
       </form>
-    </> : <><SetupLink/><small>Missing or invalid settings: {status.missing.join(", ")}</small></>}</>}
+    </> : <><SetupLink/>{status.provider && <small>Check {providers[status.provider]} settings in the API environment. Missing or invalid settings: {status.missing.join(", ")}</small>}
+      {!status.provider && <small>Set EMAIL_PROVIDER to smtp, microsoft-graph or ses to enable delivery.</small>}</>}</>}
     <span role="status">{message}</span>
   </Surface>;
 }
@@ -52,15 +50,16 @@ export function EmailBatch({access=false}:{access?:boolean}) {
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
   if (!enabled) return enabled === false ? <SetupLink/> : null;
-  return <div className="flex gap-2 items-center text-sm">
+  return <div className="flex flex-wrap gap-2 items-center text-sm">
     <button type="button" disabled={busy} onClick={async()=>{
       setBusy(true);
       try {
         const {email} = await api<{email?:{attempted:number;sent:number;unresolved:number}}>(
           access ? "access/nudge" : "reminders/send",{sendEmail:true});
-        setMessage(email ? email.sent+" of "+email.attempted+" emails sent. Unresolved assignments: "+email.unresolved :
+        setMessage(email ? (email.attempted ? email.sent+" of "+email.attempted+" emails accepted for delivery." :
+          "No eligible recipients.") + (email.unresolved ? " Check "+email.unresolved+" unresolved assignments in People." : "") :
           "Email settings changed. Reload this page.");
-      } catch { setMessage("Delivery could not be confirmed. Check the events register."); }
+      } catch { setMessage("Delivery could not be confirmed. Check provider records before retrying."); }
       finally { setBusy(false); }
     }}>{access ? "Email pending reviewers" : "Email overdue item owners"}</button>
     <span role="status">{message}</span>
@@ -73,10 +72,11 @@ export function ResetPassword({token}:{token:string}) {
   const [done,setDone] = useState(false);
   const [busy,setBusy] = useState(false);
   useEffect(()=>{ void api<{passwordReset:boolean}>("config").then(c=>setEnabled(c.passwordReset),()=>setMessage("Unable to load sign-in settings.")); },[]);
-  return <main className="mx-auto max-w-lg p-6"><Surface>
-    <h1>Reset operator passphrase</h1>
+  return <main className="mx-auto max-w-lg p-4 sm:p-6"><Surface className="grid min-w-0 gap-4">
+    <h1 className="text-xl font-semibold">Reset operator passphrase</h1>
+    {enabled && !token && !done && <p>Enter the local operator email. For single sign-on, contact your identity provider.</p>}
     {enabled === false && <p>Self-service reset is unavailable. Contact your administrator.</p>}
-    {enabled && !done && <form onSubmit={async e=>{
+    {enabled && !done && <form className="grid min-w-0 gap-4 [&_input]:mt-2 [&_input]:w-full [&_input]:rounded-md [&_input]:border [&_input]:border-input [&_input]:p-2" onSubmit={async e=>{
       e.preventDefault();
       const data = new FormData(e.currentTarget);
       setBusy(true);
@@ -90,8 +90,10 @@ export function ResetPassword({token}:{token:string}) {
     }}>
       {token ? <label>New passphrase (24 to 512 characters)<input type="password" name="password" autoComplete="new-password" required minLength={24} maxLength={512}/></label> :
         <label>Operator email<input type="email" name="email" required maxLength={254}/></label>}
-      <button disabled={busy}>{token ? "Change passphrase" : "Request reset link"}</button>
+      <button className="rounded-md bg-primary p-3 font-semibold text-primary-foreground" disabled={busy}>{token ? "Change passphrase" : "Request reset link"}</button>
     </form>}
-    <p role="status">{message}</p><a href="/">Back to sign in</a>
+    <p role="status">{message}</p>
+    {token && message && !done && <a className="underline" href="/reset-password">Request a new link</a>}
+    <a className="underline" href="/">Back to sign in</a>
   </Surface></main>;
 }

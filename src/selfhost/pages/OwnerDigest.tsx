@@ -28,7 +28,6 @@ function openHtml(html: string, print: boolean) {
 
 /**
  * Weekly Owner Digest: open work grouped by owner, as a CSV or a print summary.
- * Export only. CISOKit does not send email; owners share the file themselves.
  */
 export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; today: string; href?: (key: string) => string }) {
   const digests = useMemo(() => ownerDigest(lists, today, href), [lists, today, href]);

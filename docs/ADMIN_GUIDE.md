@@ -337,7 +337,7 @@ On **My open items**, the Weekly Owner Digest groups open work by Owner: control
 
 ![Trust Center access log and the Weekly Owner Digest](screenshots/trust-center-owner-digest.png)
 
-CISOKit does not send email. The digest is an export you share yourself, so there is no mail relay to configure. A Monday ritual that works: download the CSV, drop each owner's section into your team channel or ticket queue, and review the "Unassigned" bucket yourself, because unowned work is where audits go sideways.
+Share the digest manually and review the "Unassigned" bucket for work that needs an owner. For separate overdue notifications, [set up outbound email](EMAIL_SETUP.md) and choose **Email overdue item owners** on Overview.
 
 ## Archives, Exports & Backups
 

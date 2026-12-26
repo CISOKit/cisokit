@@ -6,7 +6,7 @@ Set values in the API service's protected environment. Keep secrets out of sourc
 
 ## Settings
 
-All email settings start empty. Use one bare mailbox per address field. Display names and address lists are unsupported.
+All email settings start empty. Use one bare mailbox per address field. Display names and address lists are unsupported. PUBLIC_ORIGIN is required for delivery. HTTP is allowed only on localhost, 127.0.0.1 or [::1] for local testing.
 
 | Setting | When to use it |
 | --- | --- |
@@ -14,6 +14,7 @@ All email settings start empty. Use one bare mailbox per address field. Display 
 | EMAIL_FROM | Required sender mailbox authorized by your provider. |
 | EMAIL_REPLY_TO | Optional mailbox for replies. |
 | LOCAL_OPERATOR_EMAIL | Optional test destination and local operator recovery mailbox. Protect it with MFA. |
+| LOCAL_PASSWORD_LOGIN | Empty allows local login with a valid ADMIN_HASH. Set to off to block local login, local sessions and recovery. Verify SSO access first. |
 | SMTP_HOST, SMTP_PORT | Relay DNS name and port. An empty port selects 587. |
 | SMTP_SECURE | Empty or auto selects implicit TLS on 465 and STARTTLS elsewhere. true forces implicit TLS. false requires STARTTLS. |
 | SMTP_USER, SMTP_PASS | Set both for password authentication or leave both empty for an IP-authorized relay. |
@@ -50,11 +51,29 @@ Sign in as an administrator. On Setup or Hosting and support, find Outbound emai
 
 Email is optional for auditor invitations, returned requests and Trust Center approvals. Verify the mailbox before sharing a private link. A returned request goes to the linked control owner or, when no owner is assigned, the requester. On Overview use Email overdue item owners for grouped overdue work and expired evidence. Use unique names or email addresses in People. Ambiguous and inactive assignments are skipped. On Access reviews assign reviewers first, then choose Email pending reviewers. Routine saves never start a mailing.
 
+The Weekly Owner Digest remains a manual export. Email reminders include item types and dates only. A stored assignment that is already a mailbox can receive a reminder even without a People record. Check these assignments before sending.
+
+### API reference
+
+Use the configured origin for POST requests. The following operations require an administrator session.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/api/email/status` | Shows configuration, provider, sender domain and missing setting names. It does not test connectivity. |
+| POST `/api/email/test` | Send JSON with a `to` mailbox or an empty object to use LOCAL_OPERATOR_EMAIL. |
+| POST `/api/reminders/send` | Send `{"sendEmail":true}` for overdue email. An empty object selects the separate reminder webhook. |
+| POST `/api/access/nudge` | Send an empty object to notify pending reviewers. |
+| POST `/api/invite`, `/api/auditor/:id/return`, `/api/trust-requests/:id/approve` | Add `"sendEmail":true` to the normal action to notify the stored recipient. |
+
+Tests, email reminder batches and reviewer batches each allow five requests per IP in ten minutes. Allow up to 15 seconds per message. Check `GET /api/data/events` for entries with `kind` equal to `email`. A sent outcome means the provider accepted the message.
+
 ## Operator recovery
 
 Set LOCAL_OPERATOR_EMAIL only for a protected mailbox controlled by the operator. Recovery requires a valid ADMIN_HASH and enabled local login. LOCAL_PASSWORD_LOGIN=off disables local password sign-in and reset. SSO users recover through their identity provider.
 
 Choose Forgot password? on the sign-in form. The response is the same for all submitted addresses. Only the newest link works, once, for 15 minutes. Use a password manager to generate a passphrase of 24 to 512 characters. Reset signs out all local operator sessions. The browser removes the fragment from the address bar. Do not forward the link or use mail link rewriting that strips fragments.
+
+The public form posts `email` to `/api/password-reset/request`, then `token` and `newPassword` to `/api/password-reset/confirm`. Each endpoint allows five attempts per IP and 30 per tenant in ten minutes. A link requires the same operator mailbox, PUBLIC_ORIGIN and ADMIN_HASH used when it was issued.
 
 The encrypted database override takes precedence over later ADMIN_HASH changes. To restore environment-based login during approved maintenance, stop the API, set a fresh ADMIN_HASH and use a restricted database session for this tenant. Run the following in psql after replacing the placeholder with the instance tenant UUID. This signs out all users and cancels pending resets. Restart the API and verify sign-in.
 

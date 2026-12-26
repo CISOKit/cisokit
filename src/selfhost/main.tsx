@@ -75,6 +75,7 @@ type Config = {
   sampleWorkspace?: boolean;
   tourOnly?: boolean;
   emailConfigured?: boolean;
+  operatorMailbox?: boolean;
   localLogin?: boolean;
   passwordReset?: boolean;
   publicGuides?: boolean;
@@ -945,6 +946,10 @@ export function App() {
       const problem = await response.json().catch(() => null);
       throw Error(problem?.message || "Could not save the review. Reload and try again.");
     }
+    if (body.sendEmail === true) {
+      const result = await response.json();
+      setNotice(result.email?.sent ? "Return email accepted for delivery." : "Request returned. Email was not sent. Check the owner or requester and mail settings.");
+    }
     setRows(await api<Row[]>("data/auditor"));
   }
   async function respond(id: string, response: string) {
@@ -1488,6 +1493,8 @@ export function App() {
                 {config?.tourOnly ? <p>To save your own work, stop the tour and run cisokit-setup from the repository root.
                   {config.publicGuides && <> <a href="/help/self-hosting">Read the setup guide</a>.</>}</p> :
                 <form onSubmit={submit}>
+                  {config?.localLogin === false && !config.provider &&
+                    <p>Sign-in is unavailable. Ask your administrator to check local login or single sign-on settings.</p>}
                   {config?.localLogin !== false && <><label>
                     Operator passphrase
                     <input
@@ -1520,7 +1527,7 @@ export function App() {
                   <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
                 </>}
                 {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
-                {admin && !sample && (route === "setup" || route === "hosting") && <EmailPanel/>}
+                {admin && !sample && (route === "setup" || route === "hosting") && <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>}
                 {route === "setup" && (
                   <OnboardingStepper className="setup-stepper" finishLabel="Check and finish" onFinish={finishSetup}
                     next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}

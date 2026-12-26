@@ -35,9 +35,9 @@ const db={
     return count<=30;
   },
   lockOperator:async()=>{},
-  replaceReset:async hash=>{reset={hash,expires:Date.now()+900000};},
-  consumeReset:async hash=>{
-    if (reset?.hash!==hash || reset.expires<=Date.now()) return false;
+  replaceReset:async (hash,scope)=>{reset={hash,scope,expires:Date.now()+900000};},
+  consumeReset:async (hash,scope)=>{
+    if (reset?.hash!==hash || reset.scope!==scope || reset.expires<=Date.now()) return false;
     reset=undefined;
     return true;
   },
@@ -193,6 +193,109 @@ it("keeps invitations, returns, owner digests, reviewer nudges and approvals suc
 });
 
 const requestReset=async email=>(await call("password-reset/request",{email},"")).json();
+it("checks the scoped reset digest under lock and purges only encrypted local sessions",async()=>{
+  vi.stubEnv("TENANT_ID",tenant);
+  vi.stubEnv("DATABASE_URL","postgres://localhost/fixture");
+  vi.stubEnv("SIEM_WEBHOOK_URL","");
+  const {repository}=await vi.importActual("./db.mjs");
+  const hash=randomBytes(32).toString("hex"), scope=randomBytes(32).toString("hex");
+  const users=[{local:true},{email:testAddress("employee")},{invite:randomUUID()},{local:true}];
+  const rows=users.map((user,i)=>({lookup:String(i),ciphertext:seal(key,[tenant,"session",String(i)],JSON.stringify(user))}));
+  const query=vi.fn(async(sql,args)=>{
+    if (sql.startsWith("SELECT lookup FROM")) {
+      expect(sql).toContain("expires>clock_timestamp() FOR UPDATE");
+      expect(args).toEqual([tenant,scope]);
+      return {rows:[{lookup:hash}]};
+    }
+    if (sql.startsWith("SELECT lookup,ciphertext")) return {rows};
+    return {rowCount:1};
+  });
+  const store=repository({key},fn=>fn({query}));
+  expect(await store.consumeReset("0".repeat(64),scope)).toBe(false);
+  expect(query).toHaveBeenCalledOnce();
+  expect(await store.consumeReset(hash,scope)).toBe(true);
+  expect(query.mock.calls.at(-1)).toEqual([expect.stringContaining("expires>clock_timestamp()"),[tenant,hash]]);
+  query.mockClear();
+  await store.purgeSessions(null);
+  expect(query.mock.calls.slice(1).map(([,args])=>args)).toEqual([[tenant,"0"],[tenant,"3"]]);
+});
+
+it("keeps disabled email actions isolated from webhooks and credential lookup",async()=>{
+  const email=testAddress("operator");
+  const audit=await db.put("audits",{"Auditor email":email});
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",email);
+  vi.stubEnv("REMINDER_WEBHOOK_URL","https://example.invalid");
+  vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI","/fixture");
+  vi.stubEnv("AWS_REGION","");
+  vi.stubEnv("EMAIL_FROM",email);
+  try {
+    for (const provider of ["","unknown","ses"]) {
+      vi.stubEnv("EMAIL_PROVIDER",provider);
+      expect((await get("email/status")).configured).toBe(false);
+      await call("email/test",{to:email});
+      await call("invite",{audit,sendEmail:true});
+      await call("access/nudge",{});
+      await call("reminders/send",{sendEmail:true});
+      await requestReset(email);
+    }
+    await call("reminders/send",{sendEmail:"true"});
+    expect(sendWebhook).not.toHaveBeenCalled();
+    expect(mailFetch).not.toHaveBeenCalled();
+    expect((await db.list("events")).filter(row=>row.kind==="email")).toEqual([]);
+    expect(reset).toBeUndefined();
+  } finally {
+    vi.stubEnv("REMINDER_WEBHOOK_URL","");
+    vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI","");
+  }
+});
+
+it("limits email digests and skips names that resolve to shared or disabled addresses",async()=>{
+  configureEmail();
+  for (const [title,Status] of [["Alex","Active"],["Other","Left"],["Taylor","Disabled"]]) {
+    await db.put("people",{title,Status,Email:testAddress(title==="Taylor"?"taylor":"shared")});
+    await db.put("actions",{Owner:title,"Due date":"2020-03-01"});
+  }
+  for (let i=0;i<5;i++) expect(await (await call("reminders/send",{sendEmail:true})).json())
+    .toMatchObject({email:{attempted:0,unresolved:3}});
+  await call("reminders/send",{sendEmail:true},admin,429);
+  expect(mailFetch).not.toHaveBeenCalled();
+});
+
+it("binds recovery to the current operator and blocks disabled local sessions and credential writes",async()=>{
+  configureEmail();
+  await call("data/operator-credential",{hash:"override"},admin,404);
+  expect(kinds).not.toContain("operator-credential");
+  const email=process.env.LOCAL_OPERATOR_EMAIL;
+  await requestReset(email);
+  await vi.waitFor(()=>expect(mailFetch).toHaveBeenCalledOnce());
+  const token=JSON.parse(mailFetch.mock.calls[0][1].body).Content.Simple.Body.Text.Data.split("#")[1];
+  const confirm=()=>call("password-reset/confirm",{token,newPassword:randomUUID()},"",400);
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",testAddress("replacement"));
+  await confirm();
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",email);
+  const original=process.env.ADMIN_HASH;
+  try {
+    vi.stubEnv("ADMIN_HASH",["s1",randomBytes(16).toString("hex"),randomBytes(32).toString("hex")].join(":"));
+    await confirm();
+  } finally { vi.stubEnv("ADMIN_HASH",original); }
+  vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+  await confirm();
+  await call("email/status",undefined,admin,401);
+  await call("config",undefined,admin);
+  expect(await db.list("operator-credential")).toEqual([]);
+});
+
+it("refuses link delivery without the configured public origin",async()=>{
+  configureEmail();
+  const audit=await db.put("audits",{"Auditor email":testAddress("auditor")});
+  try {
+    vi.stubEnv("PUBLIC_ORIGIN","");
+    expect(await get("email/status")).toMatchObject({configured:false,missing:["PUBLIC_ORIGIN"]});
+    expect((await get("config")).passwordReset).toBe(false);
+    expect(await (await call("invite",{audit,sendEmail:true})).json()).toMatchObject({email:{attempted:false}});
+    expect(mailFetch).not.toHaveBeenCalled();
+  } finally { vi.stubEnv("PUBLIC_ORIGIN",origin); }
+});
 it("returns a generic response, gates recovery on local login and rate limits requests",async()=>{
   const email=testAddress("operator");
   expect(await requestReset(email)).toEqual({ok:true});
@@ -882,12 +985,14 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("uses a fragment reset link and 
   const {chromium}=await import("playwright");
   const browser=await chromium.launch();
   try {
-    const page=await browser.newPage();
+    const page=await browser.newPage({viewport:{width:360,height:800}});
+    const fits=async selector=>expect(await page.locator(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
     page.setDefaultTimeout(7000);
     await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     await page.goto(origin);
     await page.getByText("Forgot password?").click();
     await page.getByLabel("Operator email").fill(testAddress("operator"));
+    await fits("main");
     await page.getByRole("button",{name:"Request reset link"}).click();
     await page.getByText(/If the address matches/).waitFor();
     const link=JSON.parse(mailFetch.mock.calls[0][1].body).Content.Simple.Body.Text.Data.split("\n").at(-1);
@@ -900,14 +1005,25 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("uses a fragment reset link and 
     await page.goto(origin+"/setup");
     await page.getByLabel("Operator passphrase").fill(password);
     await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByText(/Amazon SES from/).waitFor();
+    expect(await page.getByLabel(/Test recipient/).evaluate(input=>input.required)).toBe(false);
     await page.getByRole("button",{name:"Send test email"}).click();
     await page.getByText("Test email accepted for delivery.").waitFor();
+    await fits("[data-email-panel]");
+    vi.stubEnv("LOCAL_OPERATOR_EMAIL","");
+    await page.goto(origin+"/hosting");
+    expect(await page.getByLabel(/Test recipient/).evaluate(input=>input.required)).toBe(true);
     vi.stubEnv("EMAIL_PROVIDER","");
     await page.goto(origin+"/hosting");
     await page.getByText("Email is not configured.",{exact:false}).first().waitFor();
+    await fits("[data-email-panel]");
     expect(await page.getByRole("button",{name:"Send test email"}).count()).toBe(0);
     await page.getByRole("link",{name:"Email setup guide"}).click();
     await page.getByRole("heading",{name:"Outbound email setup"}).first().waitFor();
+    vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+    await page.goto(origin);
+    await page.getByText(/Sign-in is unavailable/).waitFor();
+    expect(await page.getByText("Forgot password?").count()).toBe(0);
   } finally { await browser.close(); }
 },60000);
 

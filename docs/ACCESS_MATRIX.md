@@ -107,7 +107,7 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/auditor/:id/comment` | N | N | S | Y | Staff or assigned auditor |
 | POST | `/api/auditor/:id/return`, `/api/auditor/:id/accept` | N | N | S | Y | Assigned auditor or admin. Returns and admin acceptance require a reason. Uploaders cannot accept |
 | GET | `/api/reminders`, `/api/executive-summary` | N | N | N | Y | staffOnly |
-| POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
+| POST | `/api/reminders/send` | N | N | N | Y | Empty object for webhook. Email requires `sendEmail: true` and is limited to 5 batches per IP in ten minutes |
 | POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
 | GET | `/api/ai/status` | N | N | N | Y | Admin or editor. Enabled flag, provider and model only |
