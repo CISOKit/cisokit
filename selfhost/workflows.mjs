@@ -1,4 +1,7 @@
-/** Session scope, reader projections and workflow decisions. */
+/**
+ * Session scope, external reader projections and workflow decisions.
+ * Request access depends on both the recipient and the current audit assignment.
+ */
 import { outside } from "./policy.mjs";
 
 export const emailPattern = /^[^@\s]{1,64}@[^@\s]{1,190}\.[a-z]{2,}$/i;
@@ -44,7 +47,6 @@ export function assignedRequest(user, row) {
     (!user.invite || (!!user.audit && user.audit === row.Audit));
 }
 
-// A copied request email cannot grant access after reassignment or restore.
 export function assignedAudit(user, audit) {
   return !!audit && assignedRequest(user, {Audit:audit.id, "Auditor email":audit["Auditor email"]});
 }
@@ -52,8 +54,8 @@ export function assignedAudit(user, audit) {
 export function auditorContext(audit, controls, links, requirements = []) {
   const control = audit.Control && controls.find(c => c.id === audit.Control);
   const mapped = control ? [
-    ...links.filter(link => link.Control === control.id).map(link => link.Requirement),
-    ...requirements.filter(r => r.controls?.includes(control.id)).map(r => r.title),
+    ...links.filter(link => link.Control === control.id).map(link => requirements.find(r => r.id === link.Requirement)?.title || link.Requirement),
+    ...requirements.filter(r => Array.isArray(r.controls) && r.controls.includes(control.id)).map(r => r.title),
   ] : [];
   return {
     scope: audit.Scope || "",
@@ -62,13 +64,19 @@ export function auditorContext(audit, controls, links, requirements = []) {
   };
 }
 
+function sharedComment(c) {
+  return c && typeof c.message === "string" &&
+    !c.internal && !c.internalOnly && !c.staffOnly && !c.private && !c.isInternal && !c.isPrivate &&
+    (c.visibility === undefined || ["public","shared"].includes(c.visibility)) &&
+    (c.action === undefined || ["comment","return"].includes(c.action));
+}
+
 function auditorRequest(row) {
   const fields = ["id","Audit","title","Status","Due date","Evidence request","Sample","Method",
-    "Response","mode","form","evidenceDigest","resubmittedAt","canAccept"];
+    "Response","mode","form","evidenceDigest","resubmittedAt","canAccept","version","uploadedAt"];
   const result = Object.fromEntries(fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]]));
   result.file = !!row.objectId;
-  result.comments = (row.comments || []).filter(c => !c.internal && !c.internalOnly && !c.staffOnly &&
-    (!c.visibility || c.visibility === "public" || c.visibility === "shared"))
+  result.comments = (Array.isArray(row.comments) ? row.comments : []).filter(sharedComment)
     .map(({author,role,at,message,action}) => ({author,role,at,message,action}));
   return result;
 }

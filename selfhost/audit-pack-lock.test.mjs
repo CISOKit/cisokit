@@ -1,3 +1,7 @@
+/**
+ * Verify the shareable audit archive and its evidence index.
+ * Inspect the generated entries and checksums directly.
+ */
 import { test } from "vitest";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -18,6 +22,13 @@ test("audit pack contains only accepted files and verifies all checksums", () =>
   assert.equal(entries["SHA256SUMS.txt"].toString(), lines);
 });
 
+
+test("neutralizes whitespace and full-width formulas in ZIP spreadsheets", () => {
+  const item = {status:"Accepted", owner:"  \uff1d1", bytes:Buffer.from("data")};
+  const entries = readZip(buildAuditPack({},[item],{samples:[{seed:" \t=1"}]}));
+  assert.ok(entries["control-mapping.csv"].toString().includes("\"'  \uff1d1\""));
+  assert.ok(entries["samples.csv"].toString().includes("\"' \t=1\""));
+});
 
 test("long and case-varied names are safe and mappings share a file", () => {
   const base = {status:"Approved", filename:"a".repeat(120) + ".pdf", bytes:Buffer.from("same"), framework:"SOC 2", controlId:"A"};

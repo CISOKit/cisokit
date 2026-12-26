@@ -15,7 +15,7 @@ import { EvidenceVault } from "./pages/Evidence";
 import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
 import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
 import { Overview, type OverviewLists } from "./pages/Overview";
-import { AuditorShell } from "@/components/auditor-portal/AuditorShell";
+import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
 import { MyItems } from "./pages/MyItems";
@@ -25,7 +25,6 @@ import { EmptyState, RecordTable, RowButton, type RecordColumn } from "@/compone
 import { FormValidationError, RecordSheet } from "@/components/ui/sheet";
 import type { BulkAction } from "@/components/ui/BulkBar";
 import { OnboardingStepper } from "@/components/onboarding/OnboardingStepper";
-import { reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import {
   Building2, ClipboardCheck, FileText, Globe, Link2, ListChecks, Network, Plug, Plus, Server, ShieldAlert,
   ShieldCheck, UserCheck, Users, type LucideIcon,
@@ -457,6 +456,7 @@ export function App() {
   const [allRows, setRows] = useState<Row[]>([]);
   type Draw = {id:string;mode:string;size:number;population:number;seed:string;populationSha256:string;headers?:string[];drawnRows?:string[][]};
   type Engagement = {id:string;title:string;closed:boolean;samples:Draw[];"Period start"?:string;"Period end"?:string};
+  const [reviewRefreshFailed, setReviewRefreshFailed] = useState(false);
   const [portal, setPortal] = useState<Engagement[]>([]);
   const [selectedEngagement, selectEngagement] = useState(new URLSearchParams(location.search).get("engagement") || location.hash.slice(1));
   // The portal list is scoped on the server, including for invitations sharing an email.
@@ -939,9 +939,16 @@ export function App() {
     });
     if (!response.ok) {
       const problem = await response.json().catch(() => null);
-      throw Error(problem?.message || "Could not save the review. Reload and try again.");
+      throw Error(problem?.message || (response.status === 409 ? "The request changed or closed. Reload before reviewing it."
+        : [401,403,404].includes(response.status) ? "Review unavailable. Reload to check your access."
+        : "Could not save the review. Reload and try again."));
     }
-    setRows(await api<Row[]>("data/auditor"));
+    try {
+      setRows(await api<Row[]>("data/auditor"));
+    } catch {
+      if (role === "auditor") setReviewRefreshFailed(true);
+      throw Error("Saved, but the list could not refresh. Reload before continuing.");
+    }
   }
   async function respond(id: string, response: string) {
     await api("auditor/" + id + "/respond", { Response: response });
@@ -1356,7 +1363,18 @@ export function App() {
       <footer className="app-footer"><p>{LICENSE_NOTE}</p></footer>
     </div>
   );
-  // Outside auditors get a lighter portal scoped to their audit.
+  if (role === "auditor" && route === "auditor" && (!ready || reviewRefreshFailed)) return (
+    <div className="auditor-layout">
+      <main className="mx-auto grid w-full max-w-7xl justify-items-start gap-4 p-5">
+        <h1 className="text-xl font-semibold">Auditor Portal</h1>
+        {error || reviewRefreshFailed ? <>
+          <p role="alert">{reviewRefreshFailed ? "Review saved. Reload to see the updated requests before continuing." : "Could not load your engagement. Reload or ask the audit lead to check your access."}</p>
+          <button onClick={() => location.reload()}>Reload</button>
+        </> : <p role="status">Loading your engagement and requests...</p>}
+        <button onClick={signOut}>Sign out</button>
+      </main>
+    </div>
+  );
   if (ready && role === "auditor" && route === "auditor") return (
     <div className="auditor-layout" data-testid="page-ready">
       {choicesForAudit.length > 1 && <div className="mx-auto w-full max-w-7xl px-3 pt-3 print:hidden">{switcher}</div>}

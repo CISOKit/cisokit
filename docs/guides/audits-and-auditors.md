@@ -32,9 +32,9 @@ A useful response might read, "In the December review, row 3 shows approval 23 m
 
 ## Review assigned requests
 
-Check the engagement, period and scope in **Auditor Portal**. **Needs my review** shows submitted responses awaiting a decision. Choose **All** to include open, returned and accepted requests. Search by title, sample or hash. Use **Previous** and **Next** or the left and right arrow keys to move through the results.
+Check the engagement, period and scope in **Auditor Portal**. **Needs my review** shows submitted responses awaiting a decision. **Submitted** includes responses even when the audit is closed. **Open** means staff have yet to respond. Choose **All** to include open, returned and accepted requests. Search by title, sample or hash. Use **Previous** and **Next** or the left and right arrow keys to move through the results.
 
-Compare the downloaded file with the recorded SHA-256 when available. A mapping receipt documents missing evidence. Use **Accept evidence** for eligible files or enter what needs to change and select **Return with reason**. The next pending response opens within your results. **Add comment** shares a message without changing status.
+**Preview as text** shows the beginning of a UTF-8 file. Download binary files for inspection. Compare the downloaded file with the recorded SHA-256 when available. A mapping receipt documents missing evidence. Use **Accept evidence** for eligible files or enter what needs to change and select **Return with reason**. The next pending response opens within your results. **Add comment** shares a message without changing status.
 
 **Download PBC CSV** and **Print PBC summary** cover all assigned requests in the selected engagement, regardless of filters. They omit discussion and response text.
 

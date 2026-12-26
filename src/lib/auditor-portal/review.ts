@@ -2,6 +2,7 @@
  * Organize an assigned engagement for external review.
  * Print and CSV share a projection that excludes free-form discussion and responses.
  */
+import { csvDocument } from "../csv-cell";
 import { drawKind, isResponded, type AuditorRow } from "./requests";
 
 export const statuses = ["Submitted", "Open", "Returned", "Accepted"] as const;
@@ -9,6 +10,7 @@ export type Status = typeof statuses[number];
 export type Filter = Status | "All" | "Needs my review";
 
 export function statusOf(row: AuditorRow): Status {
+  if (row.Status === "Approved") return "Accepted";
   if (row.Status === "Returned" || row.Status === "Accepted" || row.Status === "Open") return row.Status;
   return row.Status === "Submitted" || isResponded(row) ? "Submitted" : "Open";
 }
@@ -23,8 +25,9 @@ export function reviewCounts(rows: AuditorRow[]) {
   for (const row of rows) {
     counts[statusOf(row)]++;
     if (needsReview(row)) counts["Needs my review"]++;
+    if (!row.file && !row.objectId) continue;
     if (evidenceType(row) === "Mapping receipt") receipts++;
-    else if (row.file || row.objectId) files++;
+    else files++;
   }
   return {counts, files, receipts};
 }
@@ -51,7 +54,7 @@ export function nextReview(rows: AuditorRow[], index: number) {
 export function navigationKey(event: Pick<KeyboardEvent, "key" | "target" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "defaultPrevented" | "isComposing">) {
   const target = event.target as HTMLElement | null;
   if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
-      target?.isContentEditable || target?.closest?.("input, textarea, select, [contenteditable], [role=textbox], [role=dialog]")) return;
+      target?.isContentEditable || target?.closest?.("input, textarea, select, [contenteditable], [role=textbox], [role=dialog], dialog, [role=slider], [role=tab], [role=combobox], [role=radio]")) return;
   if (event.key === "ArrowRight") return 1;
   if (event.key === "ArrowLeft") return -1;
 }
@@ -62,20 +65,17 @@ export function evidenceType(row: AuditorRow) {
   return row.form === "attestation" ? "Written attestation" : "Sealed evidence file";
 }
 
-export function pbcSummary(audit: {id:string; title:string}, rows: AuditorRow[]) {
+type Engagement = {id:string; title:string; "Period start"?:string; "Period end"?:string};
+
+export function pbcSummary(audit: Engagement, rows: AuditorRow[]) {
   return rows.filter(row => audit.id && row.Audit === audit.id).map(row => [
-    audit.title, String(row.title || "Evidence request"), statusOf(row), String(row["Due date"] || ""),
+    audit.title, audit["Period start"] || "", audit["Period end"] || "", String(row.title || "Evidence request"), statusOf(row), String(row["Due date"] || ""),
     evidenceType(row), String(row.Sample || ""), String(row.evidenceDigest || ""),
   ]);
 }
 
-export const headings = ["Engagement", "Request", "Status", "Due date", "Attachment", "Sample", "SHA-256"];
+export const headings = ["Engagement", "Period start", "Period end", "Request", "Status", "Due date", "Attachment", "Sample", "SHA-256"];
 
-export function csvCell(value: string) {
-  const safe = /^[\t\r\n]|^\s*[=+@-]/.test(value) ? "'" + value : value;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
-
-export function pbcCsv(audit: {id:string; title:string}, rows: AuditorRow[]) {
-  return [headings, ...pbcSummary(audit, rows)].map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+export function pbcCsv(audit: Engagement, rows: AuditorRow[]) {
+  return csvDocument([headings, ...pbcSummary(audit, rows)]);
 }

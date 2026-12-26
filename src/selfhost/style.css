@@ -1479,7 +1479,6 @@ html body {
 /* Standalone public Trust Center and Auditor Portal: no workspace navigation. */
 .guest-layout,
 .auditor-layout {
-  font-feature-settings: normal;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -1601,6 +1600,7 @@ html body {
 }
 @media print {
   .auditor-tools,
+  .auditor-layout .app-footer,
   .auditor-layout button,
   .auditor-layout form,
   .guest-bar {

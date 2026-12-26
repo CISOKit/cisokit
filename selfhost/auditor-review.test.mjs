@@ -6,7 +6,8 @@ import { it, expect, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AuditorShell } from "../src/components/auditor-portal/AuditorShell";
-import { adjacent, csvCell, filterRequests, navigationKey, nextReview, pbcCsv, pbcSummary, reviewCounts } from "../src/lib/auditor-portal/review";
+import { adjacent, filterRequests, navigationKey, nextReview, pbcCsv, pbcSummary, reviewCounts } from "../src/lib/auditor-portal/review";
+import { csvCell } from "../src/lib/csv-cell";
 import { assignedAudit, auditorContext, visibleRows } from "./workflows.mjs";
 import { can } from "./policy.mjs";
 
@@ -47,7 +48,7 @@ it("leaves typing, selection and modified shortcuts alone", () => {
   expect(navigationKey({key:"ArrowLeft"})).toBe(-1);
   for (const field of ["input","textarea","select","[contenteditable]"])
     expect(navigationKey({...key,target:{closest:selector=>selector.split(", ").includes(field)}})).toBeUndefined();
-  for (const extra of [{target:{isContentEditable:true}},{ctrlKey:true},{altKey:true},{isComposing:true},{defaultPrevented:true}])
+  for (const extra of [{target:{isContentEditable:true}},{shiftKey:true},{metaKey:true},{ctrlKey:true},{altKey:true},{isComposing:true},{defaultPrevented:true}])
     expect(navigationKey({...key,...extra})).toBeUndefined();
 });
 
@@ -59,9 +60,12 @@ it("exports only assigned summary fields and escapes spreadsheet input", () => {
   expect(csv).not.toMatch(/Private|Other engagement/);
   expect(pbcSummary(audit,rows)).toHaveLength(4);
   expect(pbcSummary({id:""},[{Audit:""}])).toEqual([]);
-  for (const prefix of ["=","+","-","@","\t","\r","\n","  ="])
-    expect(csvCell(prefix+"x")).toBe("\"'"+prefix+'x"');
-  expect(csvCell('a,"b"\r\nc')).toBe('"a,""b""\r\nc"');
+  for (const prefix of ["=","+","-","@","\t","\r","\n","  ="," \t","\u200b=","\uff1d","\uff0b","\u0000@"]) {
+    const payload = prefix+"x";
+    expect(csvCell(payload)).toMatch(/^"?'/);
+    expect(pbcCsv(audit,[{...rows[0],title:payload}])).toContain(","+csvCell(payload)+",Submitted,");
+  }
+  expect(csvCell('a,"b"\r\nc')).toBe('"a,""b""\nc"');
 });
 
 it("limits control context and request fields to the assigned audit", () => {
@@ -70,8 +74,8 @@ it("limits control context and request fields to the assigned audit", () => {
   expect(assignedAudit(user,{...assignment,id:"two"})).toBe(false);
   expect(assignedAudit(user,{...assignment,id:"one"})).toBe(true);
   const context = auditorContext({Control:"c",Scope:"Payroll"},[{id:"c",title:"Approval",Owner:"Private"}],
-    [{Control:"c",Requirement:"Authorization",Rationale:"Private"},{Control:"d",Requirement:"Other"}],
-    [{controls:["c"],title:"Review",notes:"Private"},{controls:["d"],title:"Other"}]);
+    [{Control:"c",Requirement:"req",Rationale:"Private"},{Control:"d",Requirement:"Other"}],
+    [{id:"req",title:"Authorization"},{controls:["c"],title:"Review",notes:"Private"},{controls:["d"],title:"Other"}]);
   expect(context).toEqual({scope:"Payroll",control:"Approval",requirements:["Authorization","Review"]});
   const visible = visibleRows(user,"auditor",rows.map(row=>({...row,...assignment,objectId:"secret",staffNote:"secret",
     comments:[{message:"Shared",staffNote:"secret"},{message:"secret",internalOnly:true},{message:"secret",visibility:"staff"}]})));
@@ -90,10 +94,32 @@ it("renders only external actions and withholds acceptance for receipts and inel
   const render = props => renderToStaticMarkup(createElement(AuditorShell,{audit,rows,onReview:vi.fn(),onCreate:vi.fn(),onRespond:vi.fn(),...props}));
   const html = render({});
   expect(html).toContain("Accept evidence");
+  expect(html).toContain('aria-pressed="true"');
+  expect(html).toContain("Preview as text");
   expect(html).toContain("Return with reason");
   expect(html).toContain("1 of 2");
   expect(html).not.toMatch(/Other engagement|New request|Link evidence|Upload evidence|Send response|Unlock|Settings|Edit|Delete/);
   expect(render({rows:[rows[2]]})).not.toContain("Accept evidence");
   expect(render({rows:[{...rows[0],canAccept:false}]})).not.toContain("Accept evidence");
   expect(render({audit:{...audit,closed:true}})).not.toMatch(/Add comment|Return with reason|Accept evidence/);
+});
+
+it("prints the entire selected period as escaped text without replies or discussion", () => {
+  const period = {...audit,"Period start":"2025-01-01","Period end":"2025-03-31"};
+  const mixed = [{...rows[0],title:"<script>alert(1)</script>",comments:[{message:"<img src=x>",at:"2025-01-01"}]}, ...rows.slice(1)];
+  const html = renderToStaticMarkup(createElement(AuditorShell,{audit:period,rows:mixed,onReview:vi.fn()}));
+  expect(html).toContain("&lt;img src=x&gt;");
+  expect(html).not.toMatch(/<script>|<img |Other engagement/);
+  const print = html.split('class="hidden print:block"')[1];
+  expect(print).toContain("&lt;script&gt;");
+  expect(print).toContain("Change");
+  expect(print).toContain("Access log");
+  expect(print).not.toMatch(/Private|img src|Earlier response|Draft/);
+  expect(pbcCsv(period,mixed)).toContain(",2025-01-01,2025-03-31,");
+});
+
+it("does not count missing receipts or reopen legacy approvals", () => {
+  expect(reviewCounts([{...rows[2],file:false},{...rows[0],Status:"Approved"}])).toMatchObject({
+    files:1, receipts:0, counts:{Accepted:1,Submitted:1,"Needs my review":1},
+  });
 });
