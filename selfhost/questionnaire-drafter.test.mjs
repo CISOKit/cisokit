@@ -86,7 +86,7 @@ it("sends only redacted topics and status, keeps drafts on errors and skips gaps
   expect(await polishDraft(row,env)).toContain("register shows");
   const request = fetch.mock.calls[0][1];
   expect(request.body).not.toMatch(/Pat|Jones|123456|example.invalid|abcdef|xyz789|Private file|blob/i);
-  expect(JSON.parse(JSON.parse(request.body).messages[1].content)).toEqual({question:"mfa",controls:[{topic:"mfa",status:"Active"}]});
+  expect(JSON.parse(JSON.parse(request.body).messages[1].content)).toMatchObject({question:"mfa",controls:[{topic:"mfa",status:"Active"}],layers:{"Layer 1 - Policy":[],"Layer 2 - Control and Procedure":[{cite:"[Control: {0}]",topic:"mfa",status:"Active"}],"Layer 3 - Evidence":[],"Layer 4 - Compensating or Mitigating Controls":[]}});
   expect(request.signal).toBeInstanceOf(AbortSignal);
   expect(await polishDraft(row,env)).toBe(row.reply);
   fetch.mockResolvedValueOnce(new Response(JSON.stringify({

@@ -48,8 +48,8 @@ export function AIAdvice({admin, controls}: {admin:boolean; controls?:Record<str
           onChange={event => {setValue(event.target.value); setResult("");}}/>
       </label>}
       <p className="!m-0 text-sm text-muted-foreground">{controls
-        ? "Sends redacted test procedures and evidence metadata to your configured model. Files stay here."
-        : "Sends your redacted question and workspace facts to your configured model. Leave out sensitive details."}</p>
+        ? "Sends redacted test procedures and evidence metadata to your configured model. Files stay here. The reply cites workspace records as facts, marks model judgment with [Inference], and checks policies, controls, evidence, and compensating controls."
+        : "Sends your redacted question and workspace facts to your configured model. Leave out sensitive details. The reply cites workspace records as facts, marks model judgment with [Inference], and checks policies, controls, evidence, and compensating controls."}</p>
       <button className="btn-primary justify-self-start" disabled={busy || !value.trim()}>
         {busy ? "Reviewing..." : controls ? "Review evidence quality" : "Ask advisor"}
       </button>

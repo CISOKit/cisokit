@@ -112,8 +112,18 @@ export async function polishDraft(row, env, onAccepted = () => {}) {
   try {
     if (row.controls.some(c => !eligible.test(c.status))) return fallback;
     const summary = row.controls.map(c => ({topic: redact(c.title), status: c.status}));
-    const instruction = "Choose the clearest wording for each control in order. Return only sentences in one of these forms: The register shows {0} as Active. We record {0} as Active. The recorded status of {0} is Active. Keep the numbered placeholders {0}, {1} and use the exact supplied status instead of Active.";
-    const facts = {question:redact(row.question), controls:summary};
+    const instruction = "Use the four layers only as context. Choose the clearest wording for each control in order. Return only sentences in one of these forms: The register shows {0} as Active. We record {0} as Active. The recorded status of {0} is Active. Keep the numbered placeholders {0}, {1} and use the exact supplied status instead of Active.";
+    // Project the draft into the same four grounded layers. Only recognized topic
+    // words and enumerated statuses leave the workspace, so titles stay local.
+    const topics = rows => (rows || []).slice(0, 4).map(item => redact(item.title)).filter(Boolean);
+    const policies = topics(row.policies), evidence = topics(row.evidence);
+    const facts = {question:redact(row.question), controls:summary, layers:{
+      "Layer 1 - Policy":policies.map(topic => ({cite:"[Policy: " + topic + "]", topic, "Review state":"Approved"})),
+      "Layer 2 - Control and Procedure":summary.map((c, i) => ({cite:"[Control: {" + i + "}]", ...c})),
+      "Layer 3 - Evidence":evidence.map(topic => ({cite:"[Evidence: " + topic + "]", topic})),
+      // Compensating records are not part of a draft row. The reply is rebuilt locally.
+      "Layer 4 - Compensating or Mitigating Controls":[],
+    }};
     const text = await askAI(env, instruction, facts, {polish:true});
     // Accept wording changes only. Restore private titles locally and preserve source facts.
     if (!text || text.length > 1500) return fallback;

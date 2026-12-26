@@ -149,3 +149,118 @@ it("aborts stalled reads and rejects redirects without retry",async()=>{
     expect(timeout).toHaveBeenCalledWith(20000);
   } finally { timeout.mockRestore(); }
 });
+
+const layerNames = ["Layer 1 - Policy", "Layer 2 - Control and Procedure", "Layer 3 - Evidence",
+  "Layer 4 - Compensating or Mitigating Controls"];
+
+it("adds the citation, inference, gap and four-layer harness rules to every system prompt", async () => {
+  const fetch = vi.fn().mockImplementation(async () => response("ok"));
+  vi.stubGlobal("fetch", fetch);
+  await askAI(config, "Review", {layers:{}});
+  await askAI({...config, AI_PROVIDER:"anthropic"}, "Review", {layers:{}});
+  await askAI(local, "Polish", {layers:{}}, {polish:true});
+  const systems = fetch.mock.calls.map(([, options]) => {
+    const body = JSON.parse(options.body);
+    return body.system ?? body.messages[0].content;
+  });
+  expect(systems).toHaveLength(3);
+  for (const system of systems) {
+    expect(system).toContain("Cite every fact: every factual claim must cite the exact provided workspace record label");
+    for (const label of ["[Policy: <title>]", "[Control: <title>]", "[Evidence: <title>]", "[Risk/Exception: <title>]"])
+      expect(system).toContain(label);
+    expect(system).toContain("Never invent or assume facts that are not present in the provided workspace payload.");
+    expect(system).toContain("must start with [Inference]");
+    expect(system).toContain("separate verified workspace facts from model judgment or potential hallucination");
+    expect(system).toContain("Gap: no supporting record found");
+    for (const layer of ["Layer 1 Policy", "Layer 2 Control and Procedure", "Layer 3 Evidence",
+      "Layer 4 Compensating or Mitigating Controls"]) expect(system).toContain(layer);
+  }
+  expect(systems[2]).toContain("do not add labels or citations");
+  expect(systems[0]).not.toContain("do not add labels or citations");
+});
+
+it("projects questionnaire polish into four redacted layers without private titles", async () => {
+  const fetch = vi.fn().mockResolvedValue(response("We record {0} as Active."));
+  vi.stubGlobal("fetch", fetch);
+  const row = {state:"Drafted", question:"MFA for confidential?",
+    controls:[{title:"MFA confidential", status:"Active"}],
+    policies:[{title:"MFA policy confidential"}], evidence:[{title:"MFA log confidential"}],
+    reply:"Our control register lists \"MFA confidential\" as Active."};
+  expect(await polishDraft(row, local)).toBe('We record "MFA confidential" as Active. Approved policy: MFA policy confidential. Evidence Vault: MFA log confidential.');
+  const body = fetch.mock.calls[0][1].body;
+  const facts = JSON.parse(JSON.parse(body).messages.at(-1).content);
+  expect(Object.keys(facts.layers)).toEqual(layerNames);
+  expect(facts.layers["Layer 2 - Control and Procedure"]).toEqual([{cite:"[Control: {0}]", topic:"mfa", status:"Active"}]);
+  expect(facts.layers["Layer 1 - Policy"][0].cite).toBe("[Policy: mfa policy]");
+  expect(facts.layers["Layer 3 - Evidence"][0].cite).toBe("[Evidence: mfa log]");
+  expect(body).not.toContain("confidential");
+});
+
+it("populates all four grounded layers on evidence review and advisor requests with redaction", async () => {
+  const express = (await import("express")).default;
+  const {mountAI} = await import("./ai-routes.mjs");
+  const {randomUUID} = await import("node:crypto");
+  const store = new Map();
+  const bucket = kind => store.get(kind) ?? store.set(kind, new Map()).get(kind);
+  const db = {
+    list: async kind => [...bucket(kind).values()],
+    put: async (kind, data, id = randomUUID()) => { bucket(kind).set(id, {...data, id}); return id; },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.user = {role:"editor", email:"editor@example.invalid"}; next(); });
+  mountAI(app, {db, env:{AI_PROVIDER:"openai", AI_MODEL:"sample", AI_API_KEY:"test-only-key"}, actorOf:user => user.email});
+  const {createServer} = await import("node:http");
+  const server = createServer(app).listen(0, "127.0.0.1");
+  await new Promise(resolve => server.once("listening", resolve));
+  const outbound = vi.fn().mockImplementation(async () => response("[Control: MFA enrollment] ok"));
+  const localFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (url, options) => String(url).startsWith("http://127.0.0.1:") ? localFetch(url, options) : outbound(url, options));
+  try {
+    const mfa = await db.put("controls", {title:"MFA enrollment", Status:"Active", domain:"Access",
+      "Test procedure":"Check enrollment", "Test result":"Failed"});
+    const sso = await db.put("controls", {title:"Single sign-on for Access", Status:"Active", domain:"Access",
+      "Test result":"Passed"});
+    await db.put("control-tests", {control:mfa, result:"Passed", at:"2026-01-02T00:00:00.000Z"});
+    const file = await db.put("evidence-vault", {title:"Access enrollment log", Control:mfa, form:"file",
+      object:"raw-file", content:"raw-content", Description:"password: hidden", uploadedAt:"2026-01-01"});
+    await db.put("evidence-vault", {title:"Binary blob", Control:mfa, form:"file", bytes:undefined});
+    await db.put("auditor", {evidenceId:file, Status:"Accepted"});
+    await db.put("policies", {title:"Access control policy", "Review state":"Approved",
+      "Policy text":"Require MFA enrollment for access. Contact owner@example.invalid."});
+    await db.put("policies", {title:"Draft access policy", "Review state":"Draft", "Policy text":"MFA enrollment"});
+    await db.put("risks", {title:"Account takeover", Response:"Mitigate", Treatment:"Enforce MFA enrollment",
+      "Mitigating controls":sso, Likelihood:"High", Impact:"High"});
+    await db.put("exceptions", {Control:mfa, State:"Approved", Reason:"Legacy access migration", Expires:"2027-01-01",
+      Approver:"approver@example.invalid"});
+    const post = async (path, body) => {
+      const res = await fetch("http://127.0.0.1:" + server.address().port + path, {method:"POST",
+        headers:{"content-type":"application/json"}, body:JSON.stringify(body)});
+      expect(res.status, path).toBe(200);
+    };
+    await post("/api/ai/review-evidence", {controlId:mfa});
+    await post("/api/ai/advisor", {question:"Is MFA enrollment covered for access?"});
+    expect(outbound).toHaveBeenCalledTimes(2);
+    for (const [index, [, options]] of outbound.mock.calls.entries()) {
+      const sent = JSON.parse(options.body);
+      const payload = JSON.parse(sent.messages.at(-1).content);
+      const layers = index === 0 ? payload.layers : payload.facts.layers;
+      expect(Object.keys(layers), String(index)).toEqual(layerNames);
+      expect(layers["Layer 1 - Policy"].map(row => row.cite)).toEqual(["[Policy: Access control policy]"]);
+      expect(layers["Layer 2 - Control and Procedure"][0]).toMatchObject({cite:"[Control: MFA enrollment]",
+        "Test procedure":"Check enrollment", "Latest test outcome":"Passed"});
+      expect(layers["Layer 3 - Evidence"]).toContainEqual(expect.objectContaining({cite:"[Evidence: Access enrollment log]",
+        form:"file", "Review state":"Accepted", locked:true}));
+      const compensating = layers["Layer 4 - Compensating or Mitigating Controls"];
+      expect(compensating).toContainEqual(expect.objectContaining({cite:"[Control: Single sign-on for Access]", relation:"Related control"}));
+      expect(compensating).toContainEqual(expect.objectContaining({cite:"[Risk/Exception: Account takeover]",
+        Treatment:"Enforce MFA enrollment", mitigatingControls:["Single sign-on for Access"]}));
+      expect(compensating).toContainEqual(expect.objectContaining({cite:"[Risk/Exception: Approved exception for MFA enrollment]",
+        State:"Approved", Reason:"Legacy access migration"}));
+      expect(options.body).not.toMatch(/raw-|hidden|example\.invalid|Draft access policy|test-only-key/);
+      expect(sent.messages[0].content).toContain("[Inference]");
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
