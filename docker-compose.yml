@@ -84,6 +84,7 @@ services:
       - PUBLIC_ORIGIN
       - PUBLIC_GUIDES
       - REMINDER_WEBHOOK_URL
+      - TRUST_WEBHOOK_URL
       - MANAGED_HOSTING_URL
       - SSO_PROVIDER
       - SSO_PROTOCOL

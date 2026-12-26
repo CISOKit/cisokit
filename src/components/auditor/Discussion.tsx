@@ -31,13 +31,13 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
   };
   return <section className="col-span-full grid gap-3 border-t pt-3 text-sm">
     <h3>Discussion</h3>
-    {!!row.auditClosed && <p>Audit closed. You can still add comments.</p>}
+    {!!row.auditClosed && <p>Audit closed. Discussion is read-only.</p>}
     {row.Status === "Responded" && !!row.resubmittedAt && <p>Resubmitted {String(row.resubmittedAt)}</p>}
     {(row.comments as Comment[] || []).map((c,i) => <article key={i} className="rounded-lg bg-surface p-3 [overflow-wrap:anywhere]">
       <strong>{c.action === "return" && "Returned by "}{c.author}</strong> ({c.role}) - {new Date(c.at).toLocaleString()}
       <p className="whitespace-pre-wrap">{c.message}</p>
     </article>)}
-    <label>{review ? "Comment or review reason" : "Comment"}
+    {!row.auditClosed && <><label>{review ? "Comment or review reason" : "Comment"}
       <textarea value={message} maxLength={4000} onChange={e => setMessage(e.target.value)}/>
     </label>
     <div className="flex flex-wrap gap-2">
@@ -48,6 +48,7 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
           <button type="button" disabled={busy} onClick={() => void submit("accept")}>Accept evidence</button>}
       </>}
     </div>
+    </>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

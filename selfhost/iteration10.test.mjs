@@ -1,3 +1,11 @@
+/** Loopback API regression tests with isolated sessions and encrypted storage fixtures. */
+import { assignedRequest, decideTrustRequest, visibleRows } from "./workflows.mjs";
+import { lastTestOf, latestResultOf } from "../src/lib/control-gaps";
+import { readZip } from "./audit-pack.mjs";
+import { cloudMigration } from "./cloud-migration.mjs";
+import { library, ticketSample } from "./inventory-import.mjs";
+import { sendWebhook } from "./siem-audit.mjs";
+vi.mock("./siem-audit.mjs", async original => ({...await original(), sendWebhook:vi.fn()}));
 import { beforeAll, beforeEach, afterEach, afterAll, it, expect, vi } from "vitest";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -66,6 +74,8 @@ beforeAll(async()=>{
 beforeEach(async()=>{
   const {createApi}=await import("./api.mjs");
   app=await createApi();
+  vi.stubEnv("TRUST_WEBHOOK_URL","");
+  sendWebhook.mockReset();
   rows.clear();
   objects.clear();
   sessions.clear();
@@ -88,6 +98,205 @@ async function call(path,body,cookie=admin,status=200) {
 }
 const get=async path=>(await call(path)).json();
 const save=async (kind,row)=>(await (await call("data/"+kind,row)).json()).id;
+
+// Exercise real group mapping and invite scope instead of bypassing authentication.
+async function member(role) {
+  const sid = randomUUID();
+  vi.stubEnv("SSO_JIT","true");
+  vi.stubEnv("SSO_GROUP_ROLES",JSON.stringify({viewer:"viewer",editor:"editor",auditor:"auditor",guest:"guest"}));
+  await db.remember("session",sid,{email:testAddress(role),groups:[role]});
+  return "sid="+sid;
+}
+
+const tickets = {mode:"tickets", csv:'id,title\r\n2,"Release, two"\r\n1,First', size:1, seed:"ab".repeat(16)};
+const packInput = {mode:"preview", format:"csv", title:"Internal", version:"1", source:"Team",
+  content:"code,title,description\nA1,Inventory,List all systems\nA2,Review,Check access"};
+
+it("keeps assignments separate from completed tests until a result is recorded",()=>{
+  const tests = [{control:"c",at:"2026-01-01",result:"Failed"},
+    {control:"c",source:"assigned",recordedAt:"2026-02-01",result:"Not run"}];
+  expect(lastTestOf({id:"c"},tests)).toBe("2026-01-01");
+  expect(latestResultOf({id:"c"},tests)).toBe("Failed");
+  tests[1].result = "Passed";
+  expect(latestResultOf({id:"c"},tests)).toBe("Passed");
+});
+
+it("limits engagement assignments and keeps NDA links out of reader projections",()=>{
+  const email = testAddress("reader");
+  const user = {role:"auditor",email,invite:"link",audit:"one"};
+  expect(assignedRequest(user,{"Auditor email":email,Audit:"one"})).toBe(true);
+  expect(assignedRequest(user,{"Auditor email":email,Audit:"two"})).toBe(false);
+  const row = {id:"r",title:"Review",Status:"Pending",ndaEvidenceId:"private"};
+  expect(decideTrustRequest(row,"approve").record.ndaEvidenceId).toBe("private");
+  const visible = visibleRows({role:"guest",email},"trust",[{...row,Audience:"Public",Statement:"Shared"}]);
+  expect(visible).toEqual([{title:"Review",Audience:"Public",Statement:"Shared"}]);
+});
+
+it("validates every cell, stable population IDs and library codes before storage",()=>{
+  const sample = ticketSample(tickets);
+  expect(ticketSample({...tickets,csv:'id,title\n1,First\n2,"Release, two"'})).toMatchObject({
+    selected:sample.selected, populationSha256:sample.populationSha256, drawnRows:sample.drawnRows});
+  expect(ticketSample({...tickets,csv:"title\nChange"}).selected).toEqual(["Change"]);
+  for (const csv of ["id\n1\n1","id,title\n1","id\n\"unclosed","id\n\"ok\"more","id\n1\n\n2",
+    "id,"+"x,".repeat(32)+"z\n1", "id\n"+Array.from({length:5001},(_,i)=>i).join("\n"),
+    ...["=","+","-","@","\t","\r"].map(c=>'id,title\n1,"'+c+'bad"')])
+    expect(()=>ticketSample({...tickets,csv})).toThrow();
+  for (const value of [" =1","\uff0b1","@cmd","\ud800"]) {
+    expect(()=>ticketSample({...tickets,csv:"id,title\n1,"+value})).toThrow();
+    expect(()=>library({...packInput,title:value})).toThrow();
+    expect(()=>library({...packInput,format:"json",content:JSON.stringify([{code:"A",title:value,description:"Check"}])})).toThrow();
+  }
+  expect(library({...packInput,format:"json",content:JSON.stringify([{code:"A",title:"Test",description:"Check"}])}).requirements).toHaveLength(1);
+  expect(()=>library({...packInput,content:packInput.content.replace("A2","a1")})).toThrow();
+});
+
+it("assigns runs to writers, preserves collector results and replaces only matching cadence reminders",async()=>{
+  const control = await db.put("controls",{title:"Access","Cadence days":"30"});
+  const path = "controls/"+control+"/runs";
+  const body = {owner:"Tester",status:"Scheduled",dueDate:new Date().toISOString().slice(0,10)};
+  const collector = await db.put("control-tests",{control,result:"Not run"});
+  for (const role of ["viewer","auditor","guest"]) await call(path,body,await member(role),403);
+  for (const invalid of [{status:"Unknown"},{id:collector},{dueDate:"2025-02-29"},{evidenceId:randomUUID()}])
+    await call(path,{...body,...invalid},admin,400);
+  await call("controls/"+randomUUID()+"/runs",body,admin,400);
+  const {id} = await (await call(path,body,await member("editor"))).json();
+  expect(await get("reminders")).toMatchObject([{kind:"control-tests",id,owner:"Tester"}]);
+  await call(path,{...body,dueDate:"2020-01-01"});
+  expect(await get("reminders")).toHaveLength(2);
+  const evidenceId = await db.put("evidence-vault",{title:"Record"});
+  await call(path,{...body,id,status:"Passed",note:"Checked",evidenceId});
+  expect((await db.lockRecord("control-tests",id)).evidenceId).toBe(evidenceId);
+  expect(await db.lockRecord("control-tests",id)).toMatchObject({result:"Passed",note:"Checked",recordedBy:"Operator"});
+  expect(await db.list("history")).toMatchObject([{previous:{id,status:"Scheduled"}}]);
+  expect(await get("reminders")).toMatchObject([{state:"overdue"}]);
+});
+
+it("scopes engagement selection, ticket samples and ZIP packs to the audit",async()=>{
+  const email = testAddress("auditor");
+  const first = await db.put("audits",{title:"First","Auditor email":email});
+  const second = await db.put("audits",{title:"Second","Auditor email":email});
+  for (const Audit of [first,second]) await db.put("auditor",{Audit,title:Audit,"Auditor email":email});
+  const invite = await db.put("invites",{role:"auditor",email,audit:first,expires:"2099-01-01"});
+  const sid = randomUUID(), cookie = "sid="+sid;
+  await db.remember("session",sid,{invite});
+  expect(await (await call("engagements",undefined,cookie)).json()).toMatchObject([{id:first}]);
+  expect(await (await call("engagements",undefined,await member("auditor"))).json()).toHaveLength(2);
+  await call("engagements?engagement="+second,undefined,cookie,404);
+  await call("data/auditor?engagement="+second,undefined,cookie,404);
+  expect(await get("data/auditor?engagement="+second)).toMatchObject([{Audit:second}]);
+  const path = "audits/"+first+"/sample";
+  await call(path,{...tickets,csv:"title\n=1"},admin,400);
+  await call(path,{...tickets,csv:"a".repeat(1048577)},admin,413);
+  const draw = await (await call(path,tickets)).json();
+  await call("audits/"+second+"/sample",tickets);
+  expect(await get("data/audit-samples?engagement="+first)).toMatchObject([{id:draw.id}]);
+  const entries = readZip(Buffer.from(await (await call("pack/"+first+"/zip")).arrayBuffer()));
+  const manifest = JSON.parse(entries["manifest.json"]);
+  expect(manifest.samples).toMatchObject([{audit:first,drawnRows:draw.drawnRows,seed:tickets.seed}]);
+  expect(JSON.stringify(manifest)).not.toContain(second);
+  for (const suffix of ["","/zip"]) await call("pack/"+second+suffix,undefined,cookie,403);
+  const [visible] = await (await call("engagements",undefined,cookie)).json();
+  expect(visible.samples).toEqual([expect.objectContaining({id:draw.id})]);
+  expect(visible.samples[0]).not.toHaveProperty("drawnRows");
+  await db.put("audits",{title:"First","Auditor email":email,closedAt:new Date().toISOString()},first);
+  await call("invite",{audit:first},admin,409);
+  const request = (await db.list("auditor")).find(r => r.Audit === first);
+  await call("auditor/"+request.id+"/comment",{message:"Late"},cookie,409);
+  const controlId = await db.put("controls",{title:"Review"});
+  const id = await db.put("collection-playbooks",{auditId:first,controlId,title:"Frozen"});
+  await call("collection-playbooks",{id,controlId,title:"Move",steps:[]},admin,409);
+  const deleted = await fetch(base+"collection-playbooks/"+id,{method:"DELETE",headers:{origin,cookie:admin}});
+  expect(deleted.status).toBe(409);
+  await call(path,tickets,admin,409);
+  expect((await get("pack/"+first)).samples).toHaveLength(1);
+});
+
+it("rejects stale assignments and orphan requests across list, search, review and download",async()=>{
+  const cookie = await member("auditor");
+  const other = await db.put("audits",{title:"Private audit","Auditor email":testAddress("other")});
+  for (const Audit of [other,randomUUID()]) {
+    const id = await db.put("auditor",{Audit,title:"Private title","Auditor email":testAddress("auditor"),objectId:randomUUID()});
+    await call("auditor/"+id+"/file",undefined,cookie,404);
+    for (const op of ["comment","return","accept"]) await call("auditor/"+id+"/"+op,{message:"Review",reason:"Review"},cookie,404);
+  }
+  for (const path of ["engagements","data/auditor","search"]) {
+    const result = await call(path,path==="search"?{query:"Private"}:undefined,cookie);
+    expect(await result.text()).not.toContain("Private");
+  }
+});
+
+it("previews without writing, protects built-ins and maps an imported library",async()=>{
+  await call("frameworks/load",{frameworks:["essentials"]});
+  const before = await get("frameworks/state");
+  const path = "frameworks/import";
+  await call(path,packInput,await member("editor"),403);
+  await call(path,{...packInput,content:packInput.content.replace("A2","A1")},admin,400);
+  await call(path,{...packInput,content:"x".repeat(1048577)},admin,413);
+  expect(await (await call(path,packInput)).json()).toMatchObject({requirementCount:2});
+  expect(await get("frameworks/state")).toEqual(before);
+  const commit = {...packInput,mode:"commit"};
+  const {id} = await (await call(path,commit)).json();
+  await call(path,commit,admin,409);
+  const state = await get("frameworks/state");
+  expect(state.loadedFrameworks[0]).toEqual(before.loadedFrameworks[0]);
+  const pack = state.loadedFrameworks.find(f=>f.id===id);
+  expect(pack.requirements).toHaveLength(2);
+  const control = state.controls[0].id;
+  await call("frameworks/map",{requirement:pack.requirements[0].id,control,remove:"false"},admin,400);
+  await call("frameworks/map",{requirement:pack.requirements[0].id,control},await member("viewer"),403);
+  await call("frameworks/map",{requirement:pack.requirements[0].id,control});
+  expect((await get("frameworks/state")).loadedFrameworks.find(f=>f.id===id).mappedRequirements).toBe(1);
+  const builtin = (await db.list("framework-requirements")).find(r=>r.framework==="essentials");
+  await call("frameworks/map",{requirement:builtin.id,control},admin,400);
+});
+
+it("keeps signed documents private and delivers only an optional redacted notification",async()=>{
+  const body = {title:"Customer",email:testAddress("reader"),reason:"Private"};
+  await call("public/request",body,"");
+  expect(sendWebhook).not.toHaveBeenCalled();
+  vi.stubEnv("TRUST_WEBHOOK_URL","https://notify.example.test/");
+  sendWebhook.mockRejectedValueOnce(Error("offline"));
+  expect(await (await call("public/request",body,"")).json()).toEqual({ok:true});
+  const [request,second] = await get("data/trust-requests");
+  expect(sendWebhook).toHaveBeenCalledWith(process.env.TRUST_WEBHOOK_URL,null,expect.any(String),false);
+  expect(JSON.parse(sendWebhook.mock.calls[0][2])).toEqual({requestId:second.id,audience:"Trust Center",timestamp:expect.any(String)});
+  const evidenceId = await save("evidence-vault",{title:"Signed",file:Buffer.from("Signed").toString("base64")});
+  const path = "trust-requests/"+request.id+"/nda";
+  await call(path,{evidenceId},await member("editor"),403);
+  await call(path,{evidenceId:randomUUID()},admin,400);
+  await call(path,{evidenceId});
+  expect((await get("data/trust-requests"))[0].ndaEvidenceId).toBe(evidenceId);
+  expect(JSON.stringify(await get("public"))).not.toContain(evidenceId);
+  const guest = await member("guest");
+  await call("file/"+evidenceId,undefined,guest,403);
+  await call("file/"+evidenceId,undefined,await member("auditor"),403);
+  expect(JSON.stringify(await get("public/status"))).not.toContain(evidenceId);
+  await call("data/trust-requests",undefined,guest,403);
+  expect(await (await call("data/trust",undefined,guest)).text()).not.toContain(evidenceId);
+});
+
+it("round trips inventory fields through encrypted backups and the migration ZIP",async()=>{
+  const audit = await db.put("audits",{title:"Review"});
+  await call("audits/"+audit+"/sample",tickets);
+  await call("frameworks/import",{...packInput,mode:"commit"});
+  await db.put("control-tests",{source:"assigned",status:"Scheduled",dueDate:"2026-12-25"});
+  const bytes = Buffer.from("Signed agreement");
+  const evidenceId = await save("evidence-vault",{title:"Agreement",file:bytes.toString("base64")});
+  const request = await db.put("trust-requests",{title:"Request"});
+  await call("trust-requests/"+request+"/nda",{evidenceId});
+  const {object} = await db.lockRecord("evidence-vault",evidenceId);
+  const passphrase = randomUUID();
+  const {records,files} = unpack(passphrase,await (await call("export",{passphrase})).text());
+  expect(files[object]).toBe(bytes.toString("base64"));
+  const {zip,manifest} = await cloudMigration({...db,migrationSourceId:()=>tenant},async id=>Buffer.from(files[id],"base64"));
+  expect(manifest.formatVersion).toBe(2);
+  const entries = readZip(zip);
+  expect(entries["evidence/"+object]).toEqual(bytes);
+  for (const kind of ["evidence-vault","control-tests","audit-samples","frameworks","framework-requirements","trust-requests"]) {
+    expect(records[kind]).toEqual(JSON.parse(JSON.stringify(await db.list(kind))));
+    expect(JSON.parse(entries["data/"+kind+".json"])).toEqual(records[kind]);
+  }
+});
 
 it("rejects stale risk forms after approval and after a new treatment plan",async()=>{
   const risk={title:"Recovery",Owner:"Team",Likelihood:"High",Impact:"Medium",Response:"Accept",
@@ -422,6 +631,11 @@ async function localStore(onTestFinished) {
 // Build the SPA in memory and sign in from an empty browser context.
 if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matrices, POAM, campaigns, questionnaires, sealed sampling and NDA access",async({onTestFinished})=>{
   if(process.env.CISOKIT_TEST_STORE_PORT) await localStore(onTestFinished);
+  await serveWorkspace();
+  await exerciseWorkspace();
+},120000);
+
+async function serveWorkspace() {
   const {build}=await import("vite");
   const {default:config}=await import("./vite.config.mjs");
   const bundle=await build({...config,configFile:false,logLevel:"error",
@@ -434,6 +648,85 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matri
     const item=assets.get(req.path) ?? assets.get("/index.html");
     res.type(item.fileName.split(".").at(-1)).send(item.type==="chunk"?item.code:item.source);
   });
+}
+
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and switches engagements in the browser",async()=>{
+  await serveWorkspace();
+  const {chromium} = await import("playwright");
+  const browser = await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    page.setDefaultNavigationTimeout(30000);
+    const errors = [];
+    page.on("pageerror",error=>errors.push(error.message));
+    await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await db.put("setup",{title:"Workspace"});
+    const Control = await db.put("controls",{title:"Inventory check"});
+    const audits = [];
+    for (const title of ["Spring","Fall"]) {
+      const Audit = await db.put("audits",{title,Control,Frequency:"Weekly","Auditor email":testAddress("audit")});
+      audits.push(Audit);
+      await db.put("auditor",{Audit,title:title+" request",Status:"Open","Auditor email":testAddress("audit")});
+    }
+    await page.goto(origin+"/controls");
+    await page.getByRole("button",{name:"Assign test"}).click();
+    await page.locator('select[name="control"]').selectOption(Control);
+    await page.getByLabel("Tester",{exact:true}).fill("Reviewer");
+    await page.locator('[name="dueDate"]').fill("2027-01-15");
+    await page.getByText("Save run",{exact:true}).click();
+    await page.getByText("Edit run",{exact:true}).waitFor();
+    await page.goto(origin+"/auditor");
+    await page.getByRole("combobox",{name:"Engagement",exact:true}).selectOption(audits[1]);
+    await page.getByText("Fall request",{exact:true}).first().waitFor();
+    expect(await page.getByText("Spring request",{exact:true}).count()).toBe(0);
+    await page.goto(origin+"/audits");
+    await page.getByRole("combobox",{name:"Engagement",exact:true}).selectOption(audits[1]);
+    await page.getByRole("button",{name:"Show details"}).first().click();
+    await page.getByText("Sample tickets from CSV").click();
+    const csv = text => ({name:"data.csv",mimeType:"text/csv",buffer:Buffer.from(text)});
+    await page.getByLabel("Ticket population").setInputFiles(csv(tickets.csv));
+    await page.getByLabel("Sample size",{exact:true}).fill("1");
+    await page.getByText("Draw ticket sample",{exact:true}).click();
+    await page.getByText("Recorded samples (1)").click();
+    await page.getByText("Drawn tickets").click();
+    expect((await db.list("audit-samples"))[0].audit).toBe(audits[1]);
+    const invite = await db.put("invites",{role:"auditor",email:testAddress("audit"),audit:audits[1],expires:"2099-01-01"});
+    const sid = randomUUID();
+    await db.remember("session",sid,{invite});
+    const reviewer = await browser.newPage();
+    reviewer.setDefaultTimeout(10000);
+    reviewer.setDefaultNavigationTimeout(30000);
+    await reviewer.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await reviewer.context().addCookies([{name:"sid",value:sid,url:origin}]);
+    await reviewer.goto(origin+"/auditor?engagement="+audits[0]);
+    await reviewer.getByText("0 of 1 requests answered").waitFor();
+    await reviewer.getByText("2 tickets",{exact:true}).waitFor();
+    expect(await reviewer.locator("body").textContent()).not.toContain("Spring");
+    await reviewer.close();
+    await page.goto(origin+"/control-crosswalk");
+    await page.getByText("Import a requirement library").click();
+    for (const [label,value] of [["Pack title","Internal"],["Version","1"],["Source","Team"]])
+      await page.getByLabel(label,{exact:true}).fill(value);
+    await page.getByLabel("Library file").setInputFiles(csv(packInput.content));
+    await page.getByText("Preview library",{exact:true}).click();
+    await page.getByText("Confirm import",{exact:true}).click();
+    await page.getByText("Map a custom requirement").click();
+    await page.getByText("Save mapping",{exact:true}).click();
+    await page.getByText("Mapping saved.").waitFor();
+    const evidenceId = await save("evidence-vault",{title:"Agreement",file:Buffer.from("Document").toString("base64")});
+    await call("public/request",{email:testAddress("reader"),title:"Company"},"");
+    await page.goto(origin+"/trust");
+    await page.getByText("Signed NDA documents").click();
+    await page.getByRole("combobox",{name:"Vault file",exact:true}).selectOption(evidenceId);
+    await page.getByRole("button",{name:"Link signed NDA"}).click();
+    await page.locator('a[href="/api/file/'+evidenceId+'"]').waitFor();
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+},120000);
+
+async function exerciseWorkspace() {
   const {encode}=await import("./operator.mjs");
   const password=randomUUID();
   vi.stubEnv("ADMIN_HASH",await encode(password));
@@ -580,7 +873,7 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matri
   } finally {
     await browser.close();
   }
-},120000);
+}
 
 
 it("requires a different evidence uploader to accept a response", async () => {

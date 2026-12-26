@@ -1,5 +1,6 @@
+/** Access review decisions and scoped audit discussion. */
 import { createHash, randomUUID } from "node:crypto";
-import { assignedRequest } from "./workflows.mjs";
+import { assignedAudit, assignedRequest } from "./workflows.mjs";
 import { staff } from "./policy.mjs";
 
 const normalize = value => (value || "").trim().toLowerCase();
@@ -116,11 +117,14 @@ export function mountReviews(app, {db, actorOf, evidenceLocked}) {
       const status = await db.transaction(async store => {
         const row = await store.lockRecord("auditor",req.params.id);
         if (!row || (role === "auditor" && !assignedRequest(req.user,row))) return 404;
+        // Request before audit matches acceptance and serializes comments with closure.
+        const audit = row.Audit && await store.lockRecord("audits",row.Audit);
+        if (role === "auditor" && !assignedAudit(req.user,audit)) return 404;
+        if (audit?.closedAt) return 409;
         const message = req.body?.[action === "return" ? "reason" : "message"];
         if (typeof message !== "string" || !message.trim() || message.length > 4000) return 400;
         const patch = {comments:[...(row.comments || []), {author,role,at:new Date().toISOString(),message:message.trim(),action}]};
         if (action === "return") {
-          if (row.Audit && (await store.lockRecord("audits",row.Audit))?.closedAt) return 409;
           if (row.Status !== "Responded" || await evidenceLocked(store,"auditor",row)) return 409;
           patch.Status = "Returned";
         }

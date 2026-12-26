@@ -68,7 +68,7 @@ export function AuditorShell({ audit, rows, onSignOut, ...thread }: AuditorShell
         <h2 id="sample-draw-title" className="inline-flex items-center gap-2 font-semibold"><Shuffle size={16} aria-hidden="true"/>Sample draw</h2>
         {draw ? <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">Population</dt>
-          <dd className="font-semibold tabular-nums">{draw.population} {draw.mode === "requests" ? "mapping receipts" : "evidence items"}</dd>
+          <dd className="font-semibold tabular-nums">{draw.population} {draw.mode === "tickets" ? "tickets" : draw.mode === "requests" ? "mapping receipts" : "evidence items"}</dd>
           <dt className="text-muted-foreground">Seed</dt>
           <dd><code className="break-all text-xs">{draw.seed}</code></dd>
         </dl> : <p className="mt-2 text-muted-foreground">No sample recorded.</p>}

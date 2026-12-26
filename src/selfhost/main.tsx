@@ -1,3 +1,6 @@
+/** Workspace shell with role-specific views and engagement-scoped records. */
+import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
+import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";
@@ -251,18 +254,6 @@ const referencePrompt: Record<string, string> = {
   Audit: "Select an audit", Control: "Select a control", Evidence: "Select evidence",
 };
 const readyKey = "cisokit.workspace-ready";
-const auditPeriod = (row: Row) => {
-  const method = String(row.Method || "");
-  const seed = /Seed (\w+)/.exec(method)?.[1];
-  const population = Number(/ of (\d+) items/.exec(method)?.[1]);
-  return {
-    id: String(row.Audit || "unassigned"),
-    title: String(row.title || "Audit").replace(/ sample \d+ of \d+$/, ""),
-    "Period start": row["Period start"] || undefined,
-    "Period end": row["Period end"] || undefined,
-    draw: seed && Number.isFinite(population) ? { seed, population, mode: String(row.mode || "") } : undefined,
-  };
-};
 const readinessKey = "cisokit.readiness";
 /** Synthetic change in points over the last 30 days, shown only in the read-only sample workspace. */
 const sampleGains: Record<string, number> = { soc2: 6, "nist-csf": 4, iso27001: 9, pci: 3 };
@@ -443,7 +434,35 @@ export function App() {
   const [protocol, setProtocol] = useState("oidc");
   const [references, setReferences] = useState<Record<string, Row[]>>({});
   const [config, setConfig] = useState<Config>();
-  const [rows, setRows] = useState<Row[]>([]);
+  const [allRows, setRows] = useState<Row[]>([]);
+  type Draw = {id:string;mode:string;size:number;population:number;seed:string;populationSha256:string;headers?:string[];drawnRows?:string[][]};
+  type Engagement = {id:string;title:string;closed:boolean;samples:Draw[];"Period start"?:string;"Period end"?:string};
+  const [portal, setPortal] = useState<Engagement[]>([]);
+  const [selectedEngagement, selectEngagement] = useState(new URLSearchParams(location.search).get("engagement") || location.hash.slice(1));
+  // The portal list is scoped on the server, including for invitations sharing an email.
+  const choicesForAudit: Engagement[] = route === "audits" && !sample ? allRows.map(a => ({
+    id:a.id, title:a.title, closed:!!a.closedAt, samples:(references["audit-samples"] || []).filter(s => s.audit === a.id) as unknown as Draw[],
+  })) : portal;
+  // Search links use request IDs. Resolve them inside the server-authorized list.
+  const requestedAudit = route === "auditor" && allRows.find(r => r.id === selectedEngagement)?.Audit;
+  const engagement = choicesForAudit.find(a => a.id === (requestedAudit || selectedEngagement)) || choicesForAudit[0];
+  const rows = engagement ? allRows.filter(r => (route === "audits" ? r.id : r.Audit) === engagement.id) : allRows;
+  const switcher = engagement && <Surface as="section" className="grid gap-2">
+    <label>Engagement<select value={engagement.id} onChange={e => {
+      setLink(""); setNotice(""); setSheet(null); setCreating(false);
+      selectEngagement(e.target.value);
+      history.replaceState(null,"","?engagement="+encodeURIComponent(e.target.value));
+    }}>{choicesForAudit.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
+    {!!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
+      {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
+        <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code>{s.populationSha256}</code></p>
+        {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto"><table>
+          <thead><tr>{s.headers?.map(h => <th key={h}>{h}</th>)}</tr></thead>
+          <tbody>{s.drawnRows.map((row,i) => <tr key={i}>{row.map((cell,j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
+        </table></div></details>}
+      </article>)}
+    </details>}
+  </Surface>;
   const [edit, setEdit] = useState<Row>({});
   const [problem,setProblem] = useState<Problem>();
   const [error, setError] = useState("");
@@ -582,6 +601,7 @@ export function App() {
         const isStaff = !!c.role && ["admin", "editor", "viewer"].includes(c.role);
         if (c.role === "admin" && ["audits","trust-requests"].includes(route))
           setInvites(await api<Row[]>("data/invites"));
+        if (route === "auditor" && (isStaff || c.role === "auditor")) setPortal(await api<Engagement[]>("engagements"));
         if (isStaff || sample) {
           const dashboard = ["overview", "control-crosswalk"].includes(route);
           if (dashboard) setSummary(await api<Summary>("coverage"));
@@ -619,7 +639,7 @@ export function App() {
           }
           if (["controls","audits","evidence-vault"].includes(route)) {
             const kinds = route==="evidence-vault" ? ["evidence-versions","control-crosswalk","evidence-mapping",...(sample?[]:["audits"])] :
-              ["evidence-vault","evidence-mapping",...(route==="controls"?["control-tests","control-crosswalk"]:sample?["controls"]:["controls","auditor"]),
+              ["evidence-vault","evidence-mapping",...(route==="controls"?["control-tests","control-crosswalk"]:sample?["controls"]:["controls","auditor","audit-samples"]),
                 ...(c.role==="admin"||sample?["exceptions"]:[])];
             // Framework filter inputs on Evidence Vault are optional, so a denied read leaves the filter empty.
             const optional = route==="evidence-vault" ? ["control-crosswalk","evidence-mapping"] : [];
@@ -628,6 +648,10 @@ export function App() {
             setReferences(prev=>({...prev,...Object.fromEntries(details)}));
           }
           if (route === "vendors") setReferences({ Evidence: await api<Row[]>("data/evidence-vault") });
+          if (isStaff && !sample && route === "trust") {
+            const [requests,files] = await Promise.all(["trust-requests","evidence-vault"].map(k => api<Row[]>("data/"+k)));
+            setReferences(prev => ({...prev,"trust-requests":requests,"evidence-vault":files}));
+          }
           if (route==="trust-requests" && c.role==="admin") setReferences({trust:await api<Row[]>("data/trust"),rules:await api<Row[]>("trust/rules"),
             // Guest invite revocations are logged under "invites", so the access log keeps them too.
             events:(await api<Row[]>("data/events")).filter(e => String(e.kind || "").startsWith("trust") || e.kind === "invites")});
@@ -875,7 +899,7 @@ export function App() {
         setLink(result.link);
         setInvites(await api<Row[]>("data/invites"));
       }
-      if (path.endsWith("/sample")) setRows(await api<Row[]>("data/audits"));
+      if (path.endsWith("/sample")) window.dispatchEvent(new Event(RECORDS_CHANGED_EVENT));
       if (path==="access/campaign") setRows(await api<Row[]>("data/access"));
       if (path.startsWith("trust-requests/")) setRows(await api<Row[]>("data/trust-requests"));
       setNotice(done.replace("{n}", String(result.created ?? "")));
@@ -927,7 +951,7 @@ export function App() {
   const trustTabs = ([["trust", admin ? "Settings" : "Statements"], ["trust-requests", "Requests"], ["public", "Public preview"]] as const)
     .filter(([k]) => visible(k));
   const showTrustTabs = ready && !login && trustRoutes.includes(route) && trustTabs.length > 1;
-  const canCreate = ready && !login && visible(route) && !!fields.length && writable && !!createLabels[route] &&
+  const canCreate = !(route === "auditor" && engagement?.closed) && ready && !login && visible(route) && !!fields.length && writable && !!createLabels[route] &&
     (route !== "auditor" || admin);
   // An empty module already shows its create action in the designed empty state, so the header stays clear.
   const emptyOwnsCreate = rows.length === 0;
@@ -986,16 +1010,15 @@ export function App() {
   const plain = (f: string) => (r: Row) => r[f] || <span className="text-muted-foreground">Not set</span>;
   const ackCount = (r: Row) => acks.filter(a => a.policy === r.id && String(a.version) === String(r.version)).length;
   // A control result only counts once a test is on record, so the pill never says Passed next to "Never".
-  const lastTest = (r: Row) => r["Last tested"] ||
-    (references["control-tests"] || []).filter(t => t.control === r.id).map(t => t.recordedAt || t.at).filter(Boolean).sort().at(-1) || "";
+  const lastTest = (r: Row) => lastTestOf(r, references["control-tests"]);
   const statusFor = (r: Row): string => {
     switch (route) {
-      case "controls": return lastTest(r) ? r["Test result"] || "Not run" : "Not tested";
+      case "controls": return lastTest(r) ? latestResultOf(r, references["control-tests"]) : "Not tested";
       case "policies": return r["Review state"] || "Draft";
       case "vendors": return vendorStatus(r, today);
       case "risks": return r.acceptance || (overdue(r["Review date"]) ? "Review overdue" : r.Response || "Open");
       case "actions": return r.Status || "Open";
-      case "audits": return r.draw ? "Sample drawn" : (r.preview as unknown as { ready?: boolean })?.ready ? "Ready to sample" : "In preparation";
+      case "audits": return r.closedAt ? "Closed" : r.draw ? "Sample drawn" : (r.preview as unknown as { ready?: boolean })?.ready ? "Ready to sample" : "In preparation";
       case "access": return r.Decision || "Pending";
       case "trust": return r.Audience || "Private";
       case "integrations": return overdue(r["Review date"]) ? "Review overdue" : r["Review date"] ? "Current" : "Not reviewed";
@@ -1081,7 +1104,7 @@ export function App() {
   const ownerless = ["access", "people", "trust", "evidence-mapping", "control-crosswalk"];
   const recordDetail = (r: Row) => <>
     {route === "controls" && <Controls frameworkCount={frameworkData?.loadedFrameworks.length ? controlFrameworks(r).length : undefined} control={r} data={references} approve={admin ? body=>void action("data/exceptions",body,"Exception approved.",true) : undefined}/>}
-    {route === "audits" && <Audits audit={r} data={references} action={admin?action:undefined} downloadPack={downloadPack}/>}
+    {route === "audits" && <Audits key={r.id} audit={r} data={references} action={admin?action:undefined} downloadPack={downloadPack}/>}
     {route === "vendors" && <Vendors r={r} evidence={references.Evidence || []} writable={writable}/>}
     {route === "trust" && admin && r.Audience === "NDA approved" && !r["Approved email"] && r.Readers !== "Every approved reader" && <p>No reader assigned. Choose a named reader or every approved reader.</p>}
     {route === "trust" && role === "guest" && r.download && <a href={r.download}>Download statement</a>}
@@ -1125,7 +1148,7 @@ export function App() {
       <RiskTreatment risk={r} actions={references.actions || []} approve={admin?()=>void action("risks/"+r.id+"/accept",{revision:r.revision},"Risk acceptance approved.",true):undefined}/>
     )}
     {route === "controls" && (lastTest(r)
-      ? <p>Last automated test {day(lastTest(r))}</p>
+      ? <p>Last recorded test {day(lastTest(r))}</p>
       : r["Test result"] && r["Test result"] !== "Not run" &&
         <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or attach evidence to record a test.</p>)}
   </>;
@@ -1267,7 +1290,8 @@ export function App() {
   // Outside auditors get a lighter portal scoped to their audit.
   if (ready && role === "auditor" && route === "auditor") return (
     <div className="auditor-layout" data-testid="page-ready">
-      <AuditorShell audit={rows.length ? auditPeriod(rows[0]) : { id: "unassigned", title: "Your audit" }}
+      {switcher}
+      <AuditorShell key={engagement?.id} audit={engagement ? {...engagement, draw:engagement.samples[0]} : {id:"unassigned", title:"Your audit"}}
         rows={rows} role="auditor" onReview={reviewRequest} onSignOut={signOut} />
       <div className="auditor-tools">
         {notice && <p role="status">{notice}</p>}
@@ -1629,6 +1653,7 @@ export function App() {
                     </Surface>
                   </>
                 )}
+                {route === "control-crosswalk" && writable && !sample && <Libraries admin={admin} state={frameworkData}/>}
                 {route === "control-crosswalk" && <FrameworkCrosswalk canLoad={admin} enabled={frameworkEnabled} />}
                 {route === "control-crosswalk" && <CoverageTable frameworkNames={frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rows={summary?.rows || []}>
                   <section aria-labelledby="control-links-title" className="grid gap-3 border-t border-border pt-4">
@@ -1727,27 +1752,30 @@ export function App() {
                       renderTitle={r => <><span className="font-medium">{r.title}</span><br />{r.Email}</>} />
                   </Surface>
                 ))}
+                {route === "trust" && staff && !sample && <SignedDocuments requests={references["trust-requests"] || []} files={references["evidence-vault"] || []} admin={admin}/>}
+                {switcher}
                 {route === "auditor" && (
                   <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">
-                    <AuditorRequestList rows={rows} role={role || undefined} onReview={sample ? undefined : reviewRequest}
-                      auditTitles={Object.fromEntries((references.Audit || []).map(a => [a.id, a.title]))}
+                    <AuditorRequestList key={engagement?.id} rows={rows} role={role || undefined} onReview={sample ? undefined : reviewRequest}
+                      auditTitles={engagement ? {[engagement.id]:engagement.title} : {}}
                       onRespond={staff && !sample ? respond : undefined}
                       fileHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
                       receiptHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
-                      onCreate={admin ? data => saveRecord(route, data) : undefined}
+                      onCreate={admin && !engagement?.closed ? data => saveRecord(route, data) : undefined}
                       createOpen={creating} onCreateOpenChange={setCreating} />
                     <div className="flex justify-end border-t border-border pt-3">
                       <button type="button" className="btn-secondary !w-auto !rounded-md !border !border-border !bg-card !px-3 !py-1.5 !text-sm !font-semibold !text-foreground" onClick={() => window.print()}>Print report</button>
                     </div>
                   </Surface>
                 )}
+                {route === "controls" && !sample && <AssignedRuns controls={rows} tests={references["control-tests"] || []} files={references["evidence-vault"] || []} writable={writable}/>}
                 {route === "controls" && <ControlsFrameworkBar canLoad={admin} enabled={frameworkEnabled} total={rows.length} />}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
-                {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor") && (
+                {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
                   <Surface as="section" aria-label="Issued invitations">
                     <h2>Issued invitations</h2>
                     <ul className="divide-y divide-border">
-                      {invites.filter(i => i.role === "auditor").map(i => (
+                      {invites.filter(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)).map(i => (
                         <li key={i.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
                           <span className="font-medium">{i.email}</span>
                           {i.audit && <span className="text-muted-foreground">{rows.find(row => row.id === i.audit)?.title || "Earlier audit"}</span>}

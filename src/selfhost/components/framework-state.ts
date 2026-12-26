@@ -1,5 +1,4 @@
-// Loaded framework packs, shared by the picker, Overview, Controls and Crosswalk. One fetch
-// serves every component on the page, and a load refreshes them all in place.
+/** Shared staff framework state. Server permissions govern imports and mappings. */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api, sample } from "../api";
 
@@ -7,6 +6,7 @@ import type { FrameworkSummary } from "./framework-filter";
 export { FRAMEWORK_CATEGORIES, type FrameworkCategory, type FrameworkSummary } from "./framework-filter";
 export type RequirementStatus = "Covered" | "Partial" | "Gap";
 export interface FrameworkRequirement {
+  id?: string;
   code: string;
   title: string;
   summary?: string;
@@ -15,7 +15,9 @@ export interface FrameworkRequirement {
   /** Control record ids that satisfy this requirement. */
   controls: string[];
 }
-export interface LoadedFramework extends FrameworkSummary {
+export interface LoadedFramework extends Omit<FrameworkSummary, "category"> {
+  category: FrameworkSummary["category"] | "Custom";
+  custom?: boolean;
   mappedRequirements: number;
   readyControls: number;
   totals: Record<RequirementStatus, number>;

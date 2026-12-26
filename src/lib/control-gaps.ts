@@ -59,7 +59,8 @@ const order: Record<GapSeverity, number> = { high: 0, medium: 1, low: 2 };
 /** Latest test timestamp for a control: the record field or the newest test row. */
 export function lastTestOf(control: Row, tests: Row[] = []) {
   const id = str(control.id);
-  const times = tests.filter(t => str(t.control) === id).map(t => str(t.recordedAt) || str(t.at)).filter(Boolean);
+  // A scheduled assignment must not reset cadence or hide the last completed result.
+  const times = tests.filter(t => str(t.control) === id && !(t.source === "assigned" && t.result === "Not run")).map(t => str(t.recordedAt) || str(t.at)).filter(Boolean);
   const stored = str(control["Last tested"]);
   return [stored, ...times].filter(v => Number.isFinite(Date.parse(v))).sort().at(-1) ?? "";
 }
@@ -67,7 +68,7 @@ export function lastTestOf(control: Row, tests: Row[] = []) {
 /** Result of the newest test, falling back to the stored result once a test date exists. */
 export function latestResultOf(control: Row, tests: Row[] = []) {
   const id = str(control.id);
-  const newest = tests.filter(t => str(t.control) === id && str(t.result))
+  const newest = tests.filter(t => str(t.control) === id && str(t.result) && !(t.source === "assigned" && t.result === "Not run"))
     .sort((a, b) => (str(a.recordedAt) || str(a.at)).localeCompare(str(b.recordedAt) || str(b.at))).at(-1);
   const stored = str(control["Test result"]);
   const storedAt = str(control["Last tested"]);
