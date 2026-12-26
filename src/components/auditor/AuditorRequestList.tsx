@@ -1,5 +1,6 @@
+import { Discussion, type DiscussionProps } from "@/components/auditor/Discussion";
 import { AuditorPortal } from "@/selfhost/pages/AuditorPortal";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardList, Download, FileCheck2, MessageSquareText, Shuffle, Target } from "lucide-react";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
@@ -7,7 +8,7 @@ import {
   DRAW_LABELS, drawKind, groupRequests, isResponded, portalSummary, responseProblem, type AuditorRow, type AuditGroup,
 } from "@/lib/auditor-portal/requests";
 
-export interface AuditorRequestListProps {
+export interface AuditorRequestListProps extends DiscussionProps {
   rows: AuditorRow[];
   auditTitles?: Record<string, string>;
   onRespond?: (id: string, response: string) => void | Promise<void>;
@@ -37,13 +38,10 @@ function Step({ icon, label, children }: { icon: ReactNode; label: string; child
 }
 
 /** Per-request evidence thread: what was asked, what was drawn, the sealed evidence and the response. */
-function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
+function RequestThread({ row, role, onReview, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [accepted, setAccepted] = useState(false);
-  const [auditor, setAuditor] = useState(false);
-  useEffect(() => { let active = true; fetch("/api/config").then(response => response.json()).then(config => { if (active) setAuditor(config.role === "auditor"); }).catch(() => {}); return () => { active = false; }; }, []);
   const kind = drawKind(row);
   const href = kind === "file" ? fileHref?.(row) : receiptHref?.(row);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -74,16 +72,15 @@ function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRe
       </Step>
       {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
     </ol>
-    {auditor && row.Status === "Responded" && !accepted && <button type="button" disabled={busy} onClick={async () => { setBusy(true); setProblem(null); try { const response = await fetch(`/api/auditor/${encodeURIComponent(s(row.id))}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"}); if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAccepted(true); } catch (error) { setProblem(error instanceof Error ? error.message : "Could not accept evidence."); } finally { setBusy(false); } }}>Accept evidence</button>}
-    {accepted && <p role="status">Evidence accepted.</p>}{problem && <p role="alert">{problem}</p>}
+    <Discussion row={row} role={role} onReview={onReview}/>
     {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
       <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
         value={draft} maxLength={16000} placeholder="Describe what you reviewed or what is still needed."
         onChange={e => setDraft(e.target.value)}/></label>
-      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">Send response</button>
+      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">{row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
       {problem && <p role="alert">{problem}</p>}
     </form> : <p className="!m-0 self-start rounded-lg bg-surface p-3 text-sm text-muted-foreground">
-      {requestStatus(row) === "Open" ? "Waiting for the auditor." : "Response recorded. The request is read only now."}
+      {requestStatus(row) === "Open" ? "Waiting for the control owner." : "See the current request status above."}
     </p>}
   </div>;
 }
@@ -110,6 +107,7 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
     if (!left || !right) return Number(!!right) - Number(!!left);
     return left.localeCompare(right) * (sort === "first" ? 1 : -1);
   });
+  const canSubmit = (r:AuditorRow) => thread.role !== "viewer" || !!r.ownerCanSubmit;
   const current = ordered.find(row => row.id === selected);
   const waiting = ordered.filter(row => ["Open", "Returned"].includes(requestStatus(row)));
   return <section className="grid min-w-0 gap-3" data-auditor-request-list="">
@@ -154,10 +152,10 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
           <span data-audit-group={row.group.audit}>{row.group.title}</span> · {row.form === "attestation" && drawKind(row) === "file" ? "Written attestation" : DRAW_LABELS[drawKind(row)]}
         </span>
       </div>}
-      detail={row => <RequestThread row={row} {...thread}/>}/>
-    {current && <AuditorPortal key={selected} row={current} auditTitle={current.group.title}
+      detail={row => <RequestThread row={row} {...thread} onRespond={canSubmit(row) ? thread.onRespond : undefined}/>}/>
+    {current && <AuditorPortal role={thread.role} onReview={thread.onReview} key={selected} row={current} auditTitle={current.group.title}
       href={drawKind(current) === "file" ? thread.fileHref?.(current) : thread.receiptHref?.(current)}
-      onRespond={waiting.includes(current) ? thread.onRespond : undefined} onClose={() => setSelected(undefined)}/>}
+      onRespond={canSubmit(current) && waiting.includes(current) ? thread.onRespond : undefined} onClose={() => setSelected(undefined)}/>}
     {groups.length > 0 && <ul aria-label="Requests by audit" className="!m-0 grid list-none gap-0.5 !p-0 text-xs text-muted-foreground">
       {groups.map(g => <li key={g.audit}>
         {g.title} · {g.files.length} sealed {g.files.length === 1 ? "file" : "files"} · {g.receipts.length} mapping {g.receipts.length === 1 ? "receipt" : "receipts"}

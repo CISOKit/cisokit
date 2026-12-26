@@ -34,6 +34,7 @@ export interface ExecutiveSummaryInput {
   metrics: SummaryMetric[];
   fixFirst: SummaryItem[];
   attention: SummaryItem[];
+  program?: ExecutiveSummarySection[];
   /** Optional note, for example that the data is synthetic. */
   note?: string;
 }
@@ -101,6 +102,7 @@ export function buildExecutiveSummary(input: ExecutiveSummaryInput): ExecutiveSu
         ? input.attention.map((item) => plainText(item.title + (item.detail ? ": " + item.detail : "")))
         : ["Nothing needs attention right now."],
     },
+    ...(input.program || []),
   ];
   return {
     title: (company ? company + " " : "") + "security program summary",

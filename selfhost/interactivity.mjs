@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { sections, choices } from "./model.mjs";
 import { can } from "./policy.mjs";
 import { validDate, versionsFor } from "./audit-period.mjs";
+import { accessEdit } from "./reviews.mjs";
 import { revocationAction } from "./workflows.mjs";
 
 const DAY = 86400000;
@@ -203,7 +204,8 @@ export function mountInteractivity(app, { db, actorOf }) {
     const changes = bulkChanges(kind, set);
     if (!changes) return res.sendStatus(400);
     const actor = actorOf(req.user);
-    const updated = await db.transaction(async store => {
+    const update = kind === "access" ? db.withCollectionLock : db.transaction;
+    const updated = await update(async store => {
       // Lock every record before writing so a missing ID changes nothing.
       const rows = [];
       for (const id of ids) {
@@ -214,6 +216,7 @@ export function mountInteractivity(app, { db, actorOf }) {
       for (const previous of rows) {
         const { id, updated: _, ...rest } = previous;
         const data = { ...rest, ...changes };
+        if (kind === "access") accessEdit(data, previous);
         await store.put("history", { kind, previous });
         await store.put(kind, data, id);
         const revocation = kind === "access" && revocationAction(data, previous);

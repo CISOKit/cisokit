@@ -287,3 +287,15 @@ After setup, check Workspace readiness on Overview. Assign a control owner, appr
 Test one account in each mapped group. Verify the resulting permissions, remove one assignment and check the next request after deactivation. On AWS, repeated denials across an office can indicate a shared IP limit. Everyone behind one office NAT or VPN counts as one client address. Keep the default `waf_signin_limit` of 120 for up to 30 people signing in within five minutes from one address, and use 300 for 75 people or 600 for 150. See [Sign-in traffic](HARDENING.md#sign-in-traffic) for the formula and how to check the WAF metric before changing it.
 
 Before you admit the rest of the company, also try the built-in sign-in test as an administrator. It runs the full SSO flow, shows the provider, email, groups received and the role CISOKit would grant, and creates no session. Then follow [Verify before admitting staff](SSO_SETUP.md#verify-before-admitting-staff).
+
+## Review reminders and reports
+
+Staff can open **Due & Overdue Reminders** on Overview or read `GET /api/reminders`. The queue uses UTC dates, including today and the next 14 days. Control tests use the last test plus cadence. Policies use their review date or 365 days after the latest approval, falling back to the record update. Vendors use their review date or existing tier schedule. Risk review dates also govern acceptance expiry. Completed actions drop out of the queue.
+
+Reminder delivery is off by default. To opt in, set `REMINDER_WEBHOOK_URL` in the API environment to a public HTTPS endpoint without embedded credentials and recreate the API container. An administrator must explicitly send an authenticated `POST /api/reminders/send` with an empty JSON object and the workspace Origin header for each delivery. The API rejects private destinations and does not follow redirects. The digest contains overdue and upcoming counts and only the kind, title, date and state of each item. Keep sensitive data out of titles. Clear the variable and recreate the API container to disable delivery.
+
+Use **Download summary** for Markdown or **Print summary** for PDF via the browser. **Printable report** opens the staff-only HTML report at `/api/executive-summary`.
+
+On Access reviews, use the reviewer's sign-in email. Each system, campaign and reviewer has a separate attestation. Decide every account before signing. Rejected accounts count as revoked, and approved accounts with an exception note count as exceptions. Verify each actual removal separately and record how you checked it. A decision edit requires a new signature.
+
+On Auditor Portal, staff and assigned auditors can comment. Editors, administrators and the linked control owner can submit a response. An assigned auditor or administrator can return it with a reason. After resubmission the same acceptance and evidence lock rules apply.

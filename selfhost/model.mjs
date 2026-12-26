@@ -6,7 +6,7 @@ export const sections = {
   "evidence-vault": ["Evidence Vault", "Owner", "Description", "Control"],
   "evidence-mapping": ["Evidence Mapping", "Evidence", "Control", "Rationale"],
   "control-crosswalk": ["Control Crosswalk", "Control", "Requirement", "Rationale"],
-  policies: ["Policies", "Owner", "Policy text", "Review state"],
+  policies: ["Policies", "Owner", "Policy text", "Review state", "Review date"],
   vendors: [
     "Vendor risk",
     "Public subprocessor",
@@ -47,7 +47,7 @@ export const sections = {
     // Optional date the auditor expects a response by.
     "Due date",
   ],
-  access: ["Access reviews", "Reviewer", "Account", "System", "Decision"],
+  access: ["Access reviews", "Reviewer", "Account", "System", "Decision", "Exception"],
   assets: ["Assets", "Owner", "Location", "Status"],
   people: ["People", "Email", "Team", "Status"],
   trust: ["Trust Center", "Audience", "Statement", "Approved email", "Readers", "Control"],

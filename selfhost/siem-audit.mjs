@@ -22,7 +22,7 @@ export function formatSiemEvent(event, key = '') {
 }
 export function signSiemPayload(body, secret) { return 'sha256=' + createHmac('sha256',secret).update(body).digest('hex'); }
 function allowed(address) { const family = isIP(address); return family && !blocked.check(address, family === 4 ? 'ipv4' : 'ipv6'); }
-async function sendWebhook(url, secret, body, allowPrivate) {
+export async function sendWebhook(url, secret, body, allowPrivate) {
   const target = new URL(url);
   if (target.protocol !== 'https:' || target.username || target.password) throw Error('Invalid webhook URL');
   const host = target.hostname.replace(/^\[|\]$/g,'');
@@ -30,7 +30,7 @@ async function sendWebhook(url, secret, body, allowPrivate) {
   if (!addresses.length || (!allowPrivate && addresses.some(a => !allowed(a.address)))) throw Error('Webhook address rejected');
   const selected = addresses[0];
   await new Promise((resolve,reject) => {
-    const req = request(target,{method:'POST',headers:{'Content-Type':'application/json','X-CISOKit-Signature':signSiemPayload(body,secret)},lookup:(_host,opts,cb)=>opts.all ? cb(null,[selected]) : cb(null,selected.address,selected.family),timeout:5000},res=>{ res.resume(); res.on('end',()=>res.statusCode >= 200 && res.statusCode < 300 ? resolve() : reject(Error('Webhook failed'))); });
+    const req = request(target,{method:'POST',headers:{'Content-Type':'application/json',...(secret && {'X-CISOKit-Signature':signSiemPayload(body,secret)})},lookup:(_host,opts,cb)=>opts.all ? cb(null,[selected]) : cb(null,selected.address,selected.family),timeout:5000},res=>{ res.resume(); res.on('end',()=>res.statusCode >= 200 && res.statusCode < 300 ? resolve() : reject(Error('Webhook failed'))); });
     req.on('timeout',()=>req.destroy(Error('Webhook timeout'))); req.on('error',reject); req.end(body);
   });
 }

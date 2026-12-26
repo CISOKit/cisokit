@@ -24,6 +24,7 @@ export const DRAW_LABELS: Record<DrawKind, string> = {
 };
 
 export function isResponded(row: AuditorRow): boolean {
+  if (row.Status === "Returned") return false;
   return text(row.Status) === "Responded" || !!text(row.Response);
 }
 

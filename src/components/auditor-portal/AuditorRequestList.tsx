@@ -1,3 +1,4 @@
+import { Discussion, type DiscussionProps } from "@/components/auditor/Discussion";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardList, Download, FileCheck2, MessageSquareText, Shuffle, Target } from "lucide-react";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
@@ -6,7 +7,7 @@ import {
   DRAW_LABELS, drawKind, groupRequests, isResponded, portalSummary, responseProblem, type AuditorRow, type AuditGroup,
 } from "@/lib/auditor-portal/requests";
 
-export interface AuditorRequestListProps {
+export interface AuditorRequestListProps extends DiscussionProps {
   rows: AuditorRow[];
   auditTitles?: Record<string, string>;
   onRespond?: (id: string, response: string) => void | Promise<void>;
@@ -36,7 +37,7 @@ function Step({ icon, label, children }: { icon: ReactNode; label: string; child
 }
 
 /** Per-request evidence thread: what was asked, what was drawn, the sealed evidence and the response. */
-function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
+function RequestThread({ row, role, onReview, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,14 +71,15 @@ function RequestThread({ row, onRespond, fileHref, receiptHref }: Omit<AuditorRe
       </Step>
       {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
     </ol>
+    <Discussion row={row} role={role} onReview={onReview}/>
     {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
       <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
         value={draft} maxLength={16000} placeholder="Describe what you reviewed or what is still needed."
         onChange={e => setDraft(e.target.value)}/></label>
-      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">Send response</button>
+      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">{row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
       {problem && <p role="alert">{problem}</p>}
     </form> : <p className="!m-0 self-start rounded-lg bg-surface p-3 text-sm text-muted-foreground">
-      {requestStatus(row) === "Open" ? "Waiting for the auditor." : "Response recorded. The request is read only now."}
+      {requestStatus(row) === "Open" ? "Waiting for the control owner." : "See the current request status above."}
     </p>}
   </div>;
 }

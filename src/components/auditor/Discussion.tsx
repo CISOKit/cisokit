@@ -1,0 +1,51 @@
+import { useState } from "react";
+import type { AuditorRow } from "@/lib/auditor-portal/requests";
+
+export interface DiscussionProps {
+  role?: string;
+  onReview?: (id:string, action:string, body:Record<string,string>) => Promise<void>;
+}
+
+type Comment = {author:string; role:string; at:string; message:string; action:string};
+
+export function Discussion({row, role, onReview}: DiscussionProps & {row:AuditorRow}) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  if (!onReview) return null;
+  const review = row.Status === "Responded" && (role === "admin" || role === "auditor");
+  const submit = async (action:string) => {
+    if (busy) return;
+    if (!message.trim() && !(action === "accept" && role === "auditor")) {
+      setError(action === "comment" ? "Enter a comment." : "Enter a review reason.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message});
+      setMessage("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to save. Reload the request.");
+    } finally { setBusy(false); }
+  };
+  return <section className="col-span-full grid gap-3 border-t pt-3 text-sm">
+    <h3>Discussion</h3>
+    {row.Status === "Responded" && !!row.resubmittedAt && <p>Resubmitted {String(row.resubmittedAt)}</p>}
+    {(row.comments as Comment[] || []).map((c,i) => <article key={i} className="rounded-lg bg-surface p-3 [overflow-wrap:anywhere]">
+      <strong>{c.action === "return" && "Returned by "}{c.author}</strong> ({c.role}) - {new Date(c.at).toLocaleString()}
+      <p className="whitespace-pre-wrap">{c.message}</p>
+    </article>)}
+    <label>{review ? "Comment or review reason" : "Comment"}
+      <textarea value={message} maxLength={4000} onChange={e => setMessage(e.target.value)}/>
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" disabled={busy} onClick={() => void submit("comment")}>Add comment</button>
+      {review && <>
+        <button type="button" disabled={busy} onClick={() => void submit("return")}>Return with reason</button>
+        {!!(row.file || row.objectId) && <button type="button" disabled={busy} onClick={() => void submit("accept")}>Accept evidence</button>}
+      </>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

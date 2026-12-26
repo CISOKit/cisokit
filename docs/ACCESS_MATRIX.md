@@ -102,7 +102,12 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/audits/:id/sample` | N | N | N | Y | adminOnly. `mode` `files` or `requests`; verifies digests before saving |
 | GET | `/api/pack/:id` | N | N | N | Y | adminOnly. 32 MB limit (413), digest mismatch 409. Logs `pack` |
 | GET | `/api/auditor/:id/file` | N | N | S | Y | Staff, or the assigned auditor (else 404). Digest mismatch 409 |
-| POST | `/api/auditor/:id/respond` | N | N | S | Y | Admin, editor, or the assigned auditor. Viewer 403. Response up to 16,000 characters |
+| POST | `/api/auditor/:id/respond` | N | N | N | Y | Admin, editor or the linked control owner. Submit or resubmit up to 16,000 characters |
+| POST | `/api/auditor/:id/comment` | N | N | S | Y | Staff or assigned auditor |
+| POST | `/api/auditor/:id/return`, `/api/auditor/:id/accept` | N | N | S | Y | Assigned auditor or admin. Returns and admin acceptance require a reason. Uploaders cannot accept |
+| GET | `/api/reminders`, `/api/executive-summary` | N | N | N | Y | staffOnly |
+| POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
+| POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
 | POST | `/api/vendors/:id/questionnaire` | N | N | N | Y | staffOnly plus `write("vendors")`, so admin and editor. Must quote `updated` (409 on change) |
 | POST | `/api/risks/:id/accept` | N | N | N | Y | adminOnly. Must quote current `revision` |
@@ -166,7 +171,7 @@ From `visible()` and the action props in `src/selfhost/main.tsx`. Hiding is a co
 | Create and edit controls, evidence, mappings, crosswalk, policies, vendors, risks, actions, access, assets, people | N | Y | Y |
 | Create and edit audits, auditor requests, Trust Center statements, integrations | N | N | Y |
 | Record a manual control test, tick playbook steps, bulk edit, raise a gap action | N | Y | Y |
-| Respond to an auditor request | N | Y | Y |
+| Respond to an auditor request | Linked control owner only | Y | Y |
 | Acknowledge a policy | Y | Y | Y |
 | Approve a policy, approve an exception, accept a risk, mark a public subprocessor | N | N | Y |
 | Draw an audit sample, download an audit pack, issue or revoke invites | N | N | Y |

@@ -672,6 +672,7 @@ try {
           routes.includes(href.slice(1).split("#")[0]) ||
           guides.some(g => href.split("#")[0] === "/help/" + g.slug) ||
           href.startsWith("/api/file/") ||
+          href === "/api/executive-summary" ||
           href.startsWith("/api/pack/") ||
           href.startsWith("/api/auditor/"),
         route,
@@ -1087,7 +1088,7 @@ try {
 
   await waitForBudget(6 * kinds.length + 55);
   await verifyDataAccess("admin",api);
-  // Outside auditor: invite link, scoped reads, evidence download, response, revocation.
+  // Outside auditor: invite link, scoped reads, evidence download, comment, revocation.
   const {id:audit, Control} = (await (await api.get(origin + "/api/data/audits")).json()).find(a => a.title === "Synthetic audits");
   assert.equal((await post("/api/invite", {audit, role:"admin"})).status(),400);
   const second = await post("/api/data/audits", {title:"Other engagement",Control,
@@ -1143,8 +1144,8 @@ try {
     await (await outsider.request.get(origin + "/api/auditor/" + sampled.id + "/file")).text(),
     "synthetic evidence",
   );
-  assert.equal((await post("/api/auditor/" + sampled.id + "/respond", { Response: "Reviewed" }, outsider.request)).status(), 200);
-  assert.equal((await post("/api/auditor/" + siblingId + "/respond",{Response:"Reviewed"},outsider.request)).status(),404);
+  assert.equal((await post("/api/auditor/" + sampled.id + "/comment", { message: "Reviewed" }, outsider.request)).status(), 200);
+  assert.equal((await post("/api/auditor/" + siblingId + "/comment",{message:"Reviewed"},outsider.request)).status(),404);
   const revoked = manage.waitForResponse(r => r.url().endsWith("/" + invite.id + "/revoke"));
   await manage.getByRole("button",{name:"Revoke access"}).click();
   assert.equal((await revoked).status(),200);

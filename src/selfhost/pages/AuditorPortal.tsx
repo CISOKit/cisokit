@@ -1,3 +1,4 @@
+import { Discussion, type DiscussionProps } from "@/components/auditor/Discussion";
 import { useEffect, useState, type FormEvent } from "react";
 import { Drawer } from "@/components/ui/drawer";
 import { UploadFields, uploadEvidence } from "@/components/crosswalk/RequirementDrawer";
@@ -5,7 +6,7 @@ import { DRAW_LABELS, drawKind, responseProblem, type AuditorRow } from "@/lib/a
 
 type Choice = { id: string; title: string };
 type Panel = "Link control" | "Link evidence" | "Upload evidence";
-type Props = {
+type Props = DiscussionProps & {
   row: AuditorRow;
   auditTitle: string;
   onClose: () => void;
@@ -13,7 +14,7 @@ type Props = {
   onRespond?: (id: string, response: string) => void | Promise<void>;
 };
 
-export function AuditorPortal({ row, auditTitle, onClose, href, onRespond }: Props) {
+export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, onRespond }: Props) {
   const [panel, setPanel] = useState<Panel>();
   const [choices, setChoices] = useState<Choice[]>();
   const [writer, setWriter] = useState(false);
@@ -99,6 +100,7 @@ export function AuditorPortal({ row, auditTitle, onClose, href, onRespond }: Pro
         </dl>
         <p>{DRAW_LABELS[kind]}</p>
         {href && <a href={href}>{kind === "receipt" ? "Download mapping receipt" : "Download sealed evidence"}</a>}
+        <Discussion row={row} role={role} onReview={onReview}/>
         {onRespond && <form className="grid gap-3" onSubmit={respond}>
           {writer && <>
             <div className="flex flex-wrap gap-2">
@@ -109,7 +111,7 @@ export function AuditorPortal({ row, auditTitle, onClose, href, onRespond }: Pro
           </>}
           {notice && <p role="status">{notice}</p>}
           <label>Response<textarea required className="min-h-32" value={draft} onChange={e => setDraft(e.target.value)}/></label>
-          <button disabled={busy}>Send response</button>
+          <button disabled={busy}>{row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
         </form>}
         {!panel && error && <p role="alert">{error}</p>}
       </div>

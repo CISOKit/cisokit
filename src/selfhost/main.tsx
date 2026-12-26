@@ -1,3 +1,4 @@
+import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";
 import { Chart } from "./components/Chart";
@@ -851,6 +852,16 @@ export function App() {
       frameworks: coverage ? frameworkReadiness(coverage.rows).filter(f => f.total > 0).length : 0,
     };
   }
+  async function reviewRequest(id:string, operation:string, body:Record<string,string>) {
+    const response = await fetch("/api/auditor/" + encodeURIComponent(id) + "/" + operation, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw Error(problem?.message || "Could not save the review. Reload and try again.");
+    }
+    setRows(await api<Row[]>("data/auditor"));
+  }
   async function respond(id: string, response: string) {
     await api("auditor/" + id + "/respond", { Response: response });
     setRows(await api<Row[]>("data/auditor"));
@@ -1255,7 +1266,7 @@ export function App() {
   if (ready && role === "auditor" && route === "auditor") return (
     <div className="auditor-layout" data-testid="page-ready">
       <AuditorShell audit={rows.length ? auditPeriod(rows[0]) : { id: "unassigned", title: "Your audit" }}
-        rows={rows} onRespond={respond} onSignOut={signOut} />
+        rows={rows} role="auditor" onReview={reviewRequest} onSignOut={signOut} />
       <div className="auditor-tools">
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
@@ -1684,6 +1695,7 @@ export function App() {
                   <RiskRegister rows={rows} actions={references.actions} controls={references.controls}
                     controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}>{records}</RiskRegister>
                 )}
+                {route === "access" && !sample && <AccessReview rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
                 {route === "access" && admin && campaign && <Access action={action} onClose={() => setCampaign(false)}/>}
                 {route==="trust" && config?.ndaRequired && <Surface>
                   <GuestAgreement company={config.company} />
@@ -1715,9 +1727,9 @@ export function App() {
                 ))}
                 {route === "auditor" && (
                   <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">
-                    <AuditorRequestList rows={rows}
+                    <AuditorRequestList rows={rows} role={role || undefined} onReview={sample ? undefined : reviewRequest}
                       auditTitles={Object.fromEntries((references.Audit || []).map(a => [a.id, a.title]))}
-                      onRespond={admin || role === "editor" ? respond : undefined}
+                      onRespond={staff && !sample ? respond : undefined}
                       fileHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
                       receiptHref={r => r.objectId || r.file ? "/api/auditor/" + encodeURIComponent(String(r.id)) + "/file" : undefined}
                       onCreate={admin ? data => saveRecord(route, data) : undefined}

@@ -15,7 +15,8 @@ import { ExecutiveSummary } from "@/components/overview/ExecutiveSummary";
 import { WidgetCustomizer, useOverviewLayout } from "@/components/overview/WidgetCustomizer";
 import { WIDGETS, deepLink, type WidgetId } from "@/components/overview/widgets";
 import { visibleWidgets } from "@/lib/dashboard-layout";
-import type { ExecutiveSummaryInput } from "@/lib/exec-summary";
+import { api } from "../api";
+import type { ExecutiveSummaryInput, ExecutiveSummarySection } from "@/lib/exec-summary";
 import type { CoverageRow } from "../../../selfhost/coverage.mjs";
 
 type Row = Record<string, string>;
@@ -115,12 +116,28 @@ const collectorName = (collector: string) =>
 
 export function Overview(props: OverviewProps) {
   const { sample, admin, staff, company, setupDone, summary, lists, checks, available, snapshot, trend, steps, href, today } = props;
+  type Program = {sections: ExecutiveSummarySection[]; items: {kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
+  const [program, setProgram] = useState<Program | null>();
+  useEffect(() => {
+    if (sample || !staff) return;
+    let active = true;
+    const refresh = () => void api<Program>("executive-summary?format=json")
+      .then(result => { if (active) setProgram(result); })
+      .catch(() => { if (active) setProgram(null); });
+    refresh();
+    window.addEventListener("cisokit:records-changed", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("cisokit:records-changed", refresh);
+    };
+  }, [sample, staff]);
   const [customizing, setCustomizing] = useState(false);
   const { layout, update, reset, status } = useOverviewLayout(!sample && staff);
   // Command palette actions land here as /overview#customize and /overview#executive-summary.
   useEffect(() => {
     const run = () => {
       const hash = location.hash.slice(1);
+      if (hash === OVERVIEW_ACTIONS.summary && !sample && !program) return;
       if (hash !== OVERVIEW_ACTIONS.customize && hash !== OVERVIEW_ACTIONS.summary) return;
       history.replaceState(history.state, "", location.pathname + location.search);
       if (hash === OVERVIEW_ACTIONS.customize) setCustomizing(true);
@@ -129,7 +146,7 @@ export function Overview(props: OverviewProps) {
     run();
     window.addEventListener("hashchange", run);
     return () => window.removeEventListener("hashchange", run);
-  }, []);
+  }, [sample, program]);
   const link = (key: string, params: Record<string, string> = {}, hash?: string) => deepLink(href(key), params, hash);
   const crosswalk = href("control-crosswalk");
 
@@ -181,6 +198,7 @@ export function Overview(props: OverviewProps) {
 
   const buildSummary = (): ExecutiveSummaryInput => ({
     company: sample ? "Sample workspace" : company,
+    program: program?.sections,
     generatedAt: new Date().toISOString(),
     note: sample ? "Synthetic records and replayed checks" : undefined,
     frameworks: frameworks.map((f) => ({ title: f.title, percent: f.percent, met: f.met, partial: f.partial, gaps: f.gaps,
@@ -318,12 +336,25 @@ export function Overview(props: OverviewProps) {
           {hiddenCount > 0 && <span className="overview-hidden">{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</span>}
         </p>
         <div className="overview-actions">
-          <ExecutiveSummary build={buildSummary} />
+          {!sample && <a className="ov-button" href="/api/executive-summary" target="_blank" rel="noreferrer">Printable report</a>}
+          {(sample || program) && <ExecutiveSummary build={buildSummary} />}
           <button type="button" className="ov-button" onClick={() => setCustomizing(true)} data-customize-overview="">
             <LayoutGrid size={15} aria-hidden="true" />Customize
           </button>
         </div>
       </div>
+      {!sample && staff && <Surface className="grid gap-3">
+        <h2>Due &amp; Overdue Reminders</h2>
+        {!program ? <p>{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
+          !program.items.length ? <p>No outstanding dates through the next 14 days.</p> :
+          <ul className="max-h-72 divide-y overflow-auto">
+            {program.items.map(i => <li key={i.href} className="flex flex-wrap items-baseline gap-3 py-2 text-sm">
+              <span className={i.state === "overdue" ? "font-semibold text-destructive" : "text-muted-foreground"}>{i.dueDate} - {i.state}</span>
+              <a className="min-w-0 flex-1 break-words font-medium underline" href={i.href}>{i.title}</a>
+              <span>{i.kind}{i.owner && " - " + i.owner}</span>
+            </li>)}
+          </ul>}
+      </Surface>}
       {shown.length ? (
         <div className="overview-grid">
           {shown.map(([id, node]) => (

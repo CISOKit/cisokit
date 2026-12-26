@@ -47,7 +47,7 @@ vi.mock("./auth.mjs",async original=>({...await original(),
   roleFor:async (env,store,email)=>email.split("@")[0]}));
 
 let server, app, base, origin;
-const sid={admin:randomUUID(),editor:randomUUID(),viewer:randomUUID()};
+const sid={auditor:randomUUID(),guest:randomUUID(),admin:randomUUID(),editor:randomUUID(),viewer:randomUUID()};
 const as=role=>"sid="+sid[role];
 beforeAll(async()=>{
   server=createServer((req,res)=>app(req,res)).listen(0,"127.0.0.1");
@@ -66,6 +66,7 @@ beforeEach(async()=>{
   rows.clear();
   objects.clear();
   sessions.clear();
+  for (const role of ["auditor","guest"]) await db.remember("session",sid[role],{email:testAddress(role)});
   await db.remember("session",sid.admin,{local:true});
   await db.remember("session",sid.editor,{email:testAddress("editor")});
   await db.remember("session",sid.viewer,{email:testAddress("viewer")});
@@ -318,4 +319,139 @@ describe("audit evidence locks", () => {
     expect((await db.list("evidence-vault")).find(r => r.id === evidence).supersededBy).toBe(result.id);
     await call("evidence/" + evidence + "/version", {body:{file:Buffer.from("other").toString("base64")}, status:409});
   });
+});
+
+describe("program reviews", () => {
+  it("limits reports and digests to the intended roles and escapes printable titles", async () => {
+    const title = '<script>alert("bad")</script>&\'';
+    await db.put("actions",{title,Status:"Open","Due date":"2020-01-01",Owner:"Team"});
+    for (const role of ["auditor","guest"]) {
+      for (const path of ["reminders","executive-summary"]) await call(path,{cookie:as(role),status:403});
+    }
+    await call("reminders/send",{cookie:as("editor"),body:{},status:403});
+    vi.stubEnv("REMINDER_WEBHOOK_URL","");
+    expect(await call("reminders/send",{body:{}})).toEqual({sent:false});
+    expect(await call("reminders",{cookie:as("viewer")})).toMatchObject([{title,state:"overdue",owner:"Team"}]);
+    await db.put("setup",{starter:true});
+    await db.put("vendors",{title:"Supplier",Tier:"Critical"});
+    const audit = await db.put("audits",{title:"Active"});
+    await db.put("auditor",{Audit:audit,Status:"Responded",resubmittedAt:"2026-01-01"});
+    await db.put("audits",{title:"Finished",closedAt:"2026-01-01"});
+    const response = await fetch(base+"executive-summary",{headers:{cookie:as("viewer")}});
+    expect(response.headers.get("content-type")).toContain("text/html");
+    const html = await response.text();
+    expect(html).toContain("&lt;script&gt;alert(&quot;bad&quot;)&lt;/script&gt;&amp;&#39;");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("Critical: 1");
+    expect(html).toContain("Active - Resubmitted: 1");
+    expect(html).not.toContain("Finished");
+    expect(html).toContain("Essentials");
+    for (const heading of ["Framework coverage","Control status breakdown","Open and overdue reminders","Top open risks",
+      "Open remediation actions","Vendor risk tiers","Active audit status"]) expect(html).toContain(heading);
+  });
+
+  it("attests to exact decisions, verifies removal and invalidates the signature on bulk edits", async () => {
+    const reviewer = testAddress("editor"), cookie = as("editor");
+    const baseRow = {System:"Payroll",Reviewer:reviewer,Decision:"Approved",title:"Account"};
+    await save("access",{...baseRow,Account:"one"});
+    await save("access",{...baseRow,Account:"two",Exception:"Temporary"});
+    const id = await save("access",{...baseRow,Account:"three",Decision:"Rejected"});
+    const list = () => call("data/access",{cookie});
+    const {review} = (await list()).find(r => r.review);
+    const path = "access/"+id+"/attest";
+    const body = {revision:review.revision,statement:"Reviewed",reviewer:"forged",counts:{}};
+    for (const role of ["viewer","auditor","guest"]) await call(path,{cookie:as(role),body,status:403});
+    await call(path,{body,cookie});
+    const rows = await list();
+    expect(rows.find(r=>r.review).review.attestation).toMatchObject({reviewer,counts:{approved:1,revoked:1,exceptions:1,pending:0}});
+    const verify = "access/"+id+"/verify";
+    const removal = {revision:rows.find(r=>r.id===id).revision,note:"Confirmed in directory"};
+    await call(verify,{cookie:as("viewer"),body:removal,status:403});
+    await call(verify,{cookie,body:removal});
+    expect((await list()).find(r=>r.id===id).reconciliation).toMatchObject({verifiedBy:reviewer,note:removal.note});
+    const {exportRecords, unpack} = await import("./archive.mjs");
+    const pass = randomUUID();
+    const restored = unpack(pass,await exportRecords(db,null,pass)).records;
+    expect(restored.access.some(r=>r.attestation?.revision===review.revision)).toBe(true);
+    expect(restored.access.some(r=>r.reconciliation?.note===removal.note)).toBe(true);
+    await call("bulk/access",{body:{ids:[id],set:{Decision:"Approved"}}});
+    expect((await list()).find(r=>r.review).review.attestation).toBeNull();
+    await call(path,{cookie,body,status:409});
+    await save("access",{...baseRow,id,Account:reviewer.toUpperCase(),Decision:"Rejected"});
+    await call(path,{cookie,body,status:403});
+    await call(verify,{cookie,body:removal,status:403});
+    await save("access",{...baseRow,id,Reviewer:"Someone else",Account:"three",Decision:"Rejected"});
+    await call(path,{cookie,body,status:403});
+  });
+
+  it("scopes comments, returns with a reason, resubmits and accepts pinned evidence",async()=>{
+    const cookie = as("auditor"), editor = as("editor");
+    const evidenceId = await db.put("evidence-vault",{object:"file",uploadedBy:testAddress("editor")});
+    const request = {title:"Request",Audit:randomUUID(),Status:"Open","Auditor email":testAddress("auditor"),evidenceId,objectId:"file"};
+    const id = await db.put("auditor",request);
+    const other = await db.put("auditor",{...request,"Auditor email":testAddress("other")});
+    const path = "auditor/"+id+"/";
+    for (const operation of ["comment","return","accept"])
+      await call("auditor/"+other+"/"+operation,{cookie,body:{message:"Hi",reason:"No"},status:404});
+    await call(path+"comment",{cookie:as("viewer"),body:{message:"Context",author:"forged"}});
+    await call(path+"respond",{cookie,body:{Response:"Hi"},status:403});
+    await call(path+"respond",{cookie:editor,body:{Response:"Initial"}});
+    await call(path+"accept",{cookie:editor,body:{},status:403});
+    await call(path+"return",{cookie,body:{reason:" "},status:400});
+    await call(path+"return",{cookie,body:{reason:"Need details"}});
+    await call(path+"accept",{cookie,body:{},status:409});
+    await call(path+"respond",{cookie:editor,body:{Response:"More details"}});
+    await call(path+"accept",{cookie,body:{}});
+    await call(path+"comment",{cookie,body:{message:"Complete"}});
+    await call(path+"respond",{cookie:editor,body:{Response:"Changed"},status:409});
+    const [row] = await call("data/auditor",{cookie});
+    expect(row).toMatchObject({Status:"Accepted",resubmittedAt:expect.any(String),comments:[
+      {author:testAddress("viewer"),role:"viewer",message:"Context"},
+      {action:"return",message:"Need details"},{message:"Complete"}]});
+    const {cloudMigration} = await import("./cloud-migration.mjs");
+    const {readZip} = await import("./audit-pack.mjs");
+    const {zip} = await cloudMigration({...db,migrationSourceId:()=> "source"},async()=>Buffer.from("sample"));
+    expect(JSON.parse(readZip(zip)["data/auditor.json"]).find(r=>r.id===id).comments).toEqual(row.comments);
+  });
+});
+
+it("limits viewer submissions to the linked control owner and guards generic workflow edits",async()=>{
+  const cookie = as("viewer");
+  const controlId = await control();
+  const email = testAddress("auditor");
+  const Audit = await save("audits",{title:"Review",Control:controlId,"Auditor email":email});
+  const request = {title:"Test",Audit,Status:"Open","Auditor email":email};
+  const id = await save("auditor",request);
+  const path = "auditor/"+id+"/";
+  await call(path+"respond",{cookie,body:{Response:"Submitted"},status:403});
+  await call("data/auditor",{body:{...request,id,Status:"Returned"},status:409});
+  await call("data/auditor",{body:{...request,id,Response:"Injected",Status:"Responded"},status:409});
+  await db.put("controls",{title:"Control",Owner:testAddress("viewer")},controlId);
+  expect((await call("data/auditor",{cookie}))[0].ownerCanSubmit).toBe(true);
+  await call(path+"respond",{cookie,body:{Response:"Submitted"}});
+  await call(path+"accept",{cookie,body:{},status:403});
+  await call(path+"return",{cookie,body:{reason:"Rejected"},status:403});
+  await call(path+"return",{body:{reason:"More detail"}});
+  await call(path+"respond",{cookie,body:{Response:"Resubmitted"}});
+  await call(path+"comment",{cookie:as("guest"),body:{message:"No"},status:403});
+  const [row] = await call("data/auditor");
+  await save("auditor",{...row,title:"Updated",comments:[]});
+  expect((await call("data/auditor"))[0].comments[0].message).toBe("More detail");
+});
+
+it("keeps same-day campaigns distinct and refuses signatures on undecided accounts",async()=>{
+  await save("people",{title:"Person",Email:testAddress("person")});
+  const campaign = () => call("access/campaign",{body:{System:"Payroll"}});
+  await campaign();
+  const [row] = await call("data/access");
+  const path = "access/"+row.id+"/attest";
+  const body = {revision:row.review.revision,statement:"Reviewed"};
+  await call(path,{body,status:409});
+  await save("access",{...row,Decision:"Approved"});
+  const [decided] = await call("data/access");
+  await call(path,{body:{...body,revision:decided.review.revision}});
+  await campaign();
+  const rows = await call("data/access");
+  expect(rows.map(r => r.review.counts.pending).sort()).toEqual([0,1]);
+  expect(rows.find(r => r.id === row.id).review.attestation.reviewer).toBe("Operator");
 });
