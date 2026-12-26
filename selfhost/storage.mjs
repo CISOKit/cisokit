@@ -1,3 +1,8 @@
+/**
+ * Seal evidence before it crosses the S3 boundary and authenticate it on read.
+ * The stored version selects the key. GCM authenticates that version alongside
+ * the tenant and requested object ID, so moving a box to another ID fails.
+ */
 import {
   S3Client,
   CreateBucketCommand,

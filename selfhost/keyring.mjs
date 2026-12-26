@@ -1,3 +1,9 @@
+/**
+ * Rotate records and rewrap tenant data keys during maintenance.
+ * The caller supplies the tenant and holds the exclusive transaction for bulk updates.
+ * Rotation rebuilds keyed indexes. Rewrapping keeps key bytes and versions intact
+ * so existing records and evidence remain readable.
+ */
 import { recordTerms } from "./search.mjs";
 import { seal, open, index } from "./crypto.mjs";
 

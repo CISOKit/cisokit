@@ -1,8 +1,8 @@
 # Architecture
 
-This is the map of how CISOKit Self-Hosted Edition fits together: which processes run, how a request gets from a browser to an encrypted row in PostgreSQL, where the keys live, and why it was built this way. It is written for the person who will run it and answer for it in a security review. Every name below (files, tables, environment variables, routes) comes from this repository. If you change one of them in code, change it here too.
+Use this map to see which processes run, follow a browser request to an encrypted Postgres row and find the keys that protect it.
 
-Short version: a small Express 5 API holds all identity, authorization and encryption logic. A React SPA built with Vite renders the workspace and only hides what a role cannot use. PostgreSQL stores three tables, every row is tenant-scoped by forced row level security, and every record body is sealed with AES-256-GCM before it reaches the database. The runtime image is built `FROM scratch`, so it contains Node, a few shared libraries, CA certificates and the app. Nothing else.
+The Express 5 API handles identity, enforces permissions and encrypts record bodies with AES-256-GCM before writing them. The React SPA hides actions a role cannot use. The API checks access even when a caller skips the UI. All three Postgres tables force row level security. The runtime image starts `FROM scratch`. Include both the API and the worker in your security review because both can decrypt tenant data.
 
 Related reading:
 
@@ -13,37 +13,54 @@ Related reading:
 
 ## Services
 
-Six containers in Docker Compose, three of them running the same image with a different entry point. On AWS the web, api and worker containers share one ECS task and a separate migration task replaces init.
+The base Compose stack defines six services. Four share the same image, including the one-shot `init` service. On AWS, `web`, `api` and `worker` share an ECS task. A separate task runs database migrations.
 
 ```mermaid
-flowchart LR
-  browser["Browser"] -->|"HTTPS"| edge["TLS gateway (local) or ALB + WAF (AWS)"]
-  edge --> web["web: selfhost/web.mjs, port 8080"]
-  web -->|"/api, /sso, /scim"| api["api: selfhost/api.mjs, port 3000"]
-  worker["worker: selfhost/worker.mjs, every 60 s"]
-  api --> pg[("PostgreSQL 17: tenant_keys, records, transient")]
+flowchart TB
+  browser["Browser"] -->|"HTTPS in production"| edge["TLS gateway<br/>Caddy or AWS ALB with WAF"]
+  edge --> web
+  browser -->|"Local HTTP on 127.0.0.1:8080"| web
+  subgraph app["Application processes"]
+    web["Web proxy<br/>Port 8080"] -->|"/api, /sso, /scim"| api["Express API<br/>Port 3000"]
+    worker["Worker<br/>60 seconds between runs"]
+  end
+  subgraph data["Storage and keys you control"]
+    pg[("PostgreSQL 17<br/>tenant_keys, records, transient")]
+    store[("Sealed evidence<br/>SeaweedFS or Amazon S3")]
+    keys["Key wrapping<br/>Local key or AWS KMS"]
+  end
+  subgraph local["Compose initialization"]
+    init["init<br/>No network"] -->|"Writes missing files once"| vols[("local, database and storage volumes")]
+  end
+  vols -->|"Local wrapping key"| keys
+  api --> pg
+  api --> store
+  api --> keys
   worker --> pg
-  api --> store[("Evidence objects: SeaweedFS S3 (local) or Amazon S3")]
   worker --> store
-  api --> kek["Wrapping key: local file or AWS KMS"]
-  worker --> kek
-  idp["Okta, Google Workspace, Entra ID"] -->|"SCIM push"| edge
-  api -->|"OIDC discovery and token exchange"| idp
-  worker -->|"read-only checks"| ext["GitHub, Okta, Google directory, AWS APIs"]
-  init["init: selfhost/init.mjs, no network"] -.->|"writes once"| vols[("local, database, storage volumes")]
+  worker --> keys
+  idp["Identity provider"] -.->|"SCIM provisioning"| edge
+  api -.->|"OIDC discovery and token exchange"| idp
+  api -.-> siem["HTTPS SIEM webhook"]
+  api -.-> providers["CRM or check providers"]
+  worker -.-> checks["Directory and check providers"]
 ```
+
+Postgres uses the transaction-local `app.tenant` setting to isolate rows. It holds wrapped data keys. The app seals evidence before sending it to the object store.
+
+Dotted arrows show optional integrations. The local sample needs no external provider, but the API and worker have outbound network access. By default, the SIEM webhook rejects a literal IP or an entire DNS result if any address is on its blocklist. For a hostname, it pins the connection lookup to the first answer. That check applies to the SIEM sender only.
 
 | Service | Entry point | What it does |
 | --- | --- | --- |
 | web | `selfhost/web.mjs` | Serves the built SPA from `dist/`, sets CSP and security headers, answers `/routes.json` and `/sitemap.xml`, and proxies `/api`, `/sso` and `/scim` to the API on port 3000 |
-| api | `selfhost/api.mjs` | Sessions, sign-in (operator, invite, OIDC, SAML), SCIM 2.0, role checks, every read and write, setup, sampling, audit packs, Trust Center requests, encrypted export |
-| worker | `selfhost/worker.mjs` | Runs every collector once a minute, writes control test history and the `snapshot` record, opens drift actions, optionally reconciles Google Workspace sessions every 15 minutes, and touches `/tmp/heartbeat` |
+| api | `selfhost/api.mjs` | Sessions, sign-in (operator, invite, OIDC, SAML), SCIM 2.0, role checks, workspace reads and writes, setup, sampling, audit packs, Trust Center requests, encrypted export |
+| worker | `selfhost/worker.mjs` | Waits a minute between collection runs, writes control test history and the `snapshot` record, opens drift actions, optionally reconciles Google Workspace sessions every 15 minutes, and touches `/tmp/heartbeat` |
 | migrate | `selfhost/migrate.mjs` | AWS only. Applies ordered migrations under an advisory lock, creates the first data key if missing, backfills indexes, then exits. A non-zero exit stops the rollout |
 | init | `selfhost/init.mjs` | Compose only. Runs with `network_mode: none`, writes the tenant UUID, the 32 byte local wrapping key, the database passwords and the object store credentials into named volumes, once. It never overwrites an existing file (`flag: "wx"`) |
-| postgres | `postgres:17-alpine` pinned by digest | Runs `selfhost/postgres.sh` on first start: creates the `app` login role and the non-login `cisokit_owner` role, applies both migrations as the owner, grants the app role data access only |
+| postgres | `postgres:17-alpine` pinned by digest | Runs `selfhost/postgres.sh` on first start: creates the `app` login role and the non-login `cisokit_owner` role, applies the three migrations as the owner, grants the app role data access only |
 | store | `chrislusf/seaweedfs:3.85` pinned by digest | Local S3-compatible object store for evidence. On AWS this is an S3 bucket with KMS default encryption |
 
-Only web publishes a port, and Compose binds it to `127.0.0.1:${REVIEW_PORT:-8080}`. The Compose networks back that up: `database` and `evidence` are `internal: true`, so postgres and store cannot reach the internet and nothing outside Compose can reach them. The worker sits on `outbound` for its read-only provider checks. Every app container runs read-only with `cap_drop: [ALL]`, `no-new-privileges`, a 256 process limit and a 64 MB `noexec` tmpfs on `/tmp`.
+Base Compose publishes only `web` on `127.0.0.1:${REVIEW_PORT:-8080}`. The production override publishes Caddy on ports 80 and 443 instead. Postgres and SeaweedFS use internal networks (`database` and `evidence`) with no published ports. The API also joins `default` and the worker joins `outbound`. Every app container runs read-only with `cap_drop: [ALL]`, `no-new-privileges`, a 256 process limit and a 64 MB `noexec` tmpfs on `/tmp`.
 
 The SPA is built from `src/selfhost` and reuses CISOKit primitives (`Surface`, `Stack`, `Typography`), the shared `RiskHeatmap`, risk scoring, CSV and date helpers. The build fails if any bundle contains a hosted backend reference or calibration marker.
 

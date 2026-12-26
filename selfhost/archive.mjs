@@ -1,3 +1,8 @@
+/**
+ * Move workspace records and attachments across instances in a CSK1 archive.
+ * The export passphrase protects the payload independently of the source key ring.
+ * Unpacking checks attachment references and any supplied manifest hashes.
+ */
 import { COMPLIANCE_DISCLAIMER } from "./model.mjs";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { seal, open } from "./crypto.mjs";

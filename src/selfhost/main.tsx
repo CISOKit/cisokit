@@ -1,4 +1,8 @@
-/** Workspace shell with role-specific views and engagement-scoped records. */
+/**
+ * Render workspace routes, sample views and navigation in the browser.
+ * Route and role checks here guide the user. The API must independently
+ * check access to records, including those reached through a direct URL.
+ */
 import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";

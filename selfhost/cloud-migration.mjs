@@ -1,3 +1,8 @@
+/**
+ * Build the operator's Cloud migration ZIP from a local workspace.
+ * The field guard checks record and roster keys. Free text and decrypted files
+ * can still carry secrets, so treat the entire ZIP as confidential.
+ */
 import { randomBytes, createHash } from 'node:crypto';
 import { exportRecords, unpack } from './archive.mjs';
 import { writeZip } from './audit-pack.mjs';

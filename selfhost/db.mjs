@@ -1,3 +1,8 @@
+/**
+ * Manage tenant keys and encrypted records on pooled Postgres connections.
+ * Scope app.tenant to each transaction for row level security. Nested work
+ * needs the scoped repository to share the connection and its locks.
+ */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createSiemEmitter } from "./siem-audit.mjs";
 import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
@@ -29,6 +34,7 @@ export async function tx(work) {
     const pending = [];
     const result = await auditContext.run(pending, () => work(c));
     await c.query("COMMIT");
+    // A rolled-back write must never reach the external audit sink.
     for (const event of pending) { try { auditSink.emit(event); } catch { log("failed"); } }
     return result;
   } catch (e) {

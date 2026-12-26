@@ -1,4 +1,8 @@
-/** Redacted audit events and bounded HTTPS webhook delivery. */
+/**
+ * Send selected audit fields to stdout or a configured HTTPS webhook.
+ * By default, reject the whole DNS answer set if any address is blocked.
+ * Webhook delivery is best effort. A full queue drops new webhook events.
+ */
 import { createHmac, randomUUID, randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';

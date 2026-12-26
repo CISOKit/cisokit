@@ -1,3 +1,8 @@
+/**
+ * Encode and verify local operator passphrases with salted scrypt.
+ * Reject malformed s1 hashes before deriving a key from login input.
+ * The caller handles attempt limits and session creation.
+ */
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 const derive = (password, salt) =>

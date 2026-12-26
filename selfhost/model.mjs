@@ -1,3 +1,8 @@
+/**
+ * Share record fields, choices and routes between the browser and server.
+ * The API must authorize submitted changes independently of the choices shown
+ * in the UI. Stored field names also travel in portable archives.
+ */
 import { questionnaireTemplate, requirementTitles } from "./catalog.mjs";
 
 // Field keys are part of the CSK1 export format. Add new keys; never rename existing ones.

@@ -1,3 +1,8 @@
+/**
+ * Evaluate Trust Center requests and constrain guest approval to eligible documents.
+ * Manual matches take precedence over automatic rules. A rule match alone
+ * neither verifies a mailbox nor grants access to a document.
+ */
 import { eligibleStatement } from "./workflows.mjs";
 
 // An approval never exposes an invite to an anonymous requester. The operator
