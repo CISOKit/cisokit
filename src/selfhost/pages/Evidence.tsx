@@ -24,7 +24,6 @@ export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:
     })}
     {own.length > 0 && <section aria-label="File versions" className="grid gap-1">
       <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">File versions</h4>
-      {file.object && <p className="!m-0 text-muted-foreground">Edit this record and attach a new file to add a version.</p>}
       <ol className="grid gap-1">{own.map(v=>
         <li key={v.Version}>Version {v.Version} · {formatDay(v.Uploaded, v.Uploaded)} <code className="text-xs [overflow-wrap:anywhere]">{v.Digest || "No stored digest"}</code></li>)}</ol>
     </section>}
@@ -48,9 +47,12 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
   createOpen?: boolean; onCreateOpenChange?: (open: boolean) => void;
 }) {
   const [link, setLink] = useState<Row>();
-  const [batch, setBatch] = useState<{ids:string[]; action:Action}>();
+  const [batch, setBatch] = useState<{ids:string[]; rows:Row[]; action:Action; clear?: () => void}>();
+  const batchRows = batch?.rows ?? [];
+  const lockedDelete = batch?.action === "delete" && batchRows.length > 0 && batchRows.every(row => String(row.locked) === "true");
   const [queue, setQueue] = useState<Upload[]>([]);
   const [busy, setBusy] = useState(false);
+  const [snapshot, setSnapshot] = useState<string[]>([]);
   const [version, setVersion] = useState(false);
   const reviewKey = (file: Row) => "evidence-review:" + file.id + ":" + file.updated;
   const [reviewed, setReviewed] = useState(() => {
@@ -78,11 +80,13 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
   function start(row: Row = {}) {
     setProblem("");
     setUpload(undefined);
+    setSnapshot(mappings.filter(m => m.Evidence === row.id).map(m => m.Control));
     setEdit(row);
   }
   function enqueue(files: FileList) {
     if (busy || !files.length) return;
     setNotice("");
+    setProblem("");
     const items = queueFiles(Array.from(files));
     if (items.length === 1 && !queue.length && !items[0].reason) {
       start();
@@ -137,23 +141,26 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     {writable && !!queue.length && <form className="grid gap-3 rounded-xl border border-border p-4" onSubmit={async event => {
       event.preventDefault();
       if (busy) return;
-      const fields = Object.fromEntries(new FormData(event.currentTarget));
+      const fields = new FormData(event.currentTarget);
       setBusy(true);
       setNotice("");
       try {
         const {api, RequestError} = await import("../api");
-        setNotice(await saveQueue(queue, async file => {
+        setNotice(await saveQueue(queue, async (file, index) => {
+          const Owner = String(fields.get("owner-" + index) || "").trim() || fields.get("Owner");
+          const Control = fields.get("control-" + index) || fields.get("Control");
           const encoded = await encodeFile(file);
           try {
-            await api("data/evidence-vault", {...fields, title:file.name, filename:file.name, file:encoded});
+            await api("data/evidence-vault", {Owner, Control, title:file.name, filename:file.name, mimeType:file.type, file:encoded});
           } catch (error) {
-            if (error instanceof RequestError && error.status === 400) throw Error("Check file type and control");
+            if (error instanceof RequestError && error.status === 400) throw Error("Unsupported file or unavailable control");
             if (error instanceof RequestError && error.status === 403) throw Error("No permission to upload");
-            throw Error("Upload failed. Check your connection and retry");
+            throw Error("Save unconfirmed. Check the vault before retrying");
           }
         }, setQueue));
         refresh();
-      } finally { setBusy(false); }
+      } catch { setProblem("Could not start the upload. Reload and try again."); }
+      finally { setBusy(false); }
     }}>
       <strong>Upload queue</strong>
       <div className="flex flex-wrap gap-4">
@@ -163,17 +170,28 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
           {controls.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
         </select></label>
       </div>
-      <ul aria-live="polite">{queue.map(({file,status,reason},index) => <li key={index} className="flex flex-wrap items-center gap-3 border-t py-2 text-sm">
+      <ul aria-live="polite">{queue.map(({id,file,status,reason},index) => <li key={id} className="flex flex-wrap items-center gap-3 border-t py-2 text-sm">
         <span className="min-w-0 flex-1 break-all">{file.name}</span>
         <strong>{status}{reason && ": " + reason}</strong>
-        {!busy && status !== "saved" && <RowButton onClick={() => setQueue(queue.filter((_,i) => i !== index))}>Remove</RowButton>}
+        {status !== "saved" && !checkFile(file) && <details>
+          <summary className="cursor-pointer">Override batch settings</summary>
+          <label>Owner for {file.name}<input name={"owner-" + index} maxLength={16000} disabled={busy} placeholder="Use batch owner"/></label>
+          <label>Control for {file.name}<select name={"control-" + index} disabled={busy}>
+            <option value="">Use batch control</option>
+            {controls.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
+          </select></label>
+        </details>}
+        {!busy && status !== "saved" && <RowButton onClick={() => {
+          setQueue(queue.filter((_,i) => i !== index));
+          setNotice("");
+        }}>Remove</RowButton>}
       </li>)}</ul>
       <div className="flex flex-wrap gap-2">
         <button disabled={busy || !queue.some(item => item.status === "queued")}>Upload queued files</button>
         {queue.some(item => item.status === "failed" && !checkFile(item.file)) &&
           <button type="button" disabled={busy} onClick={() => {
             setNotice("");
-            setQueue(queue.map(item => item.status === "failed" ? queueFiles([item.file])[0] : item));
+            setQueue(queue.map(item => item.status === "failed" && !checkFile(item.file) ? {...item, status:"queued", reason:undefined} : item));
           }}>Requeue failed uploads</button>}
         <button type="button" disabled={busy} onClick={() => { setQueue([]); setNotice(""); }}>Clear queue</button>
       </div>
@@ -182,7 +200,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     {problem && <p role="alert">{problem}</p>}
     {notice && <p role="status">{notice}</p>}
     <RecordTable label="Evidence" rows={rows} selectable={!!writable}
-      bulkActions={(Object.keys(actions) as Action[]).map(action => ({label:actions[action], run:ids => setBatch({action,ids})}))} status={row => row.freshness || (!row.object ? "Missing" : row.Status || "Unreviewed")}
+      bulkActions={(Object.keys(actions) as Action[]).map(action => ({label:actions[action], run:(ids,clear) => { const selected = new Set(ids); setBatch({action,ids,clear,rows:rows.filter(row => selected.has(row.id))}); return false; }}))} status={row => row.freshness || (!row.object ? "Missing" : row.Status || "Unreviewed")}
       urlKey="evidence-vault" exportName="evidence" savedViews
       searchText={row => [row.Description, row.Tags, ...controlsOf(row).map(id => byId.get(id)?.title)].join(" ")}
       due={row => row.expiresAt} dueLabel="Expires" statusFilterMin={1}
@@ -204,37 +222,48 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       </article>}
       detail={file => <>
         {file.Description && <p className="!m-0 text-sm">{file.Description}</p>}
-        {file.Tags && <p>Tags: {file.Tags}</p>}
+        {file.Tags && <p><strong>Tags</strong> {file.Tags}</p>}
         <Evidence file={file} versions={versions} audits={audits}/>
       </>}
       actions={writable ? (row => <>
-        <RowButton onClick={() => start(row)}>Edit</RowButton>
+        <RowButton primary onClick={() => start(row)}>Edit</RowButton>
         {String(row.locked) !== "true" && controls.some(c => !controlsOf(row).includes(c.id)) && <RowButton onClick={() => setLink(row)}>Link to control</RowButton>}
         <RowButton onClick={() => toggleReview(row)}>{reviewed.has(reviewKey(row)) ? "Reviewed (undo)" : "Mark reviewed"}</RowButton>
-        <RowButton onClick={() => { start(row); setVersion(true); }}>Upload new version</RowButton>
-        <RowButton onClick={() => setBatch({action:"delete",ids:[row.id]})}>Delete</RowButton>
+        <RowButton title="Replace the attachment and keep the previous version" onClick={() => { start(row); setVersion(true); }}>Upload new version</RowButton>
+        <RowButton onClick={() => setBatch({action:"delete",ids:[row.id],rows:[row]})}>Delete</RowButton>
       </>) : undefined}/>
-    {batch && writable && <RecordSheet title={actions[batch.action]} submitLabel={actions[batch.action]}
+    {batch && writable && <RecordSheet title={lockedDelete ? "Locked for audit" : actions[batch.action]} submitLabel={lockedDelete ? "Skip locked items" : actions[batch.action]}
       onClose={() => setBatch(undefined)} description={<>
-        <strong>{batch.ids.length === 1 ? rows.find(row => row.id === batch.ids[0])?.title : batch.ids.length + " selected items"}</strong>
-        <p>Locked audit items will be skipped. {batch.action === "delete" && "This removes drafts and their control links from the vault. You cannot undo this here."}</p>
+        <strong>{batch.ids.length === 1 ? batchRows[0]?.title : batch.ids.length + " selected items"}</strong>
+        {!lockedDelete && <p>{batch.action === "delete" ? "Delete drafts and their control links? You cannot undo this here." :
+          batch.action === "link" ? "Add this control without removing existing links." : "Replace the current owner on each draft. Written attestations will be sealed again."}</p>}
+        <p>{lockedDelete ? "All selected items are locked for audit. Nothing will change." : "Locked audit items will be skipped."} Use Edit to create a new version.</p>
+        {batch.ids.length > 1 && <ul className="max-h-36 list-disc overflow-auto pl-5">
+          {batchRows.map(row => <li key={row.id}>{row.title}{String(row.locked) === "true" && " (locked)"}</li>)}
+        </ul>}
       </>} onSave={async data => {
         const {api} = await import("../api");
-        const results: {status:string}[] = [];
+        const results: {status:string; id:string}[] = [];
         for (let i = 0; i < batch.ids.length; i += 100) {
           const ids = batch.ids.slice(i,i+100);
+          const expected = Object.fromEntries(batchRows.filter(row => ids.includes(row.id)).map(row => [row.id, {
+            revision:row.revision ?? "", locked:String(row.locked) === "true", updated:row.updated,
+          }]));
           try {
-            const response = await api<{results:{status:string}[]}>("evidence/bulk", {ids, action:batch.action, ...Object.fromEntries(data)});
+            const response = await api<{results:{status:string; id:string}[]}>("evidence/bulk", {ids, expected, action:batch.action, ...Object.fromEntries(data)});
             results.push(...response.results);
-          } catch { results.push(...ids.map(() => ({status:"unconfirmed"}))); }
+          } catch { results.push(...ids.map(id => ({id,status:"unconfirmed"}))); }
         }
         const count = (status:string) => results.filter(r => r.status === status).length;
         const saved = count("saved"), locked = count("locked"), unchanged = count("unchanged");
-        const failed = results.length - saved - locked - unchanged;
+        const failed = results.filter(r => !["saved","locked","unchanged","changed"].includes(r.status));
+        const names = failed.slice(0, 5).map(r => rows.find(row => row.id === r.id)?.title ?? "Unavailable item");
         setNotice([locked && locked + (locked === 1 ? " locked audit item skipped" : " locked audit items skipped"),
           saved + (saved === 1 ? " item " : " items ") + ({delete:"deleted", link:"linked", reassign:"reassigned"}[batch.action]),
-          unchanged && unchanged + " unchanged", failed && failed + " could not be confirmed. Refresh to check."].filter(Boolean).join(". "));
+          unchanged && unchanged + " unchanged", count("changed") && count("changed") + " changed since selection. Review before retrying.",
+          failed.length && failed.length + " unconfirmed (" + names.join(", ") + (failed.length > 5 ? ", ..." : "") + "). Refresh to check."].filter(Boolean).join(". "));
 
+        batch.clear?.();
         refresh();
       }}>
       {batch.action === "reassign" && <label>New owner<input name="Owner" required pattern=".*\S.*" maxLength={16000}/></label>}
@@ -265,9 +294,9 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
           throw new FormValidationError("Keep the attestation checked or attach a file.");
         data.delete("file");
         const body = {...Object.fromEntries(data), links:data.getAll("links"),
-          expectedLinks:mappings.filter(m => m.Evidence === current.id).map(m => m.Control),
+          expectedLinks:snapshot, expectedRevision:current.revision ?? "",
           expectedUpdated:current.updated,
-          ...(file && {filename:file.name, file:await encodeFile(file)})};
+          ...(file && {filename:file.name, mimeType:file.type, file:await encodeFile(file)})};
         const {api, RequestError} = await import("../api");
         const newVersion = current.id && (version || String(current.locked) === "true" || (file && current.object));
         try {
@@ -287,15 +316,15 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       <label>Title<input required name="title" defaultValue={current.title || upload?.name}/></label>
       {(version || String(current.locked) === "true") && <p>Saving creates a new version. Audits keep the sealed original.</p>}
       <label>Owner<input name="Owner" defaultValue={current.Owner}/></label>
-      <label>Control<select name="Control" defaultValue={current.Control}>
+      <label>Primary control<select name="Control" defaultValue={current.Control}>
         <option value="">Select a control</option>
         {controls.map(row => <option key={row.id} value={row.id}>{row.title}</option>)}
       </select></label>
       {!!controls.length && <details>
-        <summary className="cursor-pointer">Additional controls ({[...new Set(controlsOf(current).filter(id => id !== current.Control))].length})</summary>
+        <summary className="cursor-pointer">Additional controls</summary>
         <div className="max-h-52 space-y-2 overflow-auto py-2">{controls.map(row =>
           <label key={row.id} className="!flex items-center"><input type="checkbox" name="links" value={row.id}
-            defaultChecked={mappings.some(m => m.Evidence === current.id && m.Control === row.id)}/>{row.title}</label>)}</div>
+            defaultChecked={snapshot.includes(row.id)}/>{row.title}</label>)}</div>
       </details>}
       <label>Tags (comma separated)<input name="Tags" defaultValue={current.Tags}/></label>
       <label>Cadence days<input type="number" name="Cadence days" min={1} max={3660} defaultValue={current["Cadence days"]}/>
@@ -304,7 +333,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       {upload ? <p className="flex items-center gap-2">{upload.name}
         <button type="button" onClick={() => setUpload(undefined)}
           className="!w-auto !rounded-md !border !border-border-strong !bg-card !px-2 !py-1 !text-xs !text-foreground">Remove file</button></p> :
-        <label>Evidence file<input type="file" required={version} name="file" onChange={e => {
+        <label>{current.object ? "Replace attachment" : "Evidence file"}<input type="file" required={version} name="file" onChange={e => {
           const file = e.target.files?.[0];
           e.target.setCustomValidity(file ? checkFile(file) : "");
         }}/></label>}
@@ -312,7 +341,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         <input type="checkbox" name="form" value="attestation" defaultChecked={current.form === "attestation"}/>
         Seal the description as a written attestation. Auditors may see the title, owner, description, control and editor if sampled.
       </label>}
-      {!version && <p className="text-sm text-muted-foreground">For a written attestation, enter a description and select the checkbox. A file takes precedence. Without either, a new record cannot be sampled as evidence. <a href="/help/written-evidence">When to use written evidence</a></p>}
+      {!version && !current.object && <p className="text-sm text-muted-foreground">For a written attestation, enter a description and select the checkbox. A file takes precedence. Without either, a new record cannot be sampled as evidence. <a href="/help/written-evidence">When to use written evidence</a></p>}
     </RecordSheet>}
   </section>;
 }

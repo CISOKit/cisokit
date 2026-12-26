@@ -14,7 +14,7 @@ export async function uploadEvidence(data: FormData) {
   const { api } = await import("@/selfhost/api");
   const title = String(data.get("title") || "").trim() || file.name;
   const { id } = await api<{ id: string }>("data/evidence-vault", {
-    title, Control: data.get("Control"), Owner: data.get("Owner"), file: encoded, filename:file.name,
+    title, Control: data.get("Control"), Owner: data.get("Owner"), file: encoded, filename:file.name, mimeType:file.type,
   });
   return { id, title };
 }
@@ -29,7 +29,7 @@ export function UploadFields({ controls, required = true }: { controls: Choice[]
     <label>Owner<input name="Owner"/></label>
     <label>Evidence file (up to 4 MB)<input type="file" required name="file" onChange={event => {
       const file = event.target.files?.[0];
-      event.target.setCustomValidity(file && (!file.size || file.size > 4000000) ? "Choose a nonempty file up to 4 MB." : "");
+      event.target.setCustomValidity(file ? checkFile(file) : "");
     }}/></label>
   </>;
 }

@@ -35,6 +35,7 @@ const db={
     bucket(kind).set(id,{...data,id,updated:new Date()});
     return id;
   },
+  removeRecord:async (kind,id)=>bucket(kind).delete(id),
   transaction:async work=>work(db),
   withCollectionLock:async work=>work(db),
   remember:async (kind,id,value)=>sessions.set(kind+id,value),
@@ -737,6 +738,81 @@ async function serveWorkspace() {
     res.type(item.fileName.split(".").at(-1)).send(item.type==="chunk"?item.code:item.source);
   });
 }
+
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("manages vault uploads, revisions and confirmed selections in the browser",async()=>{
+  await serveWorkspace();
+  const {chromium} = await import("playwright");
+  const browser = await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(7000);
+    await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await db.put("setup",{title:"Workspace"});
+    const Control = await db.put("controls",{title:"Access"});
+    const vault = "evidence-vault";
+    const locked = await save(vault,{title:"Original",file:Buffer.from("old").toString("base64")});
+    await db.put("auditor",{Status:"Accepted",evidenceId:locked});
+    await page.goto(origin+"/"+vault);
+    const section = page.locator("[data-evidence-vault]");
+    const button = name => section.getByRole("button",{name,exact:true});
+    const dialog = page.getByRole("dialog");
+    const file = name => ({name,mimeType:"text/plain",buffer:Buffer.from("report")});
+    await section.locator("input[multiple]").setInputFiles([file("first.txt"),file("bad.exe")]);
+    await section.getByRole("group",{name:"Upload evidence"}).evaluate(node=>{
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["more"],"last.txt"));
+      node.dispatchEvent(new DragEvent("drop",{bubbles:true,dataTransfer}));
+    });
+    await section.getByLabel("Batch owner").fill("Team");
+    await section.getByLabel("Batch control (optional)").selectOption(Control);
+    await section.getByText("Override batch settings").last().click();
+    await section.getByLabel("Owner for last.txt").fill("Analyst");
+    await button("Upload queued files").click();
+    await section.getByText(/2 files saved, 1 failed: Executable/).waitFor();
+    expect((await db.list(vault)).slice(1)).toMatchObject([{Owner:"Team",Control},{Owner:"Analyst",Control}]);
+    await section.getByLabel("Select last.txt").waitFor();
+    await button("Clear queue").click();
+    await section.getByLabel("Select first.txt").check();
+    await button("Reassign owner").click();
+    await dialog.getByLabel("New owner").fill("Operations");
+    await dialog.getByRole("button",{name:"Reassign owner"}).click();
+    await section.getByText("1 item reassigned").waitFor();
+    await section.getByRole("cell",{name:"Operations",exact:true}).waitFor();
+    await section.getByLabel("Select first.txt").check();
+    await button("Link to control").last().click();
+    await dialog.locator("select").selectOption(Control);
+    await dialog.getByRole("button",{name:"Link to control"}).click();
+    await section.getByText(/1 unchanged/).waitFor();
+    await section.getByLabel("Select all visible records").check();
+    await button("Delete").last().click();
+    await dialog.getByText("Cancel").click();
+    await section.getByText("3 selected",{exact:true}).waitFor();
+    await button("Delete").last().click();
+    await dialog.getByRole("button",{name:"Delete",exact:true}).click();
+    await section.getByText(/1 locked audit item skipped. 2 items deleted/).waitFor();
+    await section.getByLabel("Select last.txt").waitFor({state:"detached"});
+    await button("Edit").click();
+    await dialog.getByLabel("Title").fill("Revised");
+    await dialog.getByText("Save record").click();
+    await section.getByText("Revised",{exact:true}).waitFor();
+    await button("Upload new version").click();
+    await dialog.locator("input[type=file]").setInputFiles(file("replacement.txt"));
+    await dialog.getByText("Save record").click();
+    await section.getByText("Version 3 saved").waitFor();
+    expect((await db.lockRecord(vault,locked)).title).toBe("Original");
+    await page.reload();
+    await button("Delete").click();
+    await dialog.getByRole("button",{name:"Delete",exact:true}).click();
+    await section.getByText("1 item deleted").waitFor();
+    expect((await db.lockRecord(vault,locked)).title).toBe("Original");
+    await page.context().addCookies([{name:"sid",value:(await member("viewer")).slice(4),url:origin}]);
+    await page.reload();
+    await section.waitFor();
+    expect(await section.locator("input[type=file], input[type=checkbox]").count()).toBe(0);
+    expect(await button("Edit").count()).toBe(0);
+  } finally { await browser.close(); }
+},60000);
 
 if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and switches engagements in the browser",async()=>{
   await serveWorkspace();

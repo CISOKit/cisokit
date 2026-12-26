@@ -20,7 +20,7 @@ export interface TimelineEvidence { evidence: string; title: string; version?: n
 export interface TimelineData { tests: TimelineTest[]; evidence: TimelineEvidence[] }
 
 export interface GapTaskBody { title: string; Owner: string; "Due date": string; control: string }
-export interface EvidenceBody { title: string; Owner: string; Description: string; Control: string; file?: string; filename?: string; form?: "attestation" }
+export interface EvidenceBody { title: string; Owner: string; Description: string; Control: string; file?: string; filename?: string; mimeType?: string; form?: "attestation" }
 
 /** Server calls the drawer makes. Injected so the component stays testable and route agnostic. */
 export interface PlaybookClient {
@@ -482,7 +482,7 @@ function EvidenceForm({ control, reviewer, hint, submit, onSaved, onCancel, onEr
     try {
       await submit({
         title: name, Owner: str(control.Owner) || reviewer || "", Description: description, Control: str(control.id),
-        ...(mode === "file" && file ? { file: await encodeFile(file), filename:file.name } : { form: "attestation" as const }),
+        ...(mode === "file" && file ? { file: await encodeFile(file), filename:file.name, mimeType:file.type } : { form: "attestation" as const }),
       });
       onSaved(name);
     } catch {

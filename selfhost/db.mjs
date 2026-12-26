@@ -247,7 +247,9 @@ export function repository(ring, txFor = tx) {
       }));
     },
     async removeRecord(kind, id) {
-      await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind=$2 AND id=$3", [tenant, kind, id]));
+      if (!["evidence-vault", "evidence-mapping"].includes(kind)) throw Error("Invalid deletion target");
+      const result = await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind=$2 AND id=$3", [tenant, kind, id]));
+      if (result.rowCount === 0) throw Error("Concurrent edit");
     },
     // Use inside transaction() so a decision and any resulting grant commit together.
     async lockRecord(kind, id, includeUpdated = false) {

@@ -1,28 +1,27 @@
-export type Upload = {file: File; status: "queued" | "uploading" | "saved" | "failed"; reason?: string};
+import { attachmentProblem } from "../../selfhost/attachment.mjs";
+
+let nextUploadId = 0;
+export type Upload = {id: number; file: File; status: "queued" | "uploading" | "saved" | "failed"; reason?: string};
 
 export function checkFile(file: File) {
-  if (!file.size) return "Empty file";
-  if (file.size > 4000000) return "Too large (4 MB limit)";
-  if (/\.(exe|dll|com|msi|bat|cmd|scr|ps1|vbs|jar)$/i.test(file.name.trim()) ||
-      /^(application\/(x-msdownload|x-dosexec|x-executable|x-msdos-program))$/i.test(file.type)) return "Executable file type";
-  return "";
+  return attachmentProblem(file.name, file.size, file.type);
 }
 
 export function queueFiles(files: File[]): Upload[] {
   return files.map(file => {
     const reason = checkFile(file);
-    return {file, status:reason ? "failed" : "queued", reason};
+    return {id:++nextUploadId, file, status:reason ? "failed" : "queued", reason};
   });
 }
 
-export async function saveQueue(items: Upload[], save: (file: File) => Promise<void>, update: (items: Upload[]) => void) {
+export async function saveQueue(items: Upload[], save: (file: File, index: number) => Promise<void>, update: (items: Upload[]) => void) {
   const next = [...items];
   for (const [index, item] of items.entries()) {
     if (item.status !== "queued") continue;
     next[index] = {...item, status:"uploading"};
     update([...next]);
     try {
-      await save(item.file);
+      await save(item.file, index);
       next[index] = {...item, status:"saved"};
     } catch (error) {
       next[index] = {...item, status:"failed", reason:error instanceof Error ? error.message : "Upload failed"};
@@ -39,7 +38,7 @@ export function encodeFile(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = () => reject(Error("Could not read the file"));
+    reader.onabort = reader.onerror = () => reject(Error("Could not read the file"));
     reader.readAsDataURL(file);
   });
 }

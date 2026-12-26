@@ -20,7 +20,7 @@ In this exercise, record a failed result and preserve all five rows. Keep a refe
 
 ## Map evidence once
 
-1. In **Evidence Vault**, select **Browse files** or drop files, up to 4 MB each. For one file, review the title, owner, control and description, then select **Save record**. For several files, optionally set a batch owner and control, then select **Upload queued files**. Each filename becomes a title. Check the result beside each file. A failed file does not stop the others.
+1. In **Evidence Vault**, select **Browse files** or drop files, up to 4 MB each. For one file, review the title, owner, primary control and description, then select **Save record**. For several files, optionally set a batch owner and control, use **Override batch settings** for exceptions, then select **Upload queued files**. Each filename becomes a title. Check the result beside each file. Use **Requeue failed uploads** to retry without sending saved files again. A failed file does not stop the others.
 2. For a second control, open **Evidence Mapping**, choose **Evidence** and **Control**, and write a **Rationale**. Save the link. The second reviewer should know exactly which page, worksheet or rows to inspect.
 3. In **Control Crosswalk**, connect each control to its **Requirement**. Explain why the procedure addresses that outcome. Return to **Overview** to inspect coverage and freshness.
 

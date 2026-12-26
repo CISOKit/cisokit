@@ -62,6 +62,7 @@ export async function recordIndex(db, query) {
   const results = [];
   let previews, controls, links;
   for (const { kind, id, data } of await db.search(tokens)) {
+    if (kind === "evidence-vault" && data.supersededBy) continue;
     if (!searchable.includes(kind) || !data.title || !matches(kind, data, tokens)) continue;
     let status;
     if (["vendors","risks"].includes(kind) && data["Review date"] && data["Review date"] < new Date().toISOString().slice(0,10))
