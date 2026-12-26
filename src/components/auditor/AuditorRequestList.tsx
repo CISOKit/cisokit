@@ -107,7 +107,7 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
     if (!left || !right) return Number(!!right) - Number(!!left);
     return left.localeCompare(right) * (sort === "first" ? 1 : -1);
   });
-  const canSubmit = (r:AuditorRow) => thread.role !== "viewer" || !!r.ownerCanSubmit;
+  const canSubmit = (r:AuditorRow) => !r.auditClosed && (thread.role !== "viewer" || r.ownerCanSubmit === true);
   const current = ordered.find(row => row.id === selected);
   const waiting = ordered.filter(row => ["Open", "Returned"].includes(requestStatus(row)));
   return <section className="grid min-w-0 gap-3" data-auditor-request-list="">

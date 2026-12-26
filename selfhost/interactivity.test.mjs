@@ -328,7 +328,8 @@ describe("program reviews", () => {
     for (const role of ["auditor","guest"]) {
       for (const path of ["reminders","executive-summary"]) await call(path,{cookie:as(role),status:403});
     }
-    await call("reminders/send",{cookie:as("editor"),body:{},status:403});
+    for (const role of ["viewer","editor","auditor","guest"])
+      await call("reminders/send",{cookie:as(role),body:{},status:403});
     vi.stubEnv("REMINDER_WEBHOOK_URL","");
     expect(await call("reminders/send",{body:{}})).toEqual({sent:false});
     expect(await call("reminders",{cookie:as("viewer")})).toMatchObject([{title,state:"overdue",owner:"Team"}]);
@@ -346,8 +347,43 @@ describe("program reviews", () => {
     expect(html).toContain("Active - Resubmitted: 1");
     expect(html).not.toContain("Finished");
     expect(html).toContain("Essentials");
+    const report = await call("executive-summary?format=json",{cookie:as("viewer")});
+    expect(report.digestEnabled).toBe(false);
+    expect(report.sections[0].lines.join(" ")).toContain("Essentials");
+    expect(report.sections.map(s => s.heading)).toEqual([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(m => m[1]));
+    vi.stubEnv("REMINDER_WEBHOOK_URL","https://example.invalid/private");
+    try {
+      const configured = await call("executive-summary?format=json");
+      expect(configured.digestEnabled).toBe(true);
+      expect(JSON.stringify(configured)).not.toContain("example.invalid");
+      expect((await call("executive-summary?format=json",{cookie:as("viewer")})).digestEnabled).toBe(false);
+    } finally { vi.stubEnv("REMINDER_WEBHOOK_URL",""); }
     for (const heading of ["Framework coverage","Control status breakdown","Open and overdue reminders","Top open risks",
       "Open remediation actions","Vendor risk tiers","Active audit status"]) expect(html).toContain(heading);
+  });
+
+  it("protects server fields, keeps unchanged signatures and retires them on membership changes", async () => {
+    const row = {title:"Access",System:"Payroll",Account:"one",Decision:"Rejected",Reviewer:"Team"};
+    const forged = {attestation:{reviewer:"forged"},reconciliation:{verifiedBy:"forged"},campaignId:"forged"};
+    const id = await save("access",{...row,...forged});
+    const list = () => call("data/access");
+    const [first] = await list();
+    expect(first.reconciliation).toBeUndefined();
+    expect(first.campaignId).toBeUndefined();
+    expect(first.review.attestation).toBeNull();
+    for (const patch of [{Reviewer:testAddress("editor")},{Account:"two"},{System:"Other"}])
+      await call("data/access",{cookie:as("editor"),body:{...row,id,...patch},status:403});
+    await call("data/access",{cookie:as("editor"),body:{...row,id,title:"Reviewed account"}});
+    await call("access/"+id+"/attest",{body:{statement:"Checked",revision:first.review.revision}});
+    await save("access",{...row,id,...forged,title:"Renamed"});
+    await call("bulk/access",{body:{ids:[id],set:{Decision:"Rejected"}}});
+    const [same] = await list();
+    expect(same.review.attestation).toMatchObject({reviewer:"Operator",statement:"Checked"});
+    expect(same.reconciliation).toBeUndefined();
+    const other = await save("access",{...row,Account:"two"});
+    await save("access",{...row,id:other,Account:"two",System:"Other"});
+    expect((await list()).find(r => r.id === id).review.attestation).toBeNull();
+    expect((await db.list("history")).some(h => h.previous.attestation?.statement === "Checked")).toBe(true);
   });
 
   it("attests to exact decisions, verifies removal and invalidates the signature on bulk edits", async () => {
@@ -382,6 +418,31 @@ describe("program reviews", () => {
     await call(verify,{cookie,body:removal,status:403});
     await save("access",{...baseRow,id,Reviewer:"Someone else",Account:"three",Decision:"Rejected"});
     await call(path,{cookie,body,status:403});
+  });
+
+  it("keeps an invited auditor within one audit even when the email matches another",async()=>{
+    const email = testAddress("auditor"), audit = randomUUID();
+    const invite = await db.put("invites",{role:"auditor",email,audit,expires:"2099-01-01"});
+    await db.remember("session",sid.auditor,{invite});
+    const cookie = as("auditor");
+    const request = {"Auditor email":email,Audit:audit,Status:"Responded"};
+    const assigned = await db.put("auditor",request);
+    const other = await db.put("auditor",{...request,Audit:randomUUID()});
+    expect((await call("data/auditor",{cookie})).map(r => r.id)).toEqual([assigned]);
+    for (const operation of ["comment","return","accept"])
+      await call("auditor/"+other+"/"+operation,{cookie,body:{message:"Hi",reason:"No"},status:404});
+  });
+
+  it("excludes free-form responses and discussion from the shareable audit ZIP",async()=>{
+    const Audit = await db.put("audits",{title:"Review"});
+    await db.put("auditor",{Audit,title:"Request",Status:"Accepted",Response:"Private answer",comments:[{message:"Private thread"}]});
+    const response = await fetch(base+"pack/"+Audit+"/zip",{headers:{cookie:as("admin")}});
+    expect(response.status).toBe(200);
+    const {readZip} = await import("./audit-pack.mjs");
+    const manifest = JSON.parse(readZip(Buffer.from(await response.arrayBuffer()))["manifest.json"]);
+    expect(manifest.requests).toMatchObject([{title:"Request"}]);
+    expect(manifest.requests[0]).not.toHaveProperty("Response");
+    expect(manifest.requests[0]).not.toHaveProperty("comments");
   });
 
   it("scopes comments, returns with a reason, resubmits and accepts pinned evidence",async()=>{
@@ -421,7 +482,10 @@ it("limits viewer submissions to the linked control owner and guards generic wor
   const email = testAddress("auditor");
   const Audit = await save("audits",{title:"Review",Control:controlId,"Auditor email":email});
   const request = {title:"Test",Audit,Status:"Open","Auditor email":email};
-  const id = await save("auditor",request);
+  const id = await save("auditor",{...request,comments:[{author:"forged"}],resubmittedAt:"forged",acceptedBy:"forged"});
+  const [initial] = await call("data/auditor",{cookie});
+  expect(initial.ownerCanSubmit).toBe(false);
+  for (const key of ["comments","resubmittedAt","acceptedBy"]) expect(initial[key]).toBeUndefined();
   const path = "auditor/"+id+"/";
   await call(path+"respond",{cookie,body:{Response:"Submitted"},status:403});
   await call("data/auditor",{body:{...request,id,Status:"Returned"},status:409});
@@ -437,6 +501,20 @@ it("limits viewer submissions to the linked control owner and guards generic wor
   const [row] = await call("data/auditor");
   await save("auditor",{...row,title:"Updated",comments:[]});
   expect((await call("data/auditor"))[0].comments[0].message).toBe("More detail");
+  await call("audits/"+Audit+"/close",{body:{}});
+  expect((await call("data/auditor",{cookie}))[0]).toMatchObject({auditClosed:true,ownerCanSubmit:false});
+  await call("data/auditor",{body:request,status:409});
+  await call("audits/"+Audit+"/sample",{body:{},status:409});
+  await call(path+"return",{body:{reason:"Late change"},status:409});
+});
+
+it("does not accept mapping receipts or allow the uploader to accept evidence",async()=>{
+  const evidenceId = await db.put("evidence-vault",{object:"file",uploadedBy:"Operator"});
+  const request = {Status:"Responded",evidenceId,objectId:"file","Auditor email":testAddress("auditor")};
+  const id = await db.put("auditor",request);
+  await call("auditor/"+id+"/accept",{body:{reason:"Self approval"},status:403});
+  const receipt = await db.put("auditor",{...request,mode:"requests",form:"receipt"});
+  await call("auditor/"+receipt+"/accept",{cookie:as("auditor"),body:{},status:409});
 });
 
 it("keeps same-day campaigns distinct and refuses signatures on undecided accounts",async()=>{

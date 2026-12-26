@@ -1,5 +1,5 @@
 import { it, expect, vi } from "vitest";
-import { reminders, deliverReminders, mountProgram } from "./program.mjs";
+import { reminders, deliverReminders, mountProgram, printable } from "./program.mjs";
 import { buildExecutiveSummary, executiveSummaryMarkdown } from "../src/lib/exec-summary.ts";
 
 it("uses UTC days through day 14 and derives policy, test and acceptance dates", () => {
@@ -15,6 +15,29 @@ it("uses UTC days through day 14 and derives policy, test and acceptance dates",
   expect(items.map(i=>[i.id,i.state])).toEqual([["v","overdue"],["t","overdue"],["c","upcoming"],
     ["p","upcoming"],["a","upcoming"],["r","upcoming"]]);
   expect(items[2]).toMatchObject({dueDate:"2026-01-11",href:"/controls#c"});
+});
+
+it("shows untested controls today and uses only valid completed test dates", () => {
+  const controls = ["new","skipped","latest","bad","past-window"].map(id => ({id,"Cadence days":"14"}));
+  Object.assign(controls[1], {"Test result":"Not run","Last tested":"2026-03-01"});
+  controls[2]["Last tested"] = "2026-01-01";
+  controls[3]["Last tested"] = "2026-02-30";
+  controls[4]["Cadence days"] = "15";
+  controls[4]["Last tested"] = "2026-03-01";
+  const items = reminders({controls, "control-tests":[
+    {control:"skipped",result:"Not run",at:"2026-03-01"},
+    {control:"latest",recordedAt:"2026-03-01T00:00:00Z"},
+    {control:"latest",at:"2026-03-02T00:00:00Z"},
+  ], policies:[{updated:"2025-02-29T00:00:00Z"}], vendors:[{Tier:"High",reviewedAt:"2025-02-29"}],
+  actions:["Done"," closed ","Completed","Resolved","Complete"].map(Status => ({Status,"Due date":"2025-01-01"}))},
+  new Date("2026-03-01T23:59:59Z"));
+  expect(items.map(r => [r.id,r.dueDate])).toEqual([["new","2026-03-01"],["skipped","2026-03-01"],["latest","2026-03-15"]]);
+});
+
+it("escapes both headings and lines as plain HTML text", () => {
+  const html = printable([{heading:"</h2><script>",lines:["<img onerror='x'>&\""]}]);
+  expect(html).toContain("<h2>&lt;/h2&gt;&lt;script&gt;</h2>");
+  expect(html).toContain("<li>&lt;img onerror=&#39;x&#39;&gt;&amp;&quot;</li>");
 });
 
 it("keeps delivery explicit, omits record contents and rejects unsafe destinations",async()=>{

@@ -38,14 +38,16 @@ export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Pr
   if (!rows.length) return null;
   return <Surface className="grid gap-3">
     <h2>Attestation and reconciliation</h2>
-    <p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception. Changes to decisions require a new attestation.</p>
+    <p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
+      Changing the accounts, system, reviewer, decisions or exceptions requires a new signature.
+      A revocation decision still needs separate confirmation of removal.</p>
     {error && <p role="alert">{error}</p>}
     {rows.map(r => {
       if (!r.review) return null;
       const {attestation, counts, canAttest} = r.review;
       return <details key={r.id} className="border-t pt-2">
         <summary className="cursor-pointer font-medium">{r.System || "No system"} - {r.Reviewer || "Unassigned"} {r.campaign} - {attestation ? "Attested" : "Unsigned"}</summary>
-        <p>{counts.approved} approved, {counts.revoked} revoked, {counts.exceptions} exceptions, {counts.pending} pending</p>
+        <p>{counts.approved} approved, {counts.revoked} marked for revocation, {counts.exceptions} exceptions, {counts.pending} pending</p>
         <ul className="mb-3 text-sm">
           {r.review.members.map(id => {
             const member = accounts.get(id);
@@ -53,13 +55,19 @@ export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Pr
               {member.Exception && " - " + member.Exception}</li>;
           })}
         </ul>
-        {attestation ? <p>{attestation.statement} - {attestation.reviewer} - {new Date(attestation.at).toLocaleString()}</p> :
-          canAttest && form(r,true)}
+        {attestation ? <>
+          <p>Signed by <strong>{attestation.reviewer}</strong> on <time dateTime={attestation.at}>{new Date(attestation.at).toLocaleString()}</time></p>
+          <p className="whitespace-pre-wrap break-words">{attestation.statement}</p>
+        </> : canAttest ? form(r,true) : <p>{counts.pending ? "Decide every account before signing." :
+          "An assigned editor or administrator can sign after all accounts are named. You cannot sign for your own account."}</p>}
       </details>;
     })}
     {rows.filter(r => r.Decision === "Rejected").map(r => <details key={"verify"+r.id} className="border-t pt-2">
       <summary className="cursor-pointer">{r.Account} - {r.System} - {r.reconciliation ? "Removal verified" : "Awaiting verification"}</summary>
-      {r.reconciliation ? <p>{r.reconciliation.note} - {r.reconciliation.verifiedBy} - {new Date(r.reconciliation.at).toLocaleString()}</p> :
+      {r.reconciliation ? <>
+        <p>Removal verified by <strong>{r.reconciliation.verifiedBy}</strong> on <time dateTime={r.reconciliation.at}>{new Date(r.reconciliation.at).toLocaleString()}</time></p>
+        <p className="whitespace-pre-wrap break-words">{r.reconciliation.note}</p>
+      </> :
         r.canVerify && form(r,false)}
     </details>)}
   </Surface>;

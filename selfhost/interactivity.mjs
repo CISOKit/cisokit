@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { sections, choices } from "./model.mjs";
 import { can } from "./policy.mjs";
 import { validDate, versionsFor } from "./audit-period.mjs";
-import { accessEdit } from "./reviews.mjs";
+import { accessEdit, invalidateReviews } from "./reviews.mjs";
 import { revocationAction } from "./workflows.mjs";
 
 const DAY = 86400000;
@@ -228,6 +228,8 @@ export function mountInteractivity(app, { db, actorOf }) {
         await store.put("events", { title: "bulk update " + kind, action: "bulk-update", kind, record: id,
           fields: Object.keys(changes), actor });
       }
+      if (kind === "access")
+        await invalidateReviews(store, rows.filter(row => row.Decision !== changes.Decision), actor);
       return rows.length;
     });
     if (updated === null) return res.sendStatus(404);

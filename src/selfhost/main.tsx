@@ -1205,6 +1205,8 @@ export function App() {
     : route === "vendors" ? <p>Save a vendor to start a questionnaire. Review each answer and choose a decision to finish.</p>
     : undefined;
   const recordFields = (edit: Row) => ["title", ...fields].map((f) => {
+    if (route === "access" && edit.id && !admin && ["Reviewer","Account","System"].includes(f))
+      return <label key={f}>{f} (admin only)<input name={f} readOnly value={edit[f] || ""}/></label>;
     if (route === "vendors" && (f.startsWith("Answer ") || f === "Questionnaire status")) return null;
     if (f==="Public subprocessor" && !admin)
       return <input key={f} type="hidden" name={f} value={edit[f] || ""}/>;

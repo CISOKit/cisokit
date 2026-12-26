@@ -9,12 +9,32 @@ const eligible = (row, user, actor) => !matches(row,actor) &&
   (user.role === "admin" || (user.role === "editor" && normalize(row.Reviewer) === normalize(actor)));
 
 export function accessEdit(data, previous) {
-  data.revision = randomUUID();
   delete data.attestation;
   delete data.reconciliation;
+  // A label edit or repeated bulk decision leaves the signed facts intact.
+  // Preserve missing legacy fields as well, since they participate in the hash.
+  if (previous && scope(data) === scope(previous) && data.Account === previous.Account &&
+      data.Decision === previous.Decision && (data.Exception || "") === (previous.Exception || "")) {
+    data.Exception = previous.Exception;
+    data.revision = previous.revision;
+    if (previous.attestation) data.attestation = previous.attestation;
+  } else {
+    data.revision = randomUUID();
+  }
   if (previous?.reconciliation && data.Decision === "Rejected" && previous.Decision === data.Decision &&
       data.System === previous.System && normalize(data.Account) === normalize(previous.Account))
     data.reconciliation = previous.reconciliation;
+}
+
+// Run under the collection lock. Retire signatures on other members too,
+// so moving an account out and back cannot revive an earlier signature.
+export async function invalidateReviews(store, changed, actor) {
+  const scopes = new Set(changed.map(scope));
+  if (!scopes.size) return;
+  for (const row of await store.list("access")) {
+    if (row.attestation && scopes.has(scope(row)))
+      await save(store, "access", row, {attestation:undefined}, "invalidate", actor);
+  }
 }
 
 // Bind the signature to every decision and the exact membership of this review.

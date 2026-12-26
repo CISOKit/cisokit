@@ -7,24 +7,38 @@ import { requirements } from "./model.mjs";
 import { riskAssessment } from "./risk-register.mjs";
 import { redactAuditPayload, sendWebhook } from "./siem-audit.mjs";
 
-const open = row => !/^(done|closed|complete|completed|resolved)$/i.test(row.Status || "");
+const open = row => !/^(done|closed|complete|completed|resolved)$/i.test(String(row.Status || "").trim());
 const day = time => new Date(time).toISOString().slice(0, 10);
-function after(value, days) {
-  const time = new Date(value).getTime() + days * 86400000;
-  return value && days > 0 && Number.isFinite(time) && time < 8640000000000000 ? day(time) : null;
+function timestamp(value) {
+  if (value instanceof Date) return value.getTime();
+  // Date.parse alone normalizes impossible dates such as February 31.
+  if (typeof value !== "string" || !validDate(value.slice(0,10)) ||
+      (value.length !== 10 && !/T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(value.slice(10)))) return NaN;
+  return Date.parse(value);
+}
+function after(time, days) {
+  return Number.isFinite(time) ? day(time + days * 86400000) : null;
 }
 
 export function reminders(records, now = Date.now(), days = 14) {
-  const today = day(now), end = day(now + days * 86400000);
+  const today = day(now), end = day(Number(now) + days * 86400000);
   const tests = new Map();
   for (const test of records["control-tests"] || []) {
-    const at = test.recordedAt || test.at;
-    if (Date.parse(at) > (tests.get(test.control) ?? -Infinity)) tests.set(test.control, Date.parse(at));
+    if (test.result === "Not run") continue;
+    const at = timestamp(test.recordedAt || test.at);
+    if (at <= now && at > (tests.get(test.control) ?? -Infinity)) tests.set(test.control, at);
   }
   const due = {
-    controls: r => after(r["Last tested"] || tests.get(r.id), Number(r["Cadence days"])),
-    policies: r => r["Review date"] || after(r.approvals?.at(-1)?.at || r.updated, 365),
-    vendors: vendorDue,
+    controls: r => {
+      if (!/^[1-9]\d{0,3}$/.test(r["Cadence days"])) return null;
+      const last = r["Test result"] === "Not run" ? null : r["Last tested"];
+      const at = timestamp(last);
+      const latest = Math.max(at <= now ? at : -Infinity, tests.get(r.id) ?? -Infinity);
+      if (!Number.isFinite(latest)) return last ? null : today;
+      return after(latest, Number(r["Cadence days"]));
+    },
+    policies: r => r["Review date"] || after(timestamp(r.approvals?.at(-1)?.at || r.updated), 365),
+    vendors: r => r["Review date"] || (Number.isFinite(timestamp(r.reviewedAt)) && vendorDue(r)),
     risks: r => r["Review date"],
     actions: r => open(r) && r["Due date"],
   };
@@ -69,7 +83,7 @@ export function programSections(data, items) {
     section("Control status breakdown", breakdown(data.controls, "Status")),
     section("Open and overdue reminders", items.map(i => [i.dueDate, i.state, i.kind, i.title].join(" - "))),
     section("Top open risks", risks.slice(0,5).map(r => r.title + " - inherent score " + (score(r) || "unrated"))),
-    section("Open remediation actions", actions.slice(0,5).map(r => r.title + " - " + (r["Due date"] || "No due date"))),
+    section("Open remediation actions", actions.map(r => r.title + " - " + (r["Due date"] || "No due date"))),
     section("Vendor risk tiers", breakdown(data.vendors, "Tier")),
     section("Active audit status", data.audits.filter(a => !a.closedAt).map(a => {
       const requests = data.auditor.filter(r => r.Audit === a.id).map(r => ({
@@ -116,10 +130,11 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, send 
     res.json(reminders(await load()));
   });
   app.post("/api/reminders/send", adminOnly, async (req,res) => {
-    if (!env.REMINDER_WEBHOOK_URL) return res.json({sent:false});
+    const url = env.REMINDER_WEBHOOK_URL?.trim();
+    if (!url) return res.json({sent:false});
     const items = reminders(await load());
     try {
-      await deliverReminders(env.REMINDER_WEBHOOK_URL, items, send);
+      await deliverReminders(url, items, send);
     } catch {
       return res.status(502).json({sent:false});
     }
@@ -128,11 +143,12 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, send 
   });
   app.get("/api/executive-summary", staffOnly, async (req,res) => {
     const json = req.query.format === "json";
-    const sources = json ? [] : ["frameworks","setup","control-crosswalk","evidence-vault","evidence-mapping","exceptions"];
+    const sources = ["frameworks","setup","control-crosswalk","evidence-vault","evidence-mapping","exceptions"];
     const data = await load(["audits","auditor", ...sources]);
-    const items = reminders(data), sections = programSections(data, items);
-    if (json) return res.json({items, sections});
-    res.set("Cache-Control","no-store").set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
-      .type("html").send(printable([await rollups(data), ...sections]));
+    const items = reminders(data), sections = [await rollups(data), ...programSections(data, items)];
+    res.set("Cache-Control","no-store");
+    if (json) return res.json({items, sections, digestEnabled:req.user.role === "admin" && !!env.REMINDER_WEBHOOK_URL?.trim()});
+    res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+      .type("html").send(printable(sections));
   });
 }

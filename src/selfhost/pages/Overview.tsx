@@ -116,8 +116,23 @@ const collectorName = (collector: string) =>
 
 export function Overview(props: OverviewProps) {
   const { sample, admin, staff, company, setupDone, summary, lists, checks, available, snapshot, trend, steps, href, today } = props;
-  type Program = {sections: ExecutiveSummarySection[]; items: {kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
+  type Program = {digestEnabled:boolean; sections: ExecutiveSummarySection[]; items: {kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
   const [program, setProgram] = useState<Program | null>();
+  const [sending, setSending] = useState(false);
+  const [delivery, setDelivery] = useState("");
+  async function sendDigest() {
+    if (sample || !admin || !program?.digestEnabled || sending) return;
+    setSending(true);
+    setDelivery("");
+    try {
+      const {sent} = await api<{sent:boolean}>("reminders/send", {});
+      setDelivery(sent ? "Reminder digest sent." : "Delivery is disabled. Check REMINDER_WEBHOOK_URL.");
+    } catch {
+      setDelivery("Delivery could not be confirmed. Check the webhook before retrying.");
+    } finally {
+      setSending(false);
+    }
+  }
   useEffect(() => {
     if (sample || !staff) return;
     let active = true;
@@ -345,6 +360,14 @@ export function Overview(props: OverviewProps) {
       </div>
       {!sample && staff && <Surface className="grid gap-3">
         <h2>Due &amp; Overdue Reminders</h2>
+        {admin && program && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button type="button" className="ov-button" disabled={!program.digestEnabled || sending} onClick={sendDigest}>
+            {sending ? "Sending..." : "Send reminder digest"}
+          </button>
+          <span role="status">{delivery || (program.digestEnabled
+            ? "Sends current counts, titles, dates, record types and due status to the configured webhook."
+            : "Delivery is off. Set REMINDER_WEBHOOK_URL on the API to enable it.")}</span>
+        </div>}
         {!program ? <p>{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
           !program.items.length ? <p>No outstanding dates through the next 14 days.</p> :
           <ul className="max-h-72 divide-y overflow-auto">

@@ -1,7 +1,7 @@
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip } from "./audit-pack.mjs";
 import { mountProgram } from "./program.mjs";
-import { mountReviews, accessRows, accessEdit } from "./reviews.mjs";
+import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
 import { trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
 import { validDate, validPeriod, versionsFor, populationReader, mappingReceipt, validPriorAudit, yearOverYear } from "./audit-period.mjs";
@@ -604,7 +604,7 @@ export async function createApi() {
         ? (await db.list("controls")).filter(c => c.Owner?.trim().toLowerCase() === req.user.email.toLowerCase()).map(c => c.id) : []);
       return res.json(visibleRows(req.user, kind, rows).map(row => {
         const audit = periods.get(row.Audit);
-        return audit ? { ...row, ownerCanSubmit:owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;
+        return audit ? { ...row, auditClosed:!!audit.closedAt, ownerCanSubmit:!audit.closedAt && owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;
       }));
     }
     res.json(visibleRows(req.user, kind, rows));
@@ -820,6 +820,7 @@ export async function createApi() {
     const result = await db.transaction(async store => {
       const audit = await store.lockRecord("audits", req.params.id);
       if (!audit) return {status:404, code:"missing-audit", message:"Audit unavailable.", fix:{href:"/audits",label:"Open audits"}};
+      if (audit.closedAt) return {status:409, code:"closed-audit", message:"This audit is closed."};
       const population = (await populationReader(store))(audit);
       const {preview} = population;
       const mode = req.body?.mode ?? (preview.ready ? "files" : "requests");
@@ -958,7 +959,8 @@ export async function createApi() {
         }
         if (!found) items.push({form:source.form, status:row.Status, bytes:Buffer.from(stored.base64,"base64"), objectId:row.objectId, framework:"Unmapped", filename:source.title || "evidence.bin"});
       }
-      const packRequests = requests.filter(r => /^(approved|accepted)$/i.test(r.Status || "")).map(({Response, ...row}) => row);
+      // Keep free-form discussion out of the shareable ZIP alongside response text.
+      const packRequests = requests.filter(r => /^(approved|accepted)$/i.test(r.Status || "")).map(({Response, comments, ...row}) => row);
       const packFiles = Object.fromEntries(Object.entries(files).filter(([id]) => packRequests.some(r => r.objectId === id)).map(([id, file]) => [id, {sha256:file.sha256}]));
       const packBody = {audit, requests:packRequests, samples, policies, files:packFiles};
       const packManifest = {...manifest, files:entries.filter(e => packFiles[e.id]), contentSha256:digest(JSON.stringify(packBody)).toString("hex")};
@@ -993,12 +995,13 @@ export async function createApi() {
       if (row.Audit && (await store.lockRecord("audits",row.Audit))?.closedAt) return 409;
       const evidence = row.evidenceId && await store.lockRecord("evidence-vault", row.evidenceId);
       if (await evidenceLocked(store, "auditor", row)) return 409;
-      if (row.Status !== "Responded" || !evidence || evidence.object !== row.objectId) return 409;
+      if (row.Status !== "Responded" || row.mode === "requests" || row.form === "receipt" ||
+          !evidence || !row.objectId || evidence.object !== row.objectId) return 409;
       if (!evidence.uploadedBy || evidence.uploadedBy.toLowerCase() === actorOf(req.user).toLowerCase()) return 403;
       const {id, updated, ...data} = row;
       await store.put("history", {kind:"auditor", previous:row});
       await store.put("auditor", {...data, Status:"Accepted", acceptedBy:actorOf(req.user), acceptedAt:new Date().toISOString(), acceptedDigest:row.evidenceDigest}, id);
-      await store.put("events", {title:"accept auditor", action:"accept", kind:"auditor", record:id, actor:actorOf(req.user), ...(req.user.admin && {reason:req.body.reason.trim()})});
+      await store.put("events", {title:"accept auditor", action:"accept", kind:"auditor", record:id, actor:actorOf(req.user), ...(req.user.role === "admin" && {reason:req.body.reason.trim()})});
       return 200;
     });
     if (result === 403) return res.status(403).json({code:"separation-of-duties", message:"The person who uploaded this evidence cannot accept it."});
@@ -1026,6 +1029,7 @@ export async function createApi() {
       if (row.Status === "Returned") data.resubmittedAt = new Date().toISOString();
       delete data.acceptedBy;
       delete data.acceptedAt;
+      delete data.acceptedDigest;
       await store.put("auditor", {...data, Response:response.trim(), Status:"Responded"}, id);
       await store.put("events", {title:"respond auditor", action:row.Status === "Returned" ? "resubmit" : "respond", kind:"auditor", record:id, actor:actorOf(req.user)});
       return 200;
@@ -1364,7 +1368,7 @@ export async function createApi() {
         return res.sendStatus(400);
     if (!data.title) return res.sendStatus(400);
     if (kind==="audits" && !validPeriod(data)) return res.sendStatus(400);
-    if (["risks","policies"].includes(kind) && data["Review date"] && !validDate(data["Review date"])) return res.sendStatus(400);
+    if (["risks","policies","vendors"].includes(kind) && data["Review date"] && !validDate(data["Review date"])) return res.sendStatus(400);
     if (kind==="risks" && Boolean(data["Residual likelihood"]) !== Boolean(data["Residual impact"])) return res.sendStatus(400);
     if (kind==="risks" && data.Response==="Mitigate" && !data.Treatment) return res.sendStatus(400);
     if (kind==="risks" && data["Mitigating controls"]) {
@@ -1374,7 +1378,7 @@ export async function createApi() {
     }
     if (kind === "auditor" && data.Status === "Accepted") return res.status(403).json({code:"use-accept-route", message:"Use the acceptance action to accept evidence."});
     if (kind === "auditor" && !["Open", "Responded", "Returned"].includes(data.Status)) return res.sendStatus(400);
-    if (kind==="auditor" && data["Due date"] && !validDate(data["Due date"])) return res.sendStatus(400);
+    if (["auditor","actions"].includes(kind) && data["Due date"] && !validDate(data["Due date"])) return res.sendStatus(400);
     if (kind==="risks") data.revision = randomUUID();
     for (const field of ["Residual likelihood", "Residual impact"])
       if (data[field] && !levels.includes(data[field])) return res.sendStatus(400);
@@ -1411,6 +1415,9 @@ export async function createApi() {
     if (await evidenceLocked(db, kind, previous)) return lockedResponse(res);
     for (const key of hidden[kind] ?? []) if (previous && key in previous) data[key] = previous[key];
     if (kind === "access") {
+      // Editors can record decisions but cannot take over or redefine a review.
+      if (previous && !req.user.admin && ["Reviewer","Account","System"].some(key => data[key] !== (previous[key] || "")))
+        return res.status(403).json({message:"Only an administrator can change the assigned reviewer, account or system."});
       if (previous && !Object.hasOwn(req.body,"Exception")) data.Exception = previous.Exception || "";
       accessEdit(data, previous);
     }
@@ -1514,6 +1521,10 @@ export async function createApi() {
             current.comments?.length !== previous.comments?.length || current.attestation?.at !== previous.attestation?.at ||
             current.reconciliation?.at !== previous.reconciliation?.at) return false;
       }
+      if (kind === "auditor") {
+        const audit = await scoped.lockRecord("audits", data.Audit);
+        if (!audit || audit.closedAt || audit["Auditor email"] !== data["Auditor email"]) return false;
+      }
       if (kind === "auditor" && (previous?.evidenceId || data.evidenceId)) {
         await scoped.lockRecord("evidence-vault", previous?.evidenceId || data.evidenceId);
       }
@@ -1542,6 +1553,8 @@ export async function createApi() {
       }
       if (kind==="risks") await syncTreatment(scoped,id,data,previous,actorOf(req.user));
       await scoped.put(kind, data, id);
+      if (kind === "access" && (!previous || previous.revision !== data.revision))
+        await invalidateReviews(scoped, previous ? [previous, data] : [data], actorOf(req.user));
       const revocation = kind === "access" && revocationAction(data, previous);
       if (revocation) {
         const record = await scoped.put("actions", {...revocation, access:id});

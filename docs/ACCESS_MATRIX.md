@@ -137,7 +137,7 @@ These are the field-level checks that sit inside the generic save, and they catc
 | `audits` | Valid period. Changing scope fails once requests exist for the audit |
 | `auditor` | The Auditor email must equal the audit's. Sampled rows cannot change audit or sample |
 | `trust-requests` | Status must be `Pending` and no id (create only) |
-| `access` | A new `Rejected` decision creates a Remediation action due in 7 days |
+| `access` | A new `Rejected` decision creates a Remediation action due in 7 days. Only admins can change the reviewer, account or system of an existing review |
 | `evidence-vault` | Upload as base64 in `file`, or an explicit `form: "attestation"` with a description |
 
 ### Web server routes (`selfhost/web.mjs`)
@@ -172,6 +172,9 @@ From `visible()` and the action props in `src/selfhost/main.tsx`. Hiding is a co
 | Create and edit audits, auditor requests, Trust Center statements, integrations | N | N | Y |
 | Record a manual control test, tick playbook steps, bulk edit, raise a gap action | N | Y | Y |
 | Respond to an auditor request | Linked control owner only | Y | Y |
+| Comment on an auditor request | Y | Y | Y |
+| Send a configured reminder digest from Overview | N | N | Y |
+| Sign an access review or verify removal, excluding self-review | N | Assigned reviewer only | Y |
 | Acknowledge a policy | Y | Y | Y |
 | Approve a policy, approve an exception, accept a risk, mark a public subprocessor | N | N | Y |
 | Draw an audit sample, download an audit pack, issue or revoke invites | N | N | Y |
@@ -234,10 +237,10 @@ There are two separate records, and it helps to know which answers which questio
 | Exceptions | `Requested` or `Approved` |
 | Risks | `accept` |
 | Vendors | `open`, `review` on questionnaire rounds |
-| Access | `campaign`; `create` for the automatic access remediation action |
+| Access | `campaign`, `attest`, `verify`, `invalidate` and `create` for automatic remediation actions |
 | Remediation | `create` with `source: gap` for gap actions |
 | Audits | `sample`, `pack` |
-| Auditor requests | `respond` |
+| Auditor requests | `comment`, `respond`, `return`, `resubmit`, `accept` and `unlock` |
 | Invites | `invite`, `revoke` |
 | Trust Center | `request`, `approve`, `decline`, `revoke`, rule `create` and `revoke`, guest `acknowledge` (with agreement version, text SHA-256, documents and time), `view`, `download` |
 | Instance | `setup`, `export` |

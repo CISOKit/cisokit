@@ -13,7 +13,7 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   if (!onReview) return null;
-  const review = row.Status === "Responded" && (role === "admin" || role === "auditor");
+  const review = !row.auditClosed && row.Status === "Responded" && (role === "admin" || role === "auditor");
   const submit = async (action:string) => {
     if (busy) return;
     if (!message.trim() && !(action === "accept" && role === "auditor")) {
@@ -31,6 +31,7 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
   };
   return <section className="col-span-full grid gap-3 border-t pt-3 text-sm">
     <h3>Discussion</h3>
+    {!!row.auditClosed && <p>Audit closed. You can still add comments.</p>}
     {row.Status === "Responded" && !!row.resubmittedAt && <p>Resubmitted {String(row.resubmittedAt)}</p>}
     {(row.comments as Comment[] || []).map((c,i) => <article key={i} className="rounded-lg bg-surface p-3 [overflow-wrap:anywhere]">
       <strong>{c.action === "return" && "Returned by "}{c.author}</strong> ({c.role}) - {new Date(c.at).toLocaleString()}
@@ -43,7 +44,8 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
       <button type="button" disabled={busy} onClick={() => void submit("comment")}>Add comment</button>
       {review && <>
         <button type="button" disabled={busy} onClick={() => void submit("return")}>Return with reason</button>
-        {!!(row.file || row.objectId) && <button type="button" disabled={busy} onClick={() => void submit("accept")}>Accept evidence</button>}
+        {row.mode !== "requests" && row.form !== "receipt" && !!(row.file || row.objectId) &&
+          <button type="button" disabled={busy} onClick={() => void submit("accept")}>Accept evidence</button>}
       </>}
     </div>
     {error && <p role="alert">{error}</p>}
