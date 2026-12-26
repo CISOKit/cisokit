@@ -1479,6 +1479,7 @@ html body {
 /* Standalone public Trust Center and Auditor Portal: no workspace navigation. */
 .guest-layout,
 .auditor-layout {
+  font-feature-settings: normal;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -1543,6 +1544,26 @@ html body {
 .guest-main .skeleton-block.tall {
   height: 14rem;
 }
+.auditor-layout main button {
+  border: 1px solid rgb(var(--border-strong));
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  max-width: 100%;
+}
+.auditor-layout main button:is(:hover, [aria-current="true"], [aria-pressed="true"]) {
+  border-color: rgb(var(--primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--primary));
+}
+.auditor-layout main button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.auditor-layout select {
+  max-width: 100%;
+}
+.auditor-tools:empty {
+  display: none;
+}
 .auditor-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1555,13 +1576,6 @@ html body {
 }
 .auditor-tools p {
   margin: 0;
-}
-.auditor-tools button {
-  padding: 0.5rem 0.9rem;
-  border: 1px solid rgb(var(--border-strong));
-  border-radius: 0.5rem;
-  background: rgb(var(--card));
-  color: rgb(var(--foreground));
 }
 .guest-layout .app-footer,
 .auditor-layout .app-footer {

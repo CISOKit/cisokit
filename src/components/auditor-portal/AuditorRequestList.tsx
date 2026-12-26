@@ -1,142 +1,134 @@
+/**
+ * Browse the filtered queue and inspect the selected request.
+ * Decisions advance within the current search and status filter.
+ */
+import { useEffect, useRef, useState } from "react";
 import { Discussion, type DiscussionProps } from "@/components/auditor/Discussion";
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardList, Download, FileCheck2, MessageSquareText, Shuffle, Target } from "lucide-react";
-import { EmptyState, RecordTable } from "@/components/ui/empty-state";
-import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
-import {
-  DRAW_LABELS, drawKind, groupRequests, isResponded, portalSummary, responseProblem, type AuditorRow, type AuditGroup,
-} from "@/lib/auditor-portal/requests";
+import type { AuditorRow } from "@/lib/auditor-portal/requests";
+import { adjacent, evidenceType, navigationKey, nextReview, statusOf } from "@/lib/auditor-portal/review";
+import type { AuditorShellProps } from "./AuditorShell";
 
-export interface AuditorRequestListProps extends DiscussionProps {
+interface Props extends DiscussionProps {
   rows: AuditorRow[];
-  auditTitles?: Record<string, string>;
-  onRespond?: (id: string, response: string) => void | Promise<void>;
-  fileHref?: (row: AuditorRow) => string | undefined;
-  receiptHref?: (row: AuditorRow) => string | undefined;
-  /** Only staff authorized to create requests supply this callback. */
-  onCreate?: SaveRecord;
-  statusFilter?: boolean;
-  /** Controlled create sheet, so the page header can open it. */
-  createOpen?: boolean;
-  onCreateOpenChange?: (open: boolean) => void;
+  audit: AuditorShellProps["audit"];
+  initialId?: string;
+  busy: boolean;
+  setBusy: (busy:boolean) => void;
+  reset: () => void;
+  hasRequests: boolean;
 }
 
-const s = (v: unknown) => typeof v === "string" ? v : "";
-
-export function requestStatus(row: AuditorRow) {
-  if (row.Status === "Returned" || row.Status === "Accepted") return row.Status;
-  return row.Status === "Submitted" || isResponded(row) ? "Submitted" : "Open";
-}
-
-function Step({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
-  return <li className="relative grid gap-0.5 pl-9">
-    <span aria-hidden="true" className="absolute left-0 top-0 grid size-7 place-items-center rounded-full border border-border bg-card text-muted-foreground">{icon}</span>
-    <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
-    <div className="text-sm [overflow-wrap:anywhere]">{children}</div>
-  </li>;
-}
-
-/** Per-request evidence thread: what was asked, what was drawn, the sealed evidence and the response. */
-function RequestThread({ row, role, onReview, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
-  const [draft, setDraft] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const kind = drawKind(row);
-  const href = kind === "file" ? fileHref?.(row) : receiptHref?.(row);
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const issue = responseProblem(draft);
-    setProblem(issue);
-    if (issue || !onRespond || busy) return;
-    setBusy(true);
+function Integrity({digest}: {digest:string}) {
+  const [notice, setNotice] = useState("");
+  async function copy() {
     try {
-      await onRespond(s(row.id), draft.trim());
-      setDraft("");
-    } catch {
-      setProblem("Could not save your response. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-    <ol aria-label="Evidence thread" className="relative grid gap-4 before:absolute before:bottom-2 before:left-3.5 before:top-2 before:border-l before:border-border">
-      {s(row["Evidence request"]) && <Step icon={<ClipboardList size={14}/>} label="Request">{s(row["Evidence request"])}</Step>}
-      {s(row.Sample) && <Step icon={<Target size={14}/>} label="Sampled item">{s(row.Sample)}</Step>}
-      {s(row.Method) && <Step icon={<Shuffle size={14}/>} label="Draw method"><span className="font-mono text-xs">{s(row.Method)}</span></Step>}
-      <Step icon={<FileCheck2 size={14}/>} label={kind === "receipt" ? "Mapping receipt" : "Sealed evidence"}>
-        {href ? <a className="inline-flex items-center gap-1.5 font-semibold text-link underline" href={href}>
-          <Download size={14} aria-hidden="true"/>{kind === "receipt" ? "Download mapping receipt" :
-            row.form === "attestation" ? "Download written attestation" : "Download sealed file"}</a> :
-          <span className="text-muted-foreground">{kind === "receipt" ? "The control owner still needs to supply a file." : "No file attached yet."}</span>}
-      </Step>
-      {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
-    </ol>
-    <Discussion row={row} role={role} onReview={onReview}/>
-    {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
-      <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
-        value={draft} maxLength={16000} placeholder="Describe what you reviewed or what is still needed."
-        onChange={e => setDraft(e.target.value)}/></label>
-      <button type="submit" disabled={busy} className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-2 !font-semibold !text-primary-foreground">{row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
-      {problem && <p role="alert">{problem}</p>}
-    </form> : <p className="!m-0 self-start rounded-lg bg-surface p-3 text-sm text-muted-foreground">
-      {requestStatus(row) === "Open" ? "Waiting for the control owner." : "See the current request status above."}
-    </p>}
+      await navigator.clipboard.writeText(digest);
+      setNotice("Copied");
+    } catch { setNotice("Select the hash to copy it manually."); }
+  }
+  return <div className="grid gap-1 rounded-lg bg-surface p-2 text-xs">
+    <div className="flex flex-wrap items-center gap-2">
+      <strong>SHA-256</strong>
+      {digest && globalThis.navigator?.clipboard && <button onClick={copy}>Copy hash</button>}
+      <span role="status">{notice}</span>
+    </div>
+    {digest ? <code className="select-all break-all">{digest}</code> : "No hash recorded."}
   </div>;
 }
 
-export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFilter, createOpen, onCreateOpenChange, ...thread }: AuditorRequestListProps) {
-  const [ownOpen, setOwnOpen] = useState(false);
-  const open = createOpen ?? ownOpen;
-  const setOpen = onCreateOpenChange ?? setOwnOpen;
-  const groups = groupRequests(rows, auditTitles);
-  const total = portalSummary(groups);
-  const create = () => setOpen(true);
-  const ordered: (AuditorRow & { group: AuditGroup })[] = groups.flatMap(group => [...group.files, ...group.receipts].map(row => ({ ...row, group })));
-  const waiting = ordered.filter(row => ["Open", "Returned"].includes(requestStatus(row)));
-  return <section className="min-w-0 space-y-3">
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <h2 className="text-lg font-semibold">Evidence requests</h2>
-      {!!groups.length && <dl data-auditor-summary="" aria-label="Requests by draw mode" className="flex flex-wrap items-center gap-2 text-sm">
-        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
-          <dt className="text-muted-foreground">Sealed evidence files</dt>
-          <dd className="font-semibold tabular-nums" data-draw-total="file">{total.files.open} open · {total.files.responded} responded</dd>
+export function AuditorRequestList({ rows, audit, initialId, onReview, busy, setBusy, reset, hasRequests }: Props) {
+  const [selected, select] = useState(initialId);
+  const [notice, announce] = useState("");
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
+  const heading = useRef<HTMLHeadingElement>(null);
+  const active = useRef<HTMLButtonElement>(null);
+  const focusAfterChange = useRef(false);
+  const index = Math.max(0, rows.findIndex(row => row.id === selected));
+  const row = rows[index];
+  const id = String(row?.id);
+  function move(item?: AuditorRow) {
+    if (!item || busy) return;
+    announce("");
+    select(String(item.id));
+    focusAfterChange.current = item !== row;
+    if (item === row) heading.current?.focus();
+  }
+  useEffect(() => {
+    if (focusAfterChange.current) {
+      const button = active.current;
+      const list = button?.parentElement;
+      if (button && list) {
+        const offset = button.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (offset < 0 || offset + button.offsetHeight > list.clientHeight) list.scrollTop += offset;
+      }
+      heading.current?.focus();
+      focusAfterChange.current = false;
+    }
+  });
+  useEffect(() => {
+    function navigate(event:KeyboardEvent) {
+      const delta = navigationKey(event);
+      if (!delta || busy || !row) return;
+      event.preventDefault();
+      move(adjacent(rows,index,delta));
+    }
+    window.addEventListener("keydown",navigate);
+    return () => window.removeEventListener("keydown",navigate);
+  });
+  const review: DiscussionProps["onReview"] = async (requestId, action, body) => {
+    if (!onReview || busy) return;
+    setBusy(true);
+    announce("");
+    try {
+      await onReview(requestId,action,body);
+      if (action === "comment") return;
+      const next = nextReview(rows,index);
+      select(next ? String(next.id) : id);
+      announce(action === "accept" ? "Evidence accepted." : "Request returned for revision.");
+      focusAfterChange.current = true;
+    } finally { setBusy(false); }
+  };
+  const kind = row && evidenceType(row);
+  const title = (item:AuditorRow) => String(item.title || item["Evidence request"] || "Evidence request");
+  return <div className="min-w-0">
+    <p role="status" className="text-sm font-medium empty:hidden">{notice}</p>
+    {!row ? <div className="grid justify-items-start gap-3 rounded-xl border bg-card p-5">
+      <h2 ref={heading} tabIndex={-1}>{hasRequests ? "No requests in this view." : "No requests assigned yet."}</h2>
+      {hasRequests && <button onClick={reset}>Show all requests</button>}
+    </div> : <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <nav aria-label="Evidence requests" className="grid max-h-44 min-w-0 gap-1 overflow-y-auto p-1 md:sticky md:top-3 md:max-h-[80vh]">
+        {rows.map(item => <button key={String(item.id)} aria-current={row === item ? "true" : undefined}
+          ref={row === item ? active : undefined}
+          disabled={busy} onClick={() => move(item)} data-auditor-request={String(item.id)}
+          className="grid min-w-0 gap-1 text-left text-sm aria-current:border-primary aria-current:bg-surface">
+          <strong>{title(item)}</strong>
+          <span className="text-xs text-muted-foreground">{statusOf(item)} · {evidenceType(item)}{item["Due date"] ? " · Due " + item["Due date"] : ""}</span>
+        </button>)}
+      </nav>
+      <article className="grid min-w-0 gap-3 rounded-xl border bg-card p-3 text-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <button disabled={busy || !index} aria-keyshortcuts="ArrowLeft" title="Left arrow" onClick={() => move(adjacent(rows,index,-1))}>Previous</button>
+          <span aria-live="polite">{index + 1} of {rows.length}</span>
+          <button disabled={busy || index === rows.length-1} aria-keyshortcuts="ArrowRight" title="Right arrow" onClick={() => move(adjacent(rows,index,1))}>Next</button>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1">
-          <dt className="text-muted-foreground">Mapping receipts</dt>
-          <dd className="font-semibold tabular-nums" data-draw-total="receipt">{total.receipts.open} open · {total.receipts.responded} responded</dd>
+        <div className="flex flex-wrap items-baseline justify-between gap-1">
+          <h2 ref={heading} tabIndex={-1} className="scroll-mt-20 text-xl font-semibold">{title(row)}</h2>
+          <p>{statusOf(row)} · {row["Due date"] ? "Due " + row["Due date"] : "No due date"}</p>
         </div>
-      </dl>}
-      {onCreate && !!rows.length && !onCreateOpenChange && <button type="button" className="ml-auto" onClick={create}>New request</button>}
-    </header>
-    <RecordTable rows={ordered} label="Request" status={requestStatus} statusFilter={statusFilter}
-      searchText={row => [row.group.title, row["Evidence request"]].join(" ")}
-      due={row => row["Due date"] || row["Period end"]}
-      empty={onCreate ? <EmptyState icon={ClipboardList} message="Request evidence for an audit to start the review." action="New request" onAction={create}/> :
-        <EmptyState icon={ClipboardList} message="No evidence requests in this view."/>}
-      defaultExpanded={row => waiting.length <= 5 && waiting.includes(row)}
-      renderTitle={row => <div data-auditor-request={s(row.id)} data-draw={drawKind(row)} className="grid gap-0.5">
-        <span className="font-medium">{s(row.title) || s(row["Evidence request"]) || "Evidence request"}</span>
-        <span className="text-xs text-muted-foreground">
-          <span data-audit-group={row.group.audit}>{row.group.title}</span> · {row.form === "attestation" && drawKind(row) === "file" ? "Written attestation" : DRAW_LABELS[drawKind(row)]}
-        </span>
-      </div>}
-      detail={row => <RequestThread row={row} {...thread}/>}/>
-    {groups.map(g => <p key={g.audit} className="!m-0 text-xs text-muted-foreground">
-      {g.title} · {g.files.length} sealed {g.files.length === 1 ? "file" : "files"} · {g.receipts.length} mapping {g.receipts.length === 1 ? "receipt" : "receipts"}
-    </p>)}
-    {open && onCreate && <RecordSheet title="New request" onSave={onCreate} onClose={() => setOpen(false)}>
-      <label>Title<input name="title" required/></label>
-      <label>Audit<select name="Audit" required defaultValue="">
-        <option value="">Select an audit</option>
-        {Object.entries(auditTitles).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-      </select></label>
-      <label>Auditor email<input type="email" name="Auditor email" required/></label>
-      <label>Evidence request<textarea name="Evidence request" required/></label>
-      <label>Sample<input name="Sample"/></label>
-      <label>Method<input name="Method"/></label>
-      <input type="hidden" name="Status" value="Open"/>
-    </RecordSheet>}
-  </section>;
+        <dl className="grid gap-2">
+          {Object.entries({Control:audit.control || "No control recorded", Requirements:audit.requirements?.join(", "),
+            "Evidence request":row["Evidence request"], Sample:row.Sample, Method:row.Method, Response:row.Response})
+            .map(([label,value]) => value ? <div key={label} className="grid gap-1 lg:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="font-semibold">{label}</dt><dd className="whitespace-pre-wrap">{String(value)}</dd>
+            </div> : null)}
+        </dl>
+        {row.file || row.objectId ? <a className="font-semibold underline" href={"/api/auditor/"+encodeURIComponent(id)+"/file"}>
+          Download {kind.toLowerCase()}</a> : <p>No file attached.</p>}
+        {kind === "Mapping receipt" && <p>This receipt records a mapping. The evidence file is still missing.</p>}
+        <Integrity key={id} digest={String(row.evidenceDigest || "")}/>
+        <Discussion key={"thread-"+id} row={row} role="auditor" onReview={onReview && review}
+          draft={drafts[id] || ""} onDraft={value => setDrafts(old => ({...old,[id]:value}))}/>
+      </article>
+    </div>}
+  </div>;
 }
-
-export default AuditorRequestList;

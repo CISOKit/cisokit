@@ -49,6 +49,30 @@ export function assignedAudit(user, audit) {
   return !!audit && assignedRequest(user, {Audit:audit.id, "Auditor email":audit["Auditor email"]});
 }
 
+export function auditorContext(audit, controls, links, requirements = []) {
+  const control = audit.Control && controls.find(c => c.id === audit.Control);
+  const mapped = control ? [
+    ...links.filter(link => link.Control === control.id).map(link => link.Requirement),
+    ...requirements.filter(r => r.controls?.includes(control.id)).map(r => r.title),
+  ] : [];
+  return {
+    scope: audit.Scope || "",
+    control: control?.title || "",
+    requirements: [...new Set(mapped.filter(Boolean))],
+  };
+}
+
+function auditorRequest(row) {
+  const fields = ["id","Audit","title","Status","Due date","Evidence request","Sample","Method",
+    "Response","mode","form","evidenceDigest","resubmittedAt","canAccept"];
+  const result = Object.fromEntries(fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]]));
+  result.file = !!row.objectId;
+  result.comments = (row.comments || []).filter(c => !c.internal && !c.internalOnly && !c.staffOnly &&
+    (!c.visibility || c.visibility === "public" || c.visibility === "shared"))
+    .map(({author,role,at,message,action}) => ({author,role,at,message,action}));
+  return result;
+}
+
 export function eligibleStatement(email, row) {
   return row.Audience==="NDA approved" && !!email &&
     (row.Readers==="Every approved reader" || row["Approved email"]?.trim().toLowerCase()===email.toLowerCase());
@@ -66,10 +90,10 @@ export function visibleRows(user, kind, rows) {
           (user.role==="guest" && user.nda && eligibleStatement(email,r) &&
             (!user.invite || user.documents?.includes(r.id))),
     )
-    .map(({ objectId, ...row }) =>
+    .map(row =>
       kind === "trust"
         ? { title: row.title, Statement: row.Statement, Audience: row.Audience }
-        : { ...row, file: !!objectId },
+        : auditorRequest(row),
     );
 }
 

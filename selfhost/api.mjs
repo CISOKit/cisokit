@@ -88,7 +88,7 @@ import {
   publicTrust, publicAreas, publishedCounts, monitoringStatus, approvalState,
   trustRequest, eligibleStatement,
   decideTrustRequest,
-  visibleRows, assignedRequest, assignedAudit,
+  visibleRows, assignedRequest, assignedAudit, auditorContext,
   campaignEntries,
   revocationAction,
 } from "./workflows.mjs";
@@ -586,7 +586,10 @@ export async function createApi() {
     const selected = req.query.engagement;
     if (selected !== undefined && !visible.some(a => a.id === selected)) return res.sendStatus(404);
     const samples = await db.list("audit-samples");
+    const context = req.user.role === "auditor" && visible.length
+      ? await Promise.all([db.list("controls"), db.list("control-crosswalk"), db.list("framework-requirements")]) : null;
     res.json(visible.filter(a => selected === undefined || a.id === selected).map(a => ({id:a.id, title:a.title, closed:!!a.closedAt,
+      ...(context && auditorContext(a, ...context)),
       "Period start":a["Period start"], "Period end":a["Period end"],
       samples:samples.filter(s => s.audit === a.id).map(({id, mode, seed, size, population, populationSha256}) =>
         ({id, mode, seed, size, population, populationSha256}))})));
@@ -643,7 +646,16 @@ export async function createApi() {
       const periods = new Map((await db.list("audits")).map(a => [a.id, a]));
       const owned = new Set(req.user.role === "viewer" && req.user.email
         ? (await db.list("controls")).filter(c => c.Owner?.trim().toLowerCase() === req.user.email.toLowerCase()).map(c => c.id) : []);
-      if (own) rows = rows.filter(row => assignedAudit(req.user, periods.get(row.Audit)));
+      if (own) {
+        rows = rows.filter(row => assignedRequest(req.user,row) && assignedAudit(req.user, periods.get(row.Audit)));
+        const files = new Map(rows.some(r => r.Status === "Responded" && r.objectId)
+          ? (await db.list("evidence-vault")).map(file => [file.id,file]) : []);
+        rows = rows.map(row => {
+          const file = files.get(row.evidenceId);
+          return {...row, canAccept:!!(row.objectId && file?.object === row.objectId && file.uploadedBy &&
+            file.uploadedBy.toLowerCase() !== actorOf(req.user).toLowerCase())};
+        });
+      }
       return res.json(visibleRows(req.user, kind, rows).map(row => {
         const audit = periods.get(row.Audit);
         return audit ? { ...row, auditClosed:!!audit.closedAt, ownerCanSubmit:!audit.closedAt && owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;

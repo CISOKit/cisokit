@@ -467,7 +467,7 @@ export function App() {
   const requestedAudit = route === "auditor" && allRows.find(r => r.id === selectedEngagement)?.Audit;
   const engagement = choicesForAudit.find(a => a.id === (requestedAudit || selectedEngagement)) || choicesForAudit[0];
   const rows = engagement ? allRows.filter(r => (route === "audits" ? r.id : r.Audit) === engagement.id) : allRows;
-  const switcher = engagement && <Surface as="section" className="grid gap-2">
+  const switcher = engagement && <Surface as="section" className="grid min-w-0 gap-2">
     <label>Engagement<select value={engagement.id} onChange={e => {
       setLink(""); setNotice(""); setSheet(null); setCreating(false);
       selectEngagement(e.target.value);
@@ -476,7 +476,7 @@ export function App() {
     {["admin","editor","viewer"].includes(config?.role || "") && <a href={(route === "audits" ? "/auditor?engagement=" : "/audits#")+encodeURIComponent(engagement.id)}>
       {route === "audits" ? "Open requests in Auditor Portal" : "Open engagement in Audit Manager"}
     </a>}
-    {!!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
+    {config?.role !== "auditor" && !!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
       {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
         <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code>{s.populationSha256}</code></p>
         {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto" role="region" aria-label="Drawn tickets" tabIndex={0}><table>
@@ -1359,13 +1359,12 @@ export function App() {
   // Outside auditors get a lighter portal scoped to their audit.
   if (ready && role === "auditor" && route === "auditor") return (
     <div className="auditor-layout" data-testid="page-ready">
-      {switcher}
-      <AuditorShell key={engagement?.id} audit={engagement ? {...engagement, draw:engagement.samples[0]} : {id:"unassigned", title:"Your audit"}}
+      {choicesForAudit.length > 1 && <div className="mx-auto w-full max-w-7xl px-3 pt-3 print:hidden">{switcher}</div>}
+      <AuditorShell key={engagement?.id} audit={engagement || {id:"", title:"No assigned engagement"}} initialId={selectedEngagement}
         rows={rows} role="auditor" onReview={reviewRequest} onSignOut={signOut} />
       <div className="auditor-tools">
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
-        <button type="button" onClick={() => window.print()}>Print report</button>
       </div>
       {footer}
     </div>
