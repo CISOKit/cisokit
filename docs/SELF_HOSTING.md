@@ -255,6 +255,7 @@ For your firewall rules, here is every outbound destination the code can contact
 | `https://api.github.com` | api, worker | `GITHUB_ORG` or `GITHUB_REPOS` with `GITHUB_TOKEN` | Read-only GET requests, no redirects, 6 second timeout |
 | Your Okta org API | api, worker | `SSO_PROVIDER=okta` and `OKTA_CHECKS_TOKEN` | Read-only inventory requests |
 | `https://admin.googleapis.com` | worker | `SSO_PROVIDER=google_workspace` and `GOOGLE_DIRECTORY_TOKEN` | Directory user list for your domain, every 15 minutes |
+| Your optional model endpoint | api | Set `QUESTIONNAIRE_LLM_URL` and select **Polish draft with configured model** | Recognized question and control topics, control statuses and optional `QUESTIONNAIRE_LLM_MODEL`. Disabled by default. No redirects. Timeout after 20 seconds |
 | Your Salesforce instance or webhook | api | `TRUST_CRM_URL` | The requester's email domain only, 3 second timeout, no redirects |
 | Docker and npm registries | your build host | Building the image | Image and package downloads. Nothing from your workspace |
 

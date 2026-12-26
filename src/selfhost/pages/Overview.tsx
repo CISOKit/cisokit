@@ -377,7 +377,7 @@ export function Overview(props: OverviewProps) {
             ? "Sends current counts, titles, dates, record types and due status to the configured webhook."
             : "Delivery is off. Set REMINDER_WEBHOOK_URL on the API to enable it.")}</span>
         </div>}
-        {!program ? <p>{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
+        {!program ? <p role="status">{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
           !program.items.length ? <p>No outstanding dates through the next 14 days.</p> :
           <ul className="max-h-72 divide-y overflow-auto">
             {program.items.map(i => <li key={i.kind+":"+i.id} className="flex flex-wrap items-baseline gap-3 py-2 text-sm">

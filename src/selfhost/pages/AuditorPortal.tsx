@@ -30,7 +30,7 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
       if (sample) return;
       const { role } = await api<{ role: string }>("config");
       if (active) setWriter(role === "admin" || role === "editor");
-    }).catch(() => { if (active) setNotice("Reference actions unavailable."); });
+    }).catch(() => { if (active) setNotice("Reference actions unavailable. Reopen the request to retry."); });
     return () => { active = false; };
   }, [onRespond]);
 
@@ -111,7 +111,7 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
           </>}
           {notice && <p role="status">{notice}</p>}
           <label>Response<textarea required className="min-h-32" value={draft} onChange={e => setDraft(e.target.value)}/></label>
-          <button disabled={busy}>{row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
+          <button disabled={busy}>{busy && !panel ? "Sending..." : row.Status === "Returned" ? "Resubmit response" : "Send response"}</button>
         </form>}
         {!panel && error && <p role="alert">{error}</p>}
       </div>
@@ -124,9 +124,9 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
             {choices.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
           </select></label>}
         <button disabled={busy || (!choices.length && panel !== "Upload evidence")}>
-          {panel === "Upload evidence" ? "Upload and add reference" : "Add reference"}
+          {busy ? "Adding reference..." : panel === "Upload evidence" ? "Upload and add reference" : "Add reference"}
         </button>
-      </form> : !error && <p>Loading records...</p>}
+      </form> : !error && <p role="status">Loading records...</p>}
       {error && <p role="alert">{error}</p>}
     </Drawer>}
   </>;

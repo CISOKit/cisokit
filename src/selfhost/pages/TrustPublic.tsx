@@ -139,7 +139,8 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     </section>
     <section className="space-y-4" aria-labelledby="documents-title">
       <h2 id="documents-title">Documents</h2>
-      {failed && !published && !documents && <p role="alert">Published documents could not be loaded.</p>}
+      {!failed && !documents && !published && <p role="status">Loading published documents...</p>}
+      {failed && !published && !documents && <p role="alert">Published documents could not be loaded. Reload to retry.</p>}
       <ul className="grid gap-3 md:grid-cols-2">
         {rows.map((doc, i) => <li key={i} className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
           <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-success-soft text-success"><FileText size={18}/></span>

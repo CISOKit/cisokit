@@ -56,7 +56,8 @@ export function SecurityQuestionnaires() {
       setRun(next);
     } catch (e) {
       setError(e instanceof RequestError ? e.problem?.message || (e.status === 409 ? "This draft changed. Reload and review it again." : "Request failed. Reload and try again.") :
-        e instanceof Error ? e.message : "Could not open the questionnaire.");
+        e instanceof TypeError ? "Could not reach the workspace. Check your connection and retry." :
+        e instanceof Error ? e.message : "Could not open the questionnaire. Reload and try again.");
     } finally {
       setBusy(false);
     }
@@ -119,6 +120,7 @@ export function SecurityQuestionnaires() {
         {catalog.runs.map(r => <option key={r.id} value={r.id}>{r.title} / {new Date(r.createdAt).toLocaleString()}</option>)}
       </select></label>}
     </fieldset>}
+    {busy && <p role="status">Processing questionnaire...</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {run && row && <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-border pt-4">

@@ -228,7 +228,7 @@ export function RecordTable<T extends Row>({
     </div>
     {!shown.length ?
       <EmptyState icon={Search} message="No records match your search or filter." action="Clear filters" onAction={() => update(readTableState())}/> :
-      <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
+      <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm" role="region" aria-label={label} tabIndex={0}>
         <table ref={table} aria-label={label} className="record-table w-full border-separate border-spacing-0 text-left text-sm">
           <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground"><tr className="[&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
             {selectable && <th scope="col"><input type="checkbox" aria-label="Select all visible records"

@@ -266,7 +266,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
     </details>}
     {comparisons.length>0 && <details>
       <summary>Compare assessed risks ({comparisons.length})</summary>
-      <table>
+      <div className="overflow-x-auto" role="region" aria-label="Risk comparison" tabIndex={0}><table>
         <caption>Illustrative levels for risks with both scores</caption>
         <thead><tr><th scope="col">Level</th><th scope="col">Inherent</th><th scope="col">Residual</th></tr></thead>
         <tbody>{RISK_LEVELS.map(level=>{
@@ -278,7 +278,7 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
             <td><CountButton ids={residual} label={level+" residual"} onSelect={show}/></td>
           </tr>;
         })}</tbody>
-      </table>
+      </table></div>
       <p><CountButton ids={changes.decreased} label="decreased" onSelect={show} suffix=" decreased"/> · <CountButton ids={changes.unchanged} label="unchanged" onSelect={show} suffix=" unchanged"/> · <CountButton ids={changes.increased} label="increased" onSelect={show} suffix=" increased"/></p>
       {increases.length>0 && <ul aria-label="Higher residual scores">{increases.map(({risk,before,after})=>
         <li key={risk.id}><a href={href(risk.id)}>{risk.title}</a> from {before} to {after} · {risk.Owner || "Unassigned"}</li>)}</ul>}

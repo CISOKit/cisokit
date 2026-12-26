@@ -29,6 +29,30 @@
   outline-offset: 2px;
 }
 
+.review .skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  transform: translateY(-160%);
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: rgb(var(--primary));
+  color: rgb(var(--primary-foreground));
+}
+.review .skip-link:focus {
+  transform: none;
+}
+.review main:focus-visible {
+  outline-offset: -3px;
+}
+.review main, .review main :focus-visible {
+  scroll-margin-top: calc(var(--shell-topbar) + 1rem);
+}
+.review dialog :is(h2, label, button) {
+  overflow-wrap: anywhere;
+}
+
 /* Drawers lock scrolling with html { overflow: hidden }. A body with overflow-x: hidden then becomes
    its own scroll container and the sticky sidebar and top bar scroll away behind the drawer.
    clip trims horizontal overflow the same way without creating a scroll container. */
@@ -1600,6 +1624,18 @@ html body {
 @media (max-width: 720px) {
   .review {
     display: block;
+  }
+  .review :is(form, fieldset, label, select, textarea, input) {
+    min-width: 0;
+  }
+  .review :is(form, fieldset, label) {
+    max-width: 100%;
+  }
+  .review :is(.icon-button, .account-trigger, .search-trigger, dialog button, form button, select, input:not([type="checkbox"], [type="radio"])) {
+    min-height: 44px;
+  }
+  .review :is(.icon-button, .search-trigger) {
+    min-width: 44px;
   }
   .review .sidebar {
     position: static;

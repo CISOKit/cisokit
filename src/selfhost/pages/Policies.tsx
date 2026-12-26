@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import { formatDay } from "@/lib/format";
 import { csvDocument, downloadCsv } from "@/lib/csv-cell";
@@ -85,17 +85,24 @@ export function AcknowledgedCount({ policy, rows, people }: { policy: Row; rows:
 }
 
 export function PolicyHistory({ id }: { id: string }) {
-  const [versions, setVersions] = useState<Row[]>([]);
+  const request = useRef(0);
+  const [versions, setVersions] = useState<Row[]>();
   const [failed, setFailed] = useState(false);
   return <details onToggle={event => {
+    const current = ++request.current;
     if (event.currentTarget.open) {
+      setVersions(undefined);
       setFailed(false);
-      api<Row[]>("policies/" + id + "/history").then(setVersions).catch(() => setFailed(true));
+      api<Row[]>("policies/" + id + "/history").then(rows => {
+        if (current === request.current) setVersions(rows);
+      }).catch(() => { if (current === request.current) setFailed(true); });
     }
   }}>
     <summary>Version history and approvals</summary>
     {failed && <p role="alert">Could not load policy history. Close and reopen to retry.</p>}
-    {versions.map((row, index) => {
+    {!failed && !versions && <p role="status">Loading policy history...</p>}
+    {versions?.length === 0 && <p>No versions recorded yet.</p>}
+    {versions?.map((row, index) => {
       const prior = versions[index + 1];
       return <section key={index}>
         <h4>{["Version " + row.version, row["Review state"], day(row.updated)].join(" · ")}</h4>

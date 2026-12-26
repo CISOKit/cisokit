@@ -26,8 +26,8 @@ export function AssignedRuns({controls, tests, files, writable}:{controls:Row[];
         edit(undefined); refresh(); report("Test run saved.");
       } catch { report("Could not save the run. Check the control, evidence and due date."); }
     }}>
-      <label>Control<select name="control" required disabled={!!run.id} defaultValue={run.control || ""}><option value="">Select a control</option>{options(controls)}</select></label>
-      <label>Tester<input autoFocus name="owner" required maxLength={200} defaultValue={run.Owner}/></label>
+      <label>Control<select autoFocus={!run.id} name="control" required disabled={!!run.id} defaultValue={run.control || ""}><option value="">Select a control</option>{options(controls)}</select></label>
+      <label>Tester<input autoFocus={!!run.id} name="owner" required maxLength={200} defaultValue={run.Owner}/></label>
       <label>Due date<input type="date" name="dueDate" required defaultValue={run.dueDate}/></label>
       <label>Status<select name="status" defaultValue={run.status}>{["Scheduled","In progress","Passed","Failed","Exception"].map(s => <option key={s}>{s}</option>)}</select></label>
       <label>Evidence<select name="evidenceId" defaultValue={run.evidenceId}><option value="">None</option>{options(files)}</select></label>

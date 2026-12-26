@@ -25,9 +25,9 @@ export function RiskHistory({ id, load = defaultLoader, fallback }: { id: string
   }, [id, load]);
   return <section aria-label="Risk history" data-risk-history={typeof state === "string" ? state : state.length} className="grid gap-2">
     <h3 className="!m-0 inline-flex items-center gap-1.5 !text-sm !font-semibold"><History size={14} aria-hidden="true"/>History</h3>
-    {state === "loading" && <p className="!m-0 text-sm text-muted-foreground">Loading changes...</p>}
-    {state === "unavailable" && <p className="!m-0 text-sm text-muted-foreground">
-      {fallback || "Change history is not available here. The last update date shows in the register."}
+    {state === "loading" && <p role="status" className="!m-0 text-sm text-muted-foreground">Loading changes...</p>}
+    {state === "unavailable" && <p role="status" className="!m-0 text-sm text-muted-foreground">
+      {fallback || "Change history is not available here. Reopen to retry or check the last update in the register."}
     </p>}
     {Array.isArray(state) && (state.length ? <ol className="!m-0 grid list-none gap-0 border-l border-border !p-0 pl-0">
       {state.slice(0, 20).map((entry, index) => <li key={entry.when + index} className="relative grid gap-0.5 py-1.5 pl-4">

@@ -14,7 +14,7 @@ export function DataTable<T>({ rows, columns, label, rowKey }: {
 }) {
   const [order, setOrder] = useState<{ sort: string; dir: Direction }>({ sort: "", dir: "asc" });
   const sorted = sortRows(rows, columns.find(c => c.label === order.sort)?.sortValue, order.dir);
-  return <div className="overflow-x-auto rounded-xl border border-border">
+  return <div role="region" aria-label={label} tabIndex={0} className="overflow-x-auto rounded-xl border border-border">
     <table aria-label={label} className="w-full text-left text-sm [&_td]:p-3 [&_th]:p-3">
       <thead className="bg-surface"><tr>{columns.map(c => <SortHeader key={c.label} label={c.label}
         direction={order.sort === c.label ? order.dir : undefined}

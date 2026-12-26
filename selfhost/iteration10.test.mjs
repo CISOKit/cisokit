@@ -44,7 +44,7 @@ const db={
   },
 };
 vi.mock("./db.mjs",()=>({
-  tenant,secret:()=>randomUUID(),
+  tenant,secret:()=>randomUUID(),auditDelivery:()=>({failed:0,dropped:0}),
   initialize:async()=>({version:1,key,keys:new Map([[1,key]])}),repository:()=>db,
   tx:async work=>work({query:async (sql,args)=>({rows:[await db.lockRecord(
     ...(sql.includes("kind='vendors'") ? ["vendors",args[0]] : args))]})}),
@@ -1071,3 +1071,85 @@ it("requires a different evidence uploader to accept a response", async () => {
   expect(bucket("auditor").get(request)).toMatchObject({Status:"Accepted", acceptedBy:"Operator"});
   expect(bucket("auditor").get(request).acceptedAt).toBeTruthy();
 });
+
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("keeps keyboard focus in dialogs and recovers from failed reads",async()=>{
+  await serveWorkspace();
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(5000);
+    await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await db.put("setup",{title:"Workspace"});
+    const control=await db.put("controls",{title:"Check access"});
+    await page.route("**/api/config",r=>r.fulfill({status:503}),{times:1});
+    await page.goto(origin+"/access");
+    await page.getByRole("button",{name:"Retry"}).click();
+    await page.getByTestId("page-ready").waitFor();
+    const focused=locator=>locator.evaluate(el=>el===document.activeElement);
+    await page.keyboard.press("Tab");
+    expect(await focused(page.getByRole("link",{name:"Skip to main content"}))).toBe(true);
+    await page.keyboard.press("Enter");
+    expect(await focused(page.getByRole("main"))).toBe(true);
+    const start=page.getByRole("button",{name:"Start a review campaign"});
+    await start.focus();
+    const dialog=page.getByRole("dialog");
+    for (const shortcut of ["?","Control+k","Enter"]) {
+      await page.keyboard.press(shortcut);
+      await dialog.waitFor();
+      const first=dialog.locator("button:visible,input:visible,a:visible").first();
+      await first.focus();
+      await page.keyboard.press("Shift+Tab");
+      expect(await dialog.evaluate(el=>el.contains(document.activeElement))).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await focused(first)).toBe(true);
+      expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
+      await page.waitForFunction(()=>document.activeElement?.textContent==="Start a review campaign");
+    }
+    await page.route("**/api/data/policies",r=>r.fulfill({status:503}),{times:1});
+    await page.goto(origin+"/controls?control="+control);
+    await dialog.getByRole("button",{name:"Retry"}).click();
+    await dialog.getByText("Check access",{exact:true}).first().waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
+  } finally { await browser.close(); }
+},60000);
+
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("fits workspace navigation destinations on phones and desktops",async()=>{
+  await serveWorkspace();
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page=await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await call("setup",{title:"Workspace",provider:"local",starter:true});
+    await page.goto(origin+"/overview");
+    await page.getByTestId("page-ready").waitFor();
+    const paths=await page.locator("#workspace-nav a").evaluateAll(links=>links.map(link=>link.pathname));
+    expect(paths).toContain("/vendors");
+    for (const width of [390,1366]) {
+      await page.setViewportSize({width,height:844});
+      for (const path of paths) {
+        await page.goto(origin+path);
+        await page.getByTestId("page-ready").waitFor();
+        if (path==="/system") await page.locator('[aria-labelledby="posture-title"] [aria-live]').waitFor();
+        if (path==="/vendors") await page.getByText(/54 questions in all/).waitFor();
+        const layout=await page.evaluate(async()=>{
+          await document.fonts.ready;
+          const fields=[...document.querySelectorAll("input,select,textarea,button")];
+          const unnamed=fields.filter(el=>el.getClientRects().length && !el.labels?.length &&
+            !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby") && !el.title &&
+            !(el.tagName==="BUTTON" && el.textContent.trim()));
+          return {width:document.body.scrollWidth,unnamed:unnamed.map(el=>el.outerHTML.slice(0,100))};
+        });
+        expect(layout.width,path).toBeLessThanOrEqual(width);
+        expect(layout.unnamed,path).toEqual([]);
+      }
+    }
+  } finally { await browser.close(); }
+},120000);

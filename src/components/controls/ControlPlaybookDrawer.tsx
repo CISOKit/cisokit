@@ -456,6 +456,7 @@ export function ControlPlaybookDrawer({
 
       {/* 7. Timeline */}
       <Section icon={History} title="Recent tests and evidence" label="Timeline">
+        {timeline === "error" && <p role="status">Full history unavailable. Showing loaded tests and evidence. Reopen to retry.</p>}
         <Timeline state={timeline} fallbackTests={(data.tests ?? []).filter(t => str(t.control) === id)} files={report.linkedEvidence}/>
       </Section>
     </div>

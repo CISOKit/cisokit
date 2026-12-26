@@ -67,7 +67,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
 
   if (error && !state) return (
     <Surface as="section" className="fw-picker" data-framework-picker="">
-      <p className="!m-0 text-sm text-muted-foreground">Framework packs could not be read. Reload the page to try again.</p>
+      <p role="alert" className="!m-0 text-sm text-muted-foreground">Framework packs could not be read. Reload the page to try again.</p>
     </Surface>
   );
 
@@ -75,7 +75,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
     <Surface as="section" aria-labelledby={titleId} className="fw-picker" data-framework-picker="">
       <div className="fw-picker-head">
         <div className="grid gap-1">
-          <p className="fw-eyebrow"><Layers size={14} aria-hidden="true" />
+          <p role="status" className="fw-eyebrow"><Layers size={14} aria-hidden="true" />
             {state ? standard + " compliance frameworks plus Essentials" : "Loading frameworks"}
           </p>
           <Heading id={titleId} className="!m-0">Pick your frameworks</Heading>

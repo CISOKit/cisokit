@@ -115,6 +115,10 @@ async function modelText(response) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8")).choices?.[0]?.message?.content?.trim();
 }
 
+/**
+ * The model can select wording for a draft. It cannot add sources or approve a reply.
+ * Skip ineligible rows unchanged. On inference failure, rebuild the template locally.
+ */
 export async function polishDraft(row, env) {
   const url = modelUrl(env);
   // Zero egress by default. Only the unapproved control summary is eligible.

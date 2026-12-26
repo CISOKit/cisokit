@@ -36,16 +36,16 @@ function PeriodReport({ audit, data, eligible }: {
   const packet = <AuditorPacketButton audit={audit} control={data.controls?.find(c => c.id === audit.Control)}
     coverage={coverage} eligible={eligible} requests={(data.auditor ?? []).filter(r => r.Audit === audit.id)}/>;
   if (!coverage) return <><p>Select a control and a valid audit period to calculate coverage.</p>{packet}</>;
-  if (!history) return history === null ? <p role="alert">Test history unavailable. <button type="button" onClick={() => retry(attempt + 1)}>Retry</button></p> : <p>Loading test history...</p>;
+  if (!history) return history === null ? <p role="alert">Test history unavailable. <button type="button" onClick={() => retry(attempt + 1)}>Retry</button></p> : <p role="status">Loading test history...</p>;
   return <section className="grid gap-2" aria-label="Audit period coverage">
     <h4>Audit period coverage</h4>
     {coverage.percent === null ? <p>No pass or fail results recorded for this period.</p> : <>
       <p>{coverage.passed} passed, {coverage.failed} failed ({coverage.percent}% passed). Each recorded pass or failure counts once.</p>
       <progress className="w-full accent-primary" aria-label="Passed tests" value={coverage.passed} max={coverage.total}/>
       <details><summary>Test occurrences ({coverage.total})</summary>
-        <table><thead><tr><th>Recorded (UTC)</th><th>Result</th></tr></thead><tbody>
+        <div className="overflow-x-auto" role="region" aria-label="Test occurrences" tabIndex={0}><table><thead><tr><th>Recorded (UTC)</th><th>Result</th></tr></thead><tbody>
           {coverage.occurrences.map((t, i) => <tr key={i}><td>{t.at}</td><td>{t.result}</td></tr>)}
-        </tbody></table>
+        </tbody></table></div>
       </details>
     </>}
     {packet}
@@ -55,19 +55,23 @@ function PeriodReport({ audit, data, eligible }: {
 type Comparison = { summary: Record<string, number>; priorAudit: Row; rows: {controlId:string; controlTitle:string; framework:string; priorStatus:string; currentStatus:string; delta:string; openRequests:{id:string; title:string}[]; priorAcceptedEvidence:{requestId:string; filename:string; capturedAt:string; owner:string; sha256:string}[]}[] };
 type CollectionPlaybook = {id:string; auditId:string; controlId:string; title:string; sourceSystem:string; owner:string; cadence:string; steps:string[]; cliSnippet:string; expectedFormat:string; revision:number; author?:string};
 function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]; writable:boolean}) {
-  const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [playbooks, setPlaybooks] = useState<CollectionPlaybook[]>();
+  const [comparison, setComparison] = useState<Comparison | null>();
+  const [playbooks, setPlaybooks] = useState<CollectionPlaybook[] | null>();
   const [message, setMessage] = useState("");
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let active = true;
-    if (audit.prior_audit_id) api<Comparison>("audits/" + encodeURIComponent(audit.id) + "/yoy").then(r => {if (active) setComparison(r);}, () => {if (active) setMessage("Comparison unavailable.");});
-    api<CollectionPlaybook[]>("collection-playbooks").then(r => {if (active) setPlaybooks(r.filter(p => p.auditId === audit.id));}, () => {if (active) setMessage("Collection playbooks unavailable.");});
+    setComparison(undefined);
+    setPlaybooks(undefined);
+    if (audit.prior_audit_id) api<Comparison>("audits/" + encodeURIComponent(audit.id) + "/yoy").then(r => {if (active) setComparison(r);}, () => {if (active) setComparison(null);});
+    api<CollectionPlaybook[]>("collection-playbooks").then(r => {if (active) setPlaybooks(r.filter(p => p.auditId === audit.id));}, () => {if (active) setPlaybooks(null);});
     return () => {active = false;};
   }, [audit.id, audit.prior_audit_id, version]);
   return <section className="grid gap-3" aria-label="Year-over-year comparison">
     <h4>Year-over-Year Comparison</h4>
     {!audit.prior_audit_id && <p>Edit this audit to link a prior audit period.</p>}
+    {audit.prior_audit_id && comparison === undefined && <p role="status">Loading comparison...</p>}
+    {comparison === null && <p role="alert">Comparison unavailable. Check the prior audit and reload to retry.</p>}
     {comparison && <><p>Compared with {comparison.priorAudit.title}</p>
       <div className="flex flex-wrap gap-2">{(["Regressed","Improved","Unchanged","New","Removed"] as const).map(label => <StatusChip key={label} label={`${label}: ${comparison.summary[label.toLowerCase()] || 0}`} tone={{Regressed:"danger",Improved:"success",Unchanged:"neutral",New:"info",Removed:"neutral"}[label] as "danger" | "success" | "neutral" | "info"}/>)}</div>
       {[...comparison.rows].sort((a,b) => Number(b.delta === "Regressed") - Number(a.delta === "Regressed")).map(row => <article key={row.controlId} className="rounded border p-3">
@@ -79,6 +83,8 @@ function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]
       </article>)}
     </>}
     <h4>Collection playbooks</h4>
+    {playbooks === undefined && <p role="status">Loading collection playbooks...</p>}
+    {playbooks === null && <p role="alert">Collection playbooks unavailable. Reload to retry.</p>}
     {playbooks?.length === 0 && <p>No collection playbooks for this audit.{writable && " Add one to document who collects evidence, how often and in what format."}</p>}
     {playbooks?.map(p => <article key={p.id} className="rounded border p-3"><strong>{p.title}</strong> (revision {p.revision})
       <p>{p.sourceSystem} | {p.owner} | {p.cadence} | {p.expectedFormat}</p><ol>{p.steps.map((step,i) => <li key={i}>{step}</li>)}</ol>
@@ -91,7 +97,7 @@ function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]
       <label>Cadence<select name="cadence"><option value="">Select cadence</option>{choices.Frequency.map(f => <option key={f}>{f}</option>)}</select></label>
       <label>Steps, one per line (up to 100)<textarea name="steps"/></label><label>CLI snippet<textarea name="cliSnippet"/></label><button type="submit">Save playbook</button>
     </form></details>}
-    {message && <p role={/^(Could not|Comparison unavailable|Collection playbooks unavailable)/.test(message) ? "alert" : "status"}>{message}</p>}
+    {message && <p role={/^Could not/.test(message) ? "alert" : "status"}>{message}</p>}
   </section>;
 }
 

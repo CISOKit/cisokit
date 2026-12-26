@@ -17,7 +17,7 @@ export interface DrawerProps {
 }
 
 const FOCUSABLE = [
-  "a[href]", "button:not([disabled])", "input:not([disabled]):not([type=hidden])", "select:not([disabled])",
+  "a[href]", "summary", "button:not([disabled])", "input:not([disabled]):not([type=hidden])", "select:not([disabled])",
   "textarea:not([disabled])", "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
@@ -33,7 +33,29 @@ export function drawerWidth(size: "md" | "lg" = "md", depth = 0) {
 }
 
 function focusables(node: HTMLElement) {
-  return [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.closest("dialog") === node);
+  return [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el =>
+    el.closest("dialog") === node && el.tabIndex >= 0 && !el.matches(":disabled") &&
+    el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible");
+}
+
+// Keep Tab and Shift+Tab inside the active dialog, even with nested drawers.
+export function trapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
+  const node = event.currentTarget;
+  if (event.key !== "Tab" || (event.target as Element).closest("dialog") !== node) return;
+  const items = focusables(node);
+  if (!items.length) {
+    event.preventDefault();
+    return;
+  }
+  const first = items[0], last = items[items.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (active === first || !node.contains(active))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (active === last || !node.contains(active))) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 export function Drawer({ open, title, onClose, children, description, footer, depth = 0, size = "md", className = "" }: DrawerProps) {
@@ -57,25 +79,6 @@ export function Drawer({ open, title, onClose, children, description, footer, de
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
   }, [open]);
-  // Keep Tab and Shift+Tab inside this drawer, including at the browser chrome edge.
-  const trap = (event: KeyboardEvent<HTMLDialogElement>) => {
-    const node = ref.current;
-    if (event.key !== "Tab" || !node || (event.target as Element).closest("dialog") !== node) return;
-    const items = focusables(node);
-    if (!items.length) {
-      event.preventDefault();
-      return;
-    }
-    const first = items[0], last = items[items.length - 1];
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || !node.contains(active))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (active === last || !node.contains(active))) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
   if (!open) return null;
   const width = drawerWidth(size, depth);
   return (
@@ -83,7 +86,7 @@ export function Drawer({ open, title, onClose, children, description, footer, de
       data-drawer-depth={depth}
       style={{ zIndex: drawerLayer(depth), width: width + "px" }}
       className={"fixed inset-y-0 !my-0 !ml-auto !mr-0 h-dvh max-h-[100dvh] max-w-full overflow-hidden border-l border-border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-foreground/40 motion-safe:animate-in motion-safe:slide-in-from-right " + className}
-      onKeyDown={trap}
+      onKeyDown={trapDialogFocus}
       onCancel={event => { event.preventDefault(); if (event.target === event.currentTarget) onClose(); }}
       onPointerDown={event => { outside.current = event.target === event.currentTarget; }}
       onClick={event => { if (outside.current && event.target === event.currentTarget) onClose(); }}>

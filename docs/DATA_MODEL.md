@@ -265,7 +265,9 @@ Inside the encrypted body, a record is a JSON object. `model.mjs` defines the ed
 | `trust-requests` | Trust Center requests | Email, Reason, Status | admin |
 | `integrations` | Integrations | Owner, System, Review date | admin |
 
-The number of `Answer N` fields equals the length of `questionnaireTemplate` in `catalog.mjs`. Admin-only kinds come from `adminKinds` in `model.mjs`; server-side checks live in `policy.mjs`. The SPA hides what a role cannot use, but the API is what refuses.
+Customer replies are stored separately in `questionnaire-runs`. Each run has a revision, a creation time and rows with matched sources, reply text and review state. Approval records the reviewer and time. A saved edit removes both and requires fresh approval. See [Security Questionnaires](GRC_INVENTORY.md#security-questionnaires) for backup and restore behavior.
+
+The number of supplier `Answer N` fields equals the length of `questionnaireTemplate` in `catalog.mjs`. Admin-only kinds come from `adminKinds` in `model.mjs`; server-side checks live in `policy.mjs`. The SPA hides what a role cannot use, but the API is what refuses.
 
 Choice fields are validated against `choices` in `model.mjs`. For example `Test result` must be one of `Not run`, `Passed`, `Failed`, `Error`; `Response` one of `Mitigate`, `Accept`, `Transfer`, `Avoid`; `Likelihood` and `Impact` one of the five `levels` (`Very Low` to `Very High`). Fields in `optionalChoices` also accept an empty string, so rows saved before the field existed remain editable.
 

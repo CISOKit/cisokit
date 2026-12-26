@@ -7,7 +7,7 @@ import Surface from "@/components/primitives/Surface";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { controlGaps } from "@/lib/control-gaps";
 import { resolvePlaybook } from "@/lib/control-playbooks/resolver";
-import { useDrawerParam, writeDrawerParam } from "@/components/ui/drawer";
+import { Drawer, useDrawerParam, writeDrawerParam } from "@/components/ui/drawer";
 import { ControlPlaybookDrawer, healthTone, type PlaybookClient, type PlaybookProgress, type TimelineData } from "@/components/controls/ControlPlaybookDrawer";
 import { ControlInfoPopover } from "@/components/controls/ControlInfoPopover";
 import { ui } from "@/components/controls/ManualTestForm";
@@ -152,6 +152,7 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
   const [panel, setPanel] = useState<Panel>(null);
   const [role, setRole] = useState<string | null | undefined>(undefined);
   const [records, setRecords] = useState<Record<string, Row[]> | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [version, setVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const open = !!id;
@@ -159,7 +160,7 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
   useEffect(() => {
     api<{ role?: string | null }>("config")
       .then(c => { setRole(c.role ?? null); roleStore.set(c.role ?? null); })
-      .catch(() => setRole(null));
+      .catch(() => { setRole(null); roleStore.set(null); });
   }, []);
 
   // #control=<id> becomes ?control=<id>, so Back and sharing behave like any drawer link.
@@ -212,10 +213,17 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
   }, [show, rowClicks]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setRecords(null);
+      setLoadFailed(false);
+      return;
+    }
     let live = true;
-    Promise.all(kinds.map(k => api<Row[]>("data/" + k).catch(() => [] as Row[])))
-      .then(lists => { if (live) setRecords(Object.fromEntries(kinds.map((k, i) => [k, Array.isArray(lists[i]) ? lists[i] : []]))); });
+    setLoadFailed(false);
+    // A failed read must not look like a control with no tests or evidence.
+    Promise.all(kinds.map(k => api<Row[]>("data/" + k)))
+      .then(lists => { if (live) setRecords(Object.fromEntries(kinds.map((k, i) => [k, Array.isArray(lists[i]) ? lists[i] : []]))); })
+      .catch(() => { if (live) setLoadFailed(true); });
     return () => { live = false; };
   }, [open, version]);
 
@@ -232,10 +240,6 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
     });
     return () => { cancelAnimationFrame(frame); root.removeAttribute("data-playbook-open"); };
   }, [docked, id]);
-  // A link to a control that no longer exists closes quietly.
-  useEffect(() => {
-    if (id && records && !control) hide();
-  }, [id, records, control, hide]);
 
   const close = () => {
     hide();
@@ -253,8 +257,15 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
   }) : undefined;
   const requirements = control ? (records?.["control-crosswalk"] || []).filter(r => r.Control === control.id).map(r => r.Requirement) : [];
   return <>
+    {!sample && role === null && <p role="alert">Could not verify control permissions. Reload to retry.</p>}
     {rowClicks && <style>{"[data-record-list] tbody[data-record] > tr:first-child { cursor: pointer; }"}</style>}
-    <ControlPlaybookDrawer open={open && !!control} onClose={close} control={control} client={client}
+    {open && (!control || loadFailed) && <Drawer open title="Control playbook" onClose={close}>
+      {loadFailed ? <p role="alert">Could not load control details. Check your connection and try again.</p> :
+        records ? <p role="alert">Control unavailable. Close this panel and check the control link.</p> :
+        <p role="status">Loading control details...</p>}
+      {loadFailed && <button type="button" onClick={() => setVersion(v => v + 1)}>Retry</button>}
+    </Drawer>}
+    <ControlPlaybookDrawer open={open && !!control && !loadFailed} onClose={close} control={control} client={client}
       canWrite={canWriteRole(role)} initialPanel={panel}
       readOnlyReason={sample ? "This is the sample workspace. Open your own workspace to record tests, upload evidence and raise tasks." : undefined}
       onChanged={() => { setDirty(true); setVersion(v => v + 1); }}

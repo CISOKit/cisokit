@@ -3,6 +3,7 @@
  * Route and role checks here guide the user. The API must independently
  * check access to records, including those reached through a direct URL.
  */
+import { trapDialogFocus } from "@/components/ui/drawer";
 import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
@@ -148,7 +149,7 @@ const day = (value?: string | null) => (value ? formatDay(value) : "Not yet");
 type Summary = {rows:CoverageRow[];totals:Record<string,number>;freshness:Record<string,number>};
 function Checks({ checks }: { checks: Check[] }) {
   return (
-    <table>
+    <div className="overflow-x-auto" role="region" aria-label="Check results" tabIndex={0}><table>
       <thead>
         <tr>
           <th>Check</th>
@@ -165,7 +166,7 @@ function Checks({ checks }: { checks: Check[] }) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   );
 }
 import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
@@ -278,7 +279,11 @@ function useDismiss(open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return;
     const outside = (event: Event) => { if (!ref.current?.contains(event.target as Node)) close(); };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      close();
+      ref.current?.querySelector("button")?.focus();
+    };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);
     document.addEventListener("keydown", escape);
@@ -298,7 +303,7 @@ function AccountMenu({ role, company, onSignOut }: { role: string; company?: str
   const label = roleLabels[role] ?? role;
   return (
     <div className="account-menu" ref={ref}>
-      <button type="button" className="account-trigger" aria-expanded={open} aria-controls="account-panel"
+      <button type="button" className="account-trigger" aria-expanded={open} aria-controls={open ? "account-panel" : undefined}
         aria-label={"Account: " + label} onClick={() => setOpen(!open)}>
         <span className="avatar" aria-hidden="true">{label.slice(0, 1)}</span>
         <span>{label}</span>
@@ -329,7 +334,17 @@ function HelpPanel({ route, title, subtitle }: { route: string; title: string; s
   const panel = useRef<HTMLDialogElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const show = () => { setOpen(true); if (!panel.current?.open) panel.current?.showModal(); };
+  const trigger = useRef<HTMLElement | null>(null);
+  const show = () => {
+    if (panel.current?.open) return;
+    const active = document.activeElement;
+    trigger.current = active instanceof HTMLElement && active !== document.body ? active : button.current;
+    setOpen(true);
+  };
+  // Wait for the heading and Close button to mount before the browser moves focus.
+  useEffect(() => {
+    if (open && !panel.current?.open) panel.current?.showModal();
+  }, [open]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey &&
@@ -349,8 +364,8 @@ function HelpPanel({ route, title, subtitle }: { route: string; title: string; s
     <>
       <button ref={button} type="button" className="icon-button" aria-label="Help for this page"
         aria-haspopup="dialog" aria-expanded={open} onClick={show}>?</button>
-      <dialog ref={panel} className="help-panel" aria-labelledby="help-panel-title"
-        onClose={() => { setOpen(false); button.current?.focus({ preventScroll: true }); }}
+      <dialog ref={panel} onKeyDown={trapDialogFocus} className="help-panel" aria-labelledby="help-panel-title"
+        onClose={() => { setOpen(false); (trigger.current?.isConnected ? trigger.current : button.current)?.focus({ preventScroll: true }); }}
         onClick={(event) => {
           // A click on the backdrop lands on the dialog element outside its box.
           const box = panel.current?.getBoundingClientRect();
@@ -389,7 +404,8 @@ function HelpPanel({ route, title, subtitle }: { route: string; title: string; s
 
 function LoadingSkeleton() {
   return (
-    <div className="skeleton" aria-hidden="true" data-skeleton="">
+    <div role="status" className="skeleton" data-skeleton="">
+      <span className="sr-only">Loading page...</span>
       <div className="skeleton-line" />
       <div className="skeleton-row">
         <div className="skeleton-block" />
@@ -464,7 +480,7 @@ export function App() {
     {!!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
       {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
         <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code>{s.populationSha256}</code></p>
-        {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto"><table>
+        {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto" role="region" aria-label="Drawn tickets" tabIndex={0}><table>
           <thead><tr>{s.headers?.map(h => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{s.drawnRows.map((row,i) => <tr key={i}>{row.map((cell,j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
         </table></div></details>}
@@ -474,6 +490,8 @@ export function App() {
   const [edit, setEdit] = useState<Row>({});
   const [problem,setProblem] = useState<Problem>();
   const [error, setError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (ready && location.hash) {
@@ -603,6 +621,15 @@ export function App() {
         });
       return;
     }
+    // Optional lists may be outside this role's scope. Flag other failures so
+    // missing records are not mistaken for a complete picture of the workspace.
+    const optionalRows = async (kind: string) => {
+      try { return await api<Row[]>("data/" + kind); }
+      catch (cause) {
+        if (!(cause instanceof RequestError && cause.status === 403)) setPartial(true);
+        return undefined;
+      }
+    };
     api<Config>("config")
       .then(async (c) => {
         if (sample) {
@@ -638,7 +665,7 @@ export function App() {
             // A list the role cannot read is left out, so its measures hide instead of showing zero.
             const kinds = ["controls", "risks", "actions", "evidence-vault", ...(sample ? [] : ["auditor", "trust-requests"])];
             const lists = await Promise.all(kinds.map(k =>
-              api<Row[]>("data/" + k).then(list => [k, list] as const, () => [k, undefined] as const)));
+              optionalRows(k).then(list => [k, list] as const)));
             setAttention(Object.fromEntries(lists.filter(([, list]) => Array.isArray(list))) as OverviewLists);
           }
           if (route === "my-items" || route === "actions") {
@@ -647,7 +674,7 @@ export function App() {
             const kinds = route === "my-items" ? ["controls", "actions", "evidence-vault", "risks", "access", "auditor"]
               : ["controls", "evidence-vault", "risks", "access"];
             const lists = await Promise.all(kinds.map(k =>
-              api<Row[]>("data/" + k).then(list => [k, list] as const, () => [k, undefined] as const)));
+              optionalRows(k).then(list => [k, list] as const)));
             const readable = Object.fromEntries(lists.filter(([, list]) => Array.isArray(list))) as Record<string, Row[]>;
             if (route === "my-items") setMyLists(readable);
             else setReferences(prev => ({ ...prev, ...Object.fromEntries(Object.entries(readable).map(([k, v]) => ["link:" + k, v])) }));
@@ -659,7 +686,7 @@ export function App() {
             // Framework filter inputs on Evidence Vault are optional, so a denied read leaves the filter empty.
             const optional = route==="evidence-vault" ? ["control-crosswalk","evidence-mapping"] : [];
             const details = await Promise.all(kinds.map(async k=>[k,await (optional.includes(k)
-              ? api<Row[]>("data/"+k).catch(() => [] as Row[]) : api<Row[]>(k==="exceptions"?k:"data/"+k))]));
+              ? optionalRows(k).then(rows => rows ?? []) : api<Row[]>(k==="exceptions"?k:"data/"+k))]));
             setReferences(prev=>({...prev,...Object.fromEntries(details)}));
           }
           if (route === "vendors") setReferences({ Evidence: await api<Row[]>("data/evidence-vault") });
@@ -672,7 +699,7 @@ export function App() {
             events:(await api<Row[]>("data/events")).filter(e => String(e.kind || "").startsWith("trust") || e.kind === "invites")});
           if (route === "risks") {
             // Mitigating control chips read control titles and results. A denied read leaves them as not found.
-            const [actions, controls] = await Promise.all(["actions", "controls"].map(k => api<Row[]>("data/" + k).catch(() => [] as Row[])));
+            const [actions, controls] = await Promise.all(["actions", "controls"].map(async k => (await optionalRows(k)) ?? []));
             setReferences({ actions: sample ? [] : actions, controls });
           }
           if (route === "policies") {
@@ -704,7 +731,10 @@ export function App() {
   useEffect(() => {
     const refresh = async () => {
       if (sample) return;
-      const read = (kind: string) => api<Row[]>("data/" + kind).then(list => Array.isArray(list) ? list : null, () => null);
+      const read = (kind: string) => api<Row[]>("data/" + kind).then(list => Array.isArray(list) ? list : null, () => {
+        setPartial(true);
+        return null;
+      });
       const pick = async (keys: string[], kindOf: (key: string) => string | null) => {
         const entries = await Promise.all(keys.map(async key => {
           const kind = kindOf(key);
@@ -725,13 +755,16 @@ export function App() {
         const lists = await pick(Object.keys(now.myLists), key => key);
         setMyLists(prev => ({ ...prev, ...lists }));
       }
-      if (now.summary) await api<Summary>("coverage").then(setSummary, () => {});
+      if (now.summary) await api<Summary>("coverage").then(setSummary, () => setPartial(true));
       if (fields.length || route === "overview" || route === "system") {
         const list = await read(["overview", "system"].includes(route) ? "snapshot" : route);
         if (list) setRows(list);
       }
     };
-    const run = () => void refresh();
+    const run = () => {
+      setRefreshing(true);
+      void refresh().finally(() => setRefreshing(false));
+    };
     window.addEventListener(RECORDS_CHANGED_EVENT, run);
     return () => window.removeEventListener(RECORDS_CHANGED_EVENT, run);
   }, []);
@@ -882,7 +915,7 @@ export function App() {
     }
     location.reload();
   }
-  /** Saves setup, then reads the real starter counts for the payoff screen. */
+  /** Setup is already saved if a follow-up count fails. Do not repeat the write. */
   async function finishSetup(data: FormData) {
     try {
       await api("setup", Object.fromEntries(data));
@@ -1317,7 +1350,7 @@ export function App() {
       </div>}
       <main className="guest-main" data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
         {!ready && !error && <LoadingSkeleton />}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{error}{!ready && <> <button type="button" onClick={() => location.reload()}>Retry</button></>}</p>}
         {ready && <TrustPublic status={status} company={config?.company || undefined}
           documents={rows as unknown as React.ComponentProps<typeof TrustPublic>["documents"]} />}
       </main>
@@ -1340,6 +1373,7 @@ export function App() {
   );
   return (
     <div className="review">
+      <a className="skip-link" href="#workspace-content">Skip to main content</a>
       <aside className="sidebar" onKeyDown={event => {
         if (menuOpen && event.key === "Escape") {
           setMenuOpen(false);
@@ -1396,7 +1430,7 @@ export function App() {
             )}
           </div>
         </header>
-      <main data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
+      <main id="workspace-content" tabIndex={-1} data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
         <Stack gap="lg">
           {sample && <p data-sample="" className="sample-banner">Sample workspace. Read only. These examples stay separate from your own records. Choose Leave sample to return.</p>}
           {/* The sample Trust Center renders its own public heading. */}
@@ -1427,10 +1461,12 @@ export function App() {
             </nav>
           )}
           {!ready && !error && <LoadingSkeleton />}
+          {refreshing && <p role="status">Refreshing records...</p>}
+          {ready && partial && <p role="alert">Some records could not be loaded. Reload before relying on totals or missing links.</p>}
           {friction==="sso" && <p role="alert">Sign-in test failed. Check the provider assignment, callback and group mapping.</p>}
           {notice && <p role="status">{notice}</p>}
           {problem && <ActionError problem={problem}/>}
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert">{error}{!ready && <> <button type="button" onClick={() => location.reload()}>Retry</button></>}</p>}
           {link && (
             <Surface>
               <h2>Invite link</h2>
@@ -1544,11 +1580,11 @@ export function App() {
                           </p>
                           <p>Default role is {config.defaultRole}. Change group assignments in server configuration.</p>
                           {config.mapping ? (
-                            <table>
+                            <div className="overflow-x-auto" role="region" aria-label="Group mapping" tabIndex={0}><table>
                               <thead><tr><th>Provider group</th><th>Workspace role</th></tr></thead>
                               <tbody>{Object.entries(config.mapping).map(([group,role]) =>
                                 <tr key={group}><td>{group}</td><td>{role}</td></tr>)}</tbody>
-                            </table>
+                            </table></div>
                           ) : <p>Group mapping could not be read. The default role applies.</p>}
                           {identityCheck && <ul>
                             {config.protocol === "oidc" ? <>
@@ -1661,7 +1697,7 @@ export function App() {
                 {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
                 {route === "overview" && !sample && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
                 {route === "overview" && sample && !activePacks && (
-                  <p role="status">{frameworkError ? "Sample framework data could not be loaded." : "Loading sample frameworks..."}</p>
+                  <p role="status">{frameworkError ? "Sample framework data could not be loaded. Reload to retry." : "Loading sample frameworks..."}</p>
                 )}
                 {route === "overview" && (!sample || activePacks) && (
                   <Overview canDraft={canDraft} loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}

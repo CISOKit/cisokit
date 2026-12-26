@@ -109,6 +109,10 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
 | POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
+| GET, POST | `/api/questionnaires` | N | N | N | Y | Admin or editor. List packs and runs or generate new templated drafts |
+| GET | `/api/questionnaires/:id` | N | N | N | Y | Admin or editor. Read a saved run |
+| POST | `/api/questionnaires/:id/:action` | N | N | N | Y | Admin or editor. Edit, approve or polish at the current revision. Editing clears sign-off |
+| GET | `/api/questionnaires/:id/export/:format` | N | N | N | Y | Admin or editor. Only approved replies in CSV or Markdown |
 | POST | `/api/vendors/:id/questionnaire` | N | N | N | Y | staffOnly plus `write("vendors")`, so admin and editor. Must quote `updated` (409 on change) |
 | POST | `/api/risks/:id/accept` | N | N | N | Y | adminOnly. Must quote current `revision` |
 | POST | `/api/access/campaign` | N | N | N | Y | adminOnly |

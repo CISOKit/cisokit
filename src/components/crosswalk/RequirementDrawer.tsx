@@ -42,6 +42,7 @@ export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
   row: CoverageRow; onClose: () => void; onRefresh: (rows: CoverageRow[]) => void; notStarted: boolean;
 }) {
   const controlsPath = typeof location !== "undefined" && location.pathname.startsWith("/sample/") ? "/sample/controls" : "/controls";
+  const [loading, setLoading] = useState(true);
   const [controls, setControls] = useState<Choice[]>();
   const [panel, setPanel] = useState<Panel>();
   const [busy, setBusy] = useState(false);
@@ -57,7 +58,8 @@ export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
         const list = await api<Choice[]>("data/controls");
         if (active) setControls(list);
       }
-    }).catch(() => { if (active) setMessage("Control actions unavailable. Reopen to retry."); });
+    }).catch(() => { if (active) setMessage("Control actions unavailable. Reopen to retry."); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
   const available = controls?.filter(c => !row.controls.some(link => link.id === c.id)) ?? [];
@@ -126,6 +128,7 @@ export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
               (action === "Link control" && !available.length)}
               onClick={() => { setPanel(action); setProblem(""); setMessage(""); }}>{action}</button>)}
         </div>}
+        {loading && <p role="status">Checking control actions...</p>}
         {message && <p role="status">{message}</p>}
         <p className="text-xs text-muted-foreground">Framework references are illustrative links. {READINESS_DISCLAIMER}</p>
       </div>

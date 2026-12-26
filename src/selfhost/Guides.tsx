@@ -1,3 +1,4 @@
+import { trapDialogFocus } from "@/components/ui/drawer";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import Surface from "@/components/primitives/Surface";
 import "./guides.css";
@@ -60,7 +61,7 @@ function inline(text: string) {
 function Block({ text, id }: { text: string; id: string }) {
   if (text.startsWith("## ")) return <h3 id={id}>{inline(text.slice(3))}</h3>;
   if (text.startsWith("\x60\x60\x60")) return <pre id={id}><code>{text.split("\n").slice(1,-1).join("\n")}</code></pre>;
-  if (text.startsWith("|")) return <div id={id} className="guide-table">
+  if (text.startsWith("|")) return <div id={id} className="guide-table" role="region" aria-label="Guide table" tabIndex={0}>
     <table><tbody>{text.split("\n").filter((_, r) => r !== 1).map((line, r) =>
       <tr key={r}>{line.split("|").slice(1, -1).map((cell, c) =>
         r ? <td key={c}>{inline(cell.trim())}</td> : <th key={c}>{inline(cell.trim())}</th>)}</tr>)}</tbody></table>
@@ -205,6 +206,7 @@ export function WorkspaceSearch({ pages, guidesOnly = false, samplePages = [], a
       setQuery(""); setOpen(false);
       (trigger.current?.isConnected ? trigger.current : button.current)?.focus({ preventScroll: true });
     }} onKeyDown={e => {
+      trapDialogFocus(e);
       const hits = Array.from(dialog.current!.querySelectorAll("a"));
       if (!hits.length) return;
       if (e.key === "Enter" && e.target === input.current && term) hits[0].click();

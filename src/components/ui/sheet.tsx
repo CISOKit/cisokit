@@ -1,3 +1,4 @@
+import { trapDialogFocus } from "./drawer";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 
@@ -32,7 +33,7 @@ export function Sheet({ open, title, onClose, variant = "sheet", children, foote
   }, [open]);
   if (!open) return null;
   return (
-    <dialog ref={ref} aria-modal="true" aria-labelledby={heading}
+    <dialog ref={ref} onKeyDown={trapDialogFocus} aria-modal="true" aria-labelledby={heading}
       className={"fixed max-h-[100dvh] max-w-full overflow-hidden bg-card p-0 text-card-foreground backdrop:bg-foreground/40 " +
         (variant === "dialog" ? "!m-auto w-[480px] rounded-xl" : "inset-y-0 !my-0 !ml-auto !mr-0 h-dvh w-[540px] motion-safe:animate-in motion-safe:slide-in-from-right")}
       onCancel={event => { event.preventDefault(); onClose(); }}

@@ -81,7 +81,7 @@ External supplier portal logins, where a supplier signs in to answer directly, a
 
 ### Answer customer security questionnaires
 
-In **Vendor risk**, administrators and editors can open **Security Questionnaires** without creating a supplier. Choose one of four standard sets with 54 questions in total, or import a customer CSV. Templates match controls and evidence locally. Review the sources and approve each reply before exporting approved answers. Optional model polishing starts off. See [Answer a customer questionnaire](docs/guides/vendors-and-risks.md#answer-a-customer-questionnaire).
+In **Vendor risk**, administrators and editors can open **Security Questionnaires** without creating a supplier. Choose one of four standardized packs with 54 original questions in total, or import a customer CSV. Templated drafting matches controls and evidence locally. Review the sources and approve each reply. CSV and Markdown exports include only approved replies. Editing a reply clears its approval. Optional local model polishing is off by default. See [Answer a customer questionnaire](docs/guides/vendors-and-risks.md#answer-a-customer-questionnaire).
 
 ### Trust Center, access logs and the owner digest
 
