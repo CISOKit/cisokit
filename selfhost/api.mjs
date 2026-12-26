@@ -1,3 +1,6 @@
+/** Tenant API with authenticated workspace mutations and explicit public projections. */
+import { ticketSample } from "./inventory-import.mjs";
+import { sendWebhook } from "./siem-audit.mjs";
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip } from "./audit-pack.mjs";
 import { mountProgram } from "./program.mjs";
@@ -333,7 +336,7 @@ export async function createApi() {
       if (!record) return res.sendStatus(400);
       const crm=await crmMatch(env,record.Email);
       if (crm) record.crm=crm;
-      await db.transaction(async store=>{
+      const requestId = await db.transaction(async store=>{
         const rule=matchRule(await store.list("trust-rules"),record);
         if (rule && (await store.lockRecord("trust-rules",rule.id))?.active) {
           record.rule=rule.id;
@@ -343,7 +346,13 @@ export async function createApi() {
         const id=await store.put("trust-requests", record);
         await store.put("events",{title:"Trust Center request",kind:"trust-requests",record:id,
           action:"request",actor:"Public",status:record.Status});
+        return id;
       });
+      // Send only a fixed audience, never the untrusted company field or contact details.
+      // Delivery starts after commit and cannot delay or roll back the public response.
+      if (env.TRUST_WEBHOOK_URL?.trim()) void sendWebhook(env.TRUST_WEBHOOK_URL.trim(), null,
+        JSON.stringify({requestId, audience:"Trust Center", timestamp:new Date().toISOString()}), false)
+        .catch(() => log("failed"));
       res.json({ ok: true });
     },
   );
@@ -556,6 +565,19 @@ export async function createApi() {
     if (kind === "audit-samples") return closed(row.audit) || requests.some(r => r.sample === row.id && accepted(r));
     return requests.some(r => r.evidenceId === row.id && (accepted(r) || closed(r.Audit)));
   }
+  app.get("/api/engagements", async (req,res) => {
+    if (!can(req.user.role, "read", "auditor")) return res.sendStatus(403);
+    const audits = await db.list("audits");
+    // Check both assignment and invite scope before projecting titles or sample metadata.
+    const visible = audits.filter(a => staff(req.user.role) ||
+      assignedRequest(req.user, {Audit:a.id, "Auditor email":a["Auditor email"]}));
+    const selected = req.query.engagement;
+    if (selected !== undefined && !visible.some(a => a.id === selected)) return res.sendStatus(404);
+    const samples = await db.list("audit-samples");
+    res.json(visible.filter(a => selected === undefined || a.id === selected).map(a => ({id:a.id, title:a.title, closed:!!a.closedAt,
+      samples:samples.filter(s => s.audit === a.id).map(({id, mode, seed, size, population, populationSha256}) =>
+        ({id, mode, seed, size, population, populationSha256}))})));
+  });
   app.get("/api/data/:kind", async (req, res) => {
     const { kind } = req.params;
     if (!readable(kind)) return res.sendStatus(404);
@@ -565,7 +587,13 @@ export async function createApi() {
       return res.json((await db.list("evidence-vault")).flatMap(f=>versionsFor(f,history)));
     }
     const own = outside(req.user.role) && kind === "auditor";
-    const rows = await db.list(kind, own ? req.user.email : null);
+    let rows = await db.list(kind, own ? req.user.email : null);
+    if (req.query.engagement !== undefined && ["auditor","audits","audit-samples"].includes(kind)) {
+      const audit = (await db.list("audits")).find(a => a.id === req.query.engagement);
+      if (!audit || (own && !assignedRequest(req.user, {Audit:audit.id, "Auditor email":audit["Auditor email"]})))
+        return res.sendStatus(404);
+      rows = rows.filter(r => (kind === "auditor" ? r.Audit : kind === "audits" ? r.id : r.audit) === audit.id);
+    }
     if (kind==="trust" && req.user.role==="guest" && req.user.nda) {
       const result=[];
       for (const row of rows) {
@@ -821,6 +849,15 @@ export async function createApi() {
       const audit = await store.lockRecord("audits", req.params.id);
       if (!audit) return {status:404, code:"missing-audit", message:"Audit unavailable.", fix:{href:"/audits",label:"Open audits"}};
       if (audit.closedAt) return {status:409, code:"closed-audit", message:"This audit is closed."};
+      if (req.body?.mode === "tickets") {
+        // The audit lock serializes all draws with closure. No raw upload is persisted.
+        let draw;
+        try { draw = ticketSample(req.body); }
+        catch (error) { return {status:error instanceof RangeError ? 413 : 400, message:"Invalid ticket population, size or seed."}; }
+        const id = await store.put("audit-samples", {title:audit.title, audit:audit.id, ...draw});
+        await store.put("events", {title:"Sample tickets", action:"sample", kind:"audits", record:audit.id, actor:actorOf(req.user)});
+        return {status:200, id, ...draw};
+      }
       const population = (await populationReader(store))(audit);
       const {preview} = population;
       const mode = req.body?.mode ?? (preview.ready ? "files" : "requests");
@@ -1108,6 +1145,25 @@ export async function createApi() {
     const result=await db.transaction(store=>revokeInvite(store,req.params.id,actorOf(req.user)));
     if (result.status) return res.sendStatus(result.status);
     res.json(result);
+  });
+  app.post("/api/trust-requests/:id/nda", adminOnly, async (req,res) => {
+    const evidenceId = req.body?.evidenceId;
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    if (!uuid.test(req.params.id) || typeof evidenceId !== "string" || !uuid.test(evidenceId)) return res.sendStatus(400);
+    const status = await db.transaction(async store => {
+      // Lock the request before the vault row. This staff-only link grants no reader access.
+      const previous = await store.lockRecord("trust-requests", req.params.id);
+      if (!previous) return 404;
+      const file = await store.lockRecord("evidence-vault", evidenceId);
+      if (!file?.object || (file.form && file.form !== "file") || file.supersededBy) return 400;
+      const {id, ...data} = previous;
+      await store.put("history", {kind:"trust-requests", previous});
+      await store.put("trust-requests", {...data, ndaEvidenceId:evidenceId}, id);
+      await store.put("events", {kind:"trust-requests", record:id, title:"Link signed NDA", action:"link", actor:actorOf(req.user)});
+      return 200;
+    });
+    if (status !== 200) return res.sendStatus(status);
+    res.json({ok:true});
   });
   app.post("/api/trust-requests/:id/:decision", adminOnly, async (req, res) => {
     const { id } = req.params;
@@ -1548,7 +1604,8 @@ export async function createApi() {
         }
         if ((kind === "audits" && (await scoped.lockRecord(kind,id))?.closedAt) || (kind === "evidence-vault" && (await scoped.lockRecord(kind,id))?.supersededBy) || await evidenceLocked(scoped, kind, previous)) return false;
         // A draw locks the same audit. Recheck scope after waiting for its requests.
-        if (changingScope && (await scoped.list("auditor")).some(r => r.Audit === id)) return false;
+        if (changingScope && ((await scoped.list("auditor")).some(r => r.Audit === id) ||
+            (await scoped.list("audit-samples")).some(s => s.audit === id))) return false;
         await scoped.put("history", { kind, previous });
       }
       if (kind==="risks") await syncTreatment(scoped,id,data,previous,actorOf(req.user));

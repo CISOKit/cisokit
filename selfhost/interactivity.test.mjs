@@ -1,3 +1,4 @@
+/** Route authorization and regression tests for staff mutations. */
 import { beforeAll, beforeEach, afterAll, it, expect, describe, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -95,7 +96,7 @@ describe("route guards", ()=>{
     expect(routes.map(m=>m[1]+" "+m[2]).sort()).toEqual([
       "get /api/controls/:id/playbook-progress","get /api/controls/:id/timeline","get /api/history/:kind/:id",
       "get /api/preferences/overview-layout","patch /api/controls/:id/playbook-progress","post /api/actions/from-gap",
-      "post /api/bulk/:kind","post /api/controls/:id/test","put /api/controls/:id/playbook-progress",
+      "post /api/bulk/:kind","post /api/controls/:id/runs","post /api/controls/:id/test","put /api/controls/:id/playbook-progress",
       "put /api/preferences/overview-layout"]);
     for (const m of routes)
       expect(source.slice(m.index,m.index+200),m[2]).toMatch(/staffOnly|writer\(/);

@@ -1,3 +1,5 @@
+/** Scoped audit readiness, samples and pack actions. */
+import { TicketDraw } from "./Inventory";
 import { auditPeriodCoverage } from "@/lib/audit-period-coverage";
 import { AuditorPacketButton } from "@/components/audit/AuditorPacketButton";
 import { useEffect, useState } from "react";
@@ -121,7 +123,9 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
       <ul>{preview.requestPopulation.map(r=><li key={r.id}>{r.title}</li>)}</ul>
       {action && <button type="button" onClick={()=>action("audits/"+audit.id+"/sample",{mode:"requests"},"Missing file requests added to the Auditor Portal.")}>Sample requests for missing files</button>}
     </section>}
-    {draw && Array.isArray(draw.selected) && <details><summary>Recorded sample of {draw.selected.length} from {draw.population} {draw.mode==="requests"?(draw.population===1?"mapping receipt":"mapping receipts"):(draw.population===1?"evidence item":"evidence items")}</summary>
+    {/* The server checks closure again while holding the engagement lock. */}
+    {action && !audit.closedAt && <TicketDraw audit={audit.id}/>}
+    {draw && draw.mode !== "tickets" && Array.isArray(draw.selected) && <details><summary>Recorded sample of {draw.selected.length} from {draw.population} {draw.mode==="requests"?(draw.population===1?"mapping receipt":"mapping receipts"):(draw.population===1?"evidence item":"evidence items")}</summary>
       <p>Selection seed <code>{draw.seed}</code></p>
       <ol>{draw.selected.map(id=><li key={id}>{data[draw.mode === "requests" ? "evidence-mapping" : "evidence-vault"]?.find(file=>file.id===id)?.title || "Earlier version (" + id.slice(0,8) + ")"}</li>)}</ol>
     </details>}

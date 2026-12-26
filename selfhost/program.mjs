@@ -1,3 +1,4 @@
+/** Staff reminder queue, delivery and program reporting. */
 import { redact } from "./instance-logs.mjs";
 import { validDate } from "./audit-period.mjs";
 import { vendorDue } from "./collectors.mjs";
@@ -28,7 +29,12 @@ export function reminders(records, now = Date.now(), days = 14) {
     const at = timestamp(test.recordedAt || test.at);
     if (at <= now && at > (tests.get(test.control) ?? -Infinity)) tests.set(test.control, at);
   }
+  // An explicit assignment replaces only the same control's same-day cadence.
+  // Distinct assignments retain their own IDs even when two testers share a deadline.
+  const assigned = r => r.source === "assigned" && ["Scheduled","In progress"].includes(r.status);
+  const dates = new Set((records["control-tests"] || []).filter(assigned).map(r => r.control + ":" + r.dueDate));
   const due = {
+    "control-tests": r => assigned(r) && r.dueDate,
     controls: r => {
       if (!/^[1-9]\d{0,3}$/.test(r["Cadence days"])) return null;
       const last = r["Test result"] === "Not run" ? null : r["Last tested"];
@@ -47,8 +53,9 @@ export function reminders(records, now = Date.now(), days = 14) {
     for (const row of records[kind] || []) {
       const dueDate = date(row);
       if (typeof dueDate !== "string" || !validDate(dueDate) || dueDate > end) continue;
+      if (kind === "controls" && dates.has(row.id + ":" + dueDate)) continue;
       items.push({kind, id:row.id, title:row.title, dueDate, owner:row.Owner || "",
-        state:dueDate < today ? "overdue" : "upcoming", href:"/" + kind + "#" + encodeURIComponent(row.id)});
+        state:dueDate < today ? "overdue" : "upcoming", href:kind === "control-tests" ? "/controls#" + encodeURIComponent(row.control) : "/" + kind + "#" + encodeURIComponent(row.id)});
     }
   }
   return items.sort((a,b) => a.dueDate.localeCompare(b.dueDate));
@@ -143,7 +150,7 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, send 
   });
   app.get("/api/executive-summary", staffOnly, async (req,res) => {
     const json = req.query.format === "json";
-    const sources = ["frameworks","setup","control-crosswalk","evidence-vault","evidence-mapping","exceptions"];
+    const sources = ["frameworks","framework-requirements","setup","control-crosswalk","evidence-vault","evidence-mapping","exceptions"];
     const data = await load(["audits","auditor", ...sources]);
     const items = reminders(data), sections = [await rollups(data), ...programSections(data, items)];
     res.set("Cache-Control","no-store");

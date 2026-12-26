@@ -1,3 +1,4 @@
+/** Staff workflows, control history and role-checked mutations. */
 // Phase 0 shared interactivity contracts (C3): saved overview layouts, manual control
 // tests, bulk edits, actions raised from coverage gaps, record history and control
 // timelines. Server code decides access. The SPA only hides what a role cannot use.
@@ -163,6 +164,37 @@ export function mountInteractivity(app, { db, actorOf }) {
     });
     if (!outcome) return res.sendStatus(400);
     res.json(outcome);
+  });
+
+  app.post("/api/controls/:id/runs", writer("controls"), async (req, res) => {
+    const {id, owner, dueDate, status, note = "", evidenceId = ""} = req.body ?? {};
+    const pending = ["Scheduled", "In progress"].includes(status);
+    if (!uuid.test(req.params.id) || (id !== undefined && (!text(id,36) || !uuid.test(id))) ||
+        !text(owner,200) || !owner.trim() || !validDate(dueDate) || !text(note,2000) ||
+        (!pending && !["Passed","Failed","Exception"].includes(status)) ||
+        !text(evidenceId,36) || (evidenceId && !uuid.test(evidenceId))) return res.sendStatus(400);
+    const actor = actorOf(req.user);
+    const saved = await db.transaction(async store => {
+      // Serialize by parent first. Collector results and other controls' runs are immutable here.
+      const control = await store.lockRecord("controls", req.params.id);
+      if (!control) return null;
+      const previous = id && await store.lockRecord("control-tests", id);
+      if (id && (previous?.source !== "assigned" || previous.control !== control.id)) return null;
+      if (evidenceId && !await store.lockRecord("evidence-vault", evidenceId)) return null;
+      const recordedAt = stamp();
+      if (previous) await store.put("history", {kind:"control-tests", previous});
+      const record = await store.put("control-tests", {
+        title:control.title + " test", control:control.id, source:"assigned", Owner:owner.trim(),
+        dueDate, status, evidenceId, note:note.trim(), recordedAt, recordedBy:actor,
+        // A scheduled assignment is not a completed check for public monitoring.
+        result:pending ? "Not run" : status, ...(!pending && {at:recordedAt}),
+      }, id);
+      await store.put("events", {title:"Assigned control test", action:id ? "update" : "create",
+        kind:"control-tests", record, actor, status});
+      return record;
+    });
+    if (!saved) return res.sendStatus(400);
+    res.json({id:saved});
   });
 
   app.post("/api/controls/:id/test", writer("controls"), async (req, res) => {
