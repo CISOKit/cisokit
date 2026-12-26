@@ -110,8 +110,8 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
       href: link("control-crosswalk", gaps ? { status: "Gap" } : {}),
       destination: gaps ? "requirement gaps in Crosswalk" : "Crosswalk",
       explanation: {
-        counts: "Baseline requirements with at least one linked control that passed its test and has current evidence. Partial means a control is linked but not yet ready. A gap has no ready control.",
-        matters: "One covered requirement counts toward every framework that maps it, so closing a gap here helps several frameworks at once.",
+        counts: "Requirements with at least one linked control that passed its test and has current evidence. Partial means a control is linked but not yet ready. A gap has no ready control.",
+        matters: "A single control can support requirements in several frameworks.",
         next: [
           { label: "Open requirement gaps", href: link("control-crosswalk", { status: "Gap" }) },
           { label: "Link a control to a requirement", href: link("control-crosswalk") },

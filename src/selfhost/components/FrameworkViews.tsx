@@ -1,6 +1,7 @@
 // Framework views built on the loaded packs: filter pills, mapped badges, the Unified Crosswalk,
 // the single framework view and the Overview readiness cards. Every count comes from the server.
 import { useEffect, useMemo, useState } from "react";
+import { sample } from "../api";
 import { ArrowRight, Layers } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { OverlapBadge, StatusPill } from "../pages/Crosswalk";
@@ -11,7 +12,7 @@ import {
 } from "./framework-state";
 
 const STATUSES: RequirementStatus[] = ["Covered", "Partial", "Gap"];
-const controlHref = (id: string) => "/controls#control=" + encodeURIComponent(id);
+const controlHref = (id: string) => (sample ? "/sample" : "") + "/controls#control=" + encodeURIComponent(id);
 
 /* ------------------------------------------------------------------ */
 /* Pills and badges                                                    */
@@ -108,6 +109,7 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
     <div className="grid gap-3" data-unified-crosswalk="">
       <div className="fw-stat-row">
         <div className="fw-stat"><strong>{mapped.length}</strong><span>shared controls</span></div>
+        <div className="fw-stat"><strong>{state.totals.requirements}</strong><span>requirements</span></div>
         <div className="fw-stat"><strong>{links}</strong><span>requirement links</span></div>
         <div className="fw-stat"><strong>{multi}</strong><span>controls serve more than one framework</span></div>
         <div className="fw-stat"><strong>{mapped.filter((c) => c.ready).length}</strong><span>ready with fresh evidence</span></div>
@@ -220,6 +222,13 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
                 <td className="fw-code">{r.code}</td>
                 <th scope="row"><span className="font-semibold">{r.title}</span>
                   {r.summary && <span className="fw-sub">{r.summary}</span>}
+                  {r.guidance?.length ? <details className="fw-sub">
+                    <summary>Tests and evidence</summary>
+                    {r.guidance.map(g => <p key={g.key}>
+                      <strong>{g.key} (every {g.cadenceDays} {g.cadenceDays === 1 ? "day" : "days"})</strong>{" "}
+                      {g.procedure} {g.evidencePrompt}
+                    </p>)}
+                  </details> : null}
                   <span className="fw-sub">{r.domain}</span></th>
                 <td><StatusPill status={r.status} /></td>
                 <td>{r.controls.length

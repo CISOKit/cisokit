@@ -15,12 +15,21 @@ export const owaspAsvs = {
       ["V1.2", "Authentication architecture", "Use one vetted, central sign-in mechanism with low privilege service accounts.", "ACC-06 APP-02"],
       ["V1.4", "Access control architecture", "Enforce access checks on a trusted server layer, denying by default.", "ACC-07 APP-03"],
       ["V1.6", "Cryptographic architecture", "Manage keys with a clear policy and keep them out of reach of the application code.", "DAT-02 APP-04"],
+      ["V1.7", "Logging design", "Map security events to a protected destination and identify fields that need redaction.", "OPS-04 OPS-09"],
+      ["V1.8", "Data handling design", "Review data flow diagrams for sensitive fields and identify protection at each boundary.", "AST-03 DAT-05"],
+      ["V1.9", "Transport design", "Record trust boundaries and the authenticated channels that connect components.", "DAT-04 GOV-10"],
+      ["V1.11", "Workflow design", "Document permitted state changes and who can approve sensitive transitions.", "APP-05 ACC-07"],
+      ["V1.12", "File handling design", "Separate user content from application code in the storage and execution design.", "OPS-13 APP-05"],
       ["V1.14", "Configuration architecture", "Separate components and deploy with repeatable, hardened builds.", "OPS-11 OPS-13"],
     ]],
     ["V2 Authentication", [
       ["V2.1", "Password security", "Accept long passphrases, check against breached lists and avoid forced complexity rules.", "ACC-06"],
       ["V2.2", "General authenticator security", "Limit failed attempts and offer multi-factor sign-in.", "ACC-05 ACC-09"],
+      ["V2.3", "Authenticator enrollment", "Check delivery and replacement records for newly issued authenticators.", "ACC-06 ACC-05"],
+      ["V2.4", "Password storage review", "Inspect the credential storage configuration and verify that application logs omit secrets.", "ACC-06 APP-04"],
       ["V2.5", "Credential recovery", "Recover accounts without revealing secrets or weakening sign-in.", "ACC-06"],
+      ["V2.6", "Recovery codes", "Verify that used recovery codes are retired and replacements invalidate the old set.", "ACC-05 ACC-06"],
+      ["V2.7", "Secondary channel approval", "Confirm each approval is short-lived and tied to the intended sign-in.", "ACC-05 APP-02"],
       ["V2.8", "One time verifiers", "Use one time codes that expire quickly and cannot be reused.", "ACC-05"],
     ]],
     ["V3 Session management", [
@@ -77,6 +86,7 @@ export const owaspAsvs = {
     ["V13 API and web service", [
       ["V13.1", "Generic web service security", "Use the same security for every API and keep secrets out of URLs.", "APP-03"],
       ["V13.2", "RESTful web services", "Validate methods, content types and schemas on every call.", "APP-03 APP-01"],
+      ["V13.3", "SOAP message validation", "Check schema validation and message integrity settings for each SOAP endpoint.", "APP-03 APP-01"],
       ["V13.4", "GraphQL", "Limit query depth and cost and check authorization in the business layer.", "APP-03"],
     ]],
     ["V14 Configuration", [

@@ -31,8 +31,18 @@ export const nis2 = {
     ["Reporting", [
       ["Art. 23(4)(a)", "Early warning", "Send an early warning to the authority within 24 hours of a significant incident.", "INC-01"],
       ["Art. 23(4)(b)", "Incident notification", "Send an incident notification with an initial assessment within 72 hours.", "INC-01"],
+      ["Art. 23(2)", "Threat advice", "Retain instructions sent to customers facing a significant threat and check delivery records.", "INC-01 OPS-15"],
+      ["Art. 23(3)", "Material impact decision", "Log disruption, financial exposure and harm to others when classifying an incident.", "OPS-01 INC-02"],
+      ["Art. 23(4)(c)", "Requested updates", "Match authority requests to dated progress reports and outstanding questions.", "INC-01"],
+      ["Art. 23(4)(e)", "Open cases", "Track ongoing incidents through the progress report and final submission after handling ends.", "INC-02 INC-01"],
       ["Art. 23(4)(d)", "Final report", "Send a final report with root cause and mitigations within one month.", "INC-02 INC-01"],
       ["Art. 23(1)", "Recipient notification", "Tell service recipients about significant incidents that may affect them.", "INC-01"],
+    ]],
+    ["Scope and registration", [
+      ["Art. 2", "Service scope", "Record sector, size and any special grounds for inclusion for each operating entity.", "GOV-06 AST-03"],
+      ["Art. 3", "Entity classification", "Document the basis for treating each service owner as essential or important.", "GOV-06"],
+      ["Art. 26", "Jurisdiction register", "Match each service to its competent authority and document any representative appointment.", "GOV-06 PRV-07"],
+      ["Art. 27", "Digital service registration", "Reconcile applicable registry filings with current service locations and contact details.", "GOV-11 AST-03"],
     ]],
   ],
 };

@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { seal, open } from "./crypto.mjs";
 import { testAddress } from "./test-address.mjs";
 import { frameworkPacks, frameworkById, frameworkUnion, controlMappings, sharedControls, normalizePack, frameworkCategories, frameworkSummary } from "./frameworks/index.mjs";
+import { libraries } from "./libraries.mjs";
 import { sharedCore } from "./shared.mjs";
 import { requirementCatalog, starterControls, frameworkPacks as catalogPacks } from "./catalog.mjs";
 import { requirements as baselineRequirements } from "./model.mjs";
@@ -46,7 +47,7 @@ describe("framework packs", () => {
       for (const field of ["id", "name", "shortName", "version", "description"]) expect(pack[field], pack.id + " " + field).toBeTruthy();
       expect(typeof pack.recommended, pack.id).toBe("boolean");
       expect(pack.description.length, pack.id).toBeGreaterThan(60);
-      expect(pack.requirementCount, pack.id).toBeGreaterThanOrEqual(15);
+      expect(pack.requirementCount, pack.id).toBeGreaterThanOrEqual(pack.id === "essentials" ? 18 : 25);
       expect(frameworkSummary(pack)).toMatchObject({ id: pack.id, category: pack.category, loaded: false });
     }
     expect(frameworkById("essentials").category).toBe("Starter");
@@ -64,6 +65,8 @@ describe("framework packs", () => {
     expect(domains("owasp_asvs")).toBe(14);
     expect(domains("nist_800_171")).toBe(14);
     expect(domains("fedramp_moderate")).toBe(18);
+    expect(domains("govramp")).toBe(19);
+    expect(new Set(frameworkById("nist_csf").requirements.map(r => r.code.split("-")[0])).size).toBe(22);
     expect(count("nist_800_171")).toBe(110);
     const cmmc = frameworkById("cmmc_2");
     expect(cmmc.requirementCount).toBe(110);
@@ -99,6 +102,12 @@ describe("framework packs", () => {
       for (const r of pack.requirements) {
         expect(r.controls.length, pack.id + " " + r.code).toBeGreaterThan(0);
         for (const key of r.controls) expect(keys.has(key), key).toBe(true);
+        expect(r.guidance.map(g => g.key)).toEqual(r.controls);
+        for (const guide of r.guidance) {
+          expect(guide.evidencePrompt).toMatch(/^Attach /);
+          expect(guide.cadenceDays).toBeGreaterThan(0);
+          expect(guide.procedure.length).toBeGreaterThan(20);
+        }
       }
     }
     for (const c of sharedControls) {
@@ -110,6 +119,13 @@ describe("framework packs", () => {
     // Every shared control is used by at least one formal framework.
     const used = new Set(frameworkPacks.filter(p => p.id !== "essentials").flatMap(p => p.controlKeys));
     expect(sharedControls.filter(c => !used.has(c.key))).toEqual([]);
+  });
+  it("resolves every illustrative reference to a current pack requirement", () => {
+    for (const { library, links } of libraries) {
+      const pack = frameworkPacks.find(p => p.shortName === library);
+      const codes = new Set(pack.requirements.map(r => r.code));
+      for (const { ref } of links) expect(codes.has(ref), library + " " + ref).toBe(true);
+    }
   });
   it("rejects incomplete or unknown links", () => {
     const base = {id:"x", name:"X", shortName:"X", version:"1", description:"X", recommended:false};

@@ -1,5 +1,4 @@
-// Illustrative, neutral starter library. It is not a copy of any published standard.
-// Operators can map these requirements to their own obligations in the Control Crosswalk.
+// The baseline and formal packs share control keys, review intervals and evidence guidance.
 
 // The baseline requirements and the eighteen Essentials controls live with the framework packs.
 // They are re-exported here unchanged so every existing import keeps working.
@@ -7,6 +6,7 @@ export { requirementCatalog, requirementTitles, starterControls } from "./framew
 // Framework packs with shared canonical controls and crosswalk links.
 export {
   frameworkPacks,
+  frameworkCategories,
   frameworkIds,
   frameworkById,
   frameworkSummary,

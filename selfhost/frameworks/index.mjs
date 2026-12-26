@@ -1,4 +1,4 @@
-import { essentialsPack } from "./essentials.mjs";
+import { requirementTitles, essentialsPack } from "./essentials.mjs";
 import { sharedControls, sharedControlKeys } from "./controls.mjs";
 import { soc2 } from "./soc2.mjs";
 import { nistCsf } from "./nist-csf.mjs";
@@ -33,6 +33,13 @@ export const frameworkCategories = ["Core Security", "Privacy & AI", "Financial 
   "Federal & Defense", "Cloud & AppSec", "European & Regulatory", "Starter"];
 export { sharedControls, additionalControls } from "./controls.mjs";
 
+const controlsByKey = new Map(sharedControls.map(control => [control.key, control]));
+for (const control of sharedControls) {
+  for (const title of control.requirements) {
+    if (!requirementTitles.includes(title)) throw Error("Unknown baseline mapping for " + control.key);
+  }
+}
+
 // Turns the compact source rows into requirement records and checks every link.
 export function normalizePack(source) {
   const requirements = [];
@@ -44,7 +51,11 @@ export function normalizePack(source) {
       const controls = [...new Set(links.split(/\s+/).filter(Boolean).map((k) => "CTL-" + k))];
       if (!title || !summary || !controls.length) throw Error("Incomplete requirement " + source.id + " " + code);
       for (const key of controls) if (!sharedControlKeys.has(key)) throw Error("Unknown control " + key);
-      requirements.push({ frameworkId: source.id, code, title, summary, domain, controls });
+      const guidance = controls.map(key => {
+        const { evidencePrompt, procedure, cadenceDays } = controlsByKey.get(key);
+        return { key, evidencePrompt, procedure, cadenceDays };
+      });
+      requirements.push({ frameworkId: source.id, code, title, summary, domain, controls, guidance });
     }
   }
   const controlKeys = sharedControls.map((c) => c.key).filter((key) => requirements.some((r) => r.controls.includes(key)));

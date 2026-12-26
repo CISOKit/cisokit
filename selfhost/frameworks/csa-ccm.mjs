@@ -21,7 +21,7 @@ export const csaCcm = {
       ["AIS-01", "Application security policy", "Set rules for building, testing and running applications securely.", "GOV-01 OPS-12"],
       ["AIS-03", "Application security metrics", "Measure application security results and report them.", "GOV-05 OPS-12"],
       ["AIS-04", "Secure design and development", "Build applications with secure design and development practices.", "OPS-12 APP-01 APP-05"],
-      ["AIS-05", "Automated security testing", "Run automated security tests before code reaches production.", "OPS-12 OPS-07"],
+      ["AIS-05", "Automated security testing", "Inspect pipeline results for the last release and verify the disposition of failed checks.", "OPS-12 OPS-07"],
       ["AIS-07", "Application vulnerability remediation", "Fix application weaknesses by risk within agreed times.", "OPS-03"],
     ]],
     ["Business Continuity and Operational Resilience (BCR)", [
@@ -59,7 +59,7 @@ export const csaCcm = {
       ["DSP-03", "Data inventory", "Keep an inventory of sensitive and personal data.", "PRV-01 AST-03"],
       ["DSP-05", "Data flow documentation", "Document where data flows, including to other services.", "AST-03"],
       ["DSP-07", "Data protection by design", "Build data protection into systems from the start.", "PRV-06"],
-      ["DSP-10", "Sensitive data transfer", "Protect sensitive data transfers within and across regions.", "DAT-04 PRV-05"],
+      ["DSP-10", "Sensitive data transfer", "Reconcile destination regions and protected transfer channels with the approved data flow.", "DAT-04 PRV-05 AST-03"],
       ["DSP-11", "Personal data access and deletion", "Let people see and remove their personal data.", "PRV-04"],
     ]],
     ["Governance, Risk and Compliance (GRC)", [

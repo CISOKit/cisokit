@@ -1,7 +1,7 @@
 // Loaded framework packs, shared by the picker, Overview, Controls and Crosswalk. One fetch
 // serves every component on the page, and a load refreshes them all in place.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, sample } from "../api";
+import { api } from "../api";
 
 import type { FrameworkSummary } from "./framework-filter";
 export { FRAMEWORK_CATEGORIES, type FrameworkCategory, type FrameworkSummary } from "./framework-filter";
@@ -10,6 +10,7 @@ export interface FrameworkRequirement {
   code: string;
   title: string;
   summary?: string;
+  guidance?: { key: string; evidencePrompt: string; procedure: string; cadenceDays: number }[];
   domain: string;
   status: RequirementStatus;
   /** Control record ids that satisfy this requirement. */
@@ -64,9 +65,8 @@ const publish = (next: Partial<Snapshot>) => {
   listeners.forEach((fn) => fn());
 };
 
-/** Reads framework state again. The sample workspace has no framework packs. */
+/** Reads framework state again. */
 export async function refreshFrameworks() {
-  if (sample) return publish({ error: true });
   publish({ loading: true });
   try {
     publish({ state: await api<FrameworkState>("frameworks/state"), error: false, loading: false });

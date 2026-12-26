@@ -46,7 +46,7 @@ export const pciDss = {
       ["6.1", "Development processes", "Secure development and maintenance processes are documented and assigned.", "OPS-12 GOV-04"],
       ["6.2", "Custom software security", "Custom software is developed securely and reviewed before release.", "OPS-12"],
       ["6.3", "Vulnerability handling", "Security weaknesses are found and fixed, including through patching.", "OPS-06 OPS-07"],
-      ["6.4", "Public web application protection", "Public web applications are protected against attacks.", "OPS-10 OPS-12"],
+      ["6.4", "Public web application protection", "Check active web defenses and reconcile payment page scripts with the approved inventory.", "OPS-10 OPS-12 SUP-04"],
       ["6.5", "Change control", "Changes to system components are managed securely.", "OPS-02 OPS-13"],
     ]],
     ["Req 7: Restrict access by business need", [
@@ -84,7 +84,7 @@ export const pciDss = {
       ["11.3", "Vulnerability scans", "Internal and external vulnerability scans run regularly and findings are fixed.", "OPS-07 OPS-03"],
       ["11.4", "Penetration testing", "Penetration tests run on schedule and exploitable findings are fixed.", "OPS-07"],
       ["11.5", "Intrusion and change detection", "Intrusions and unexpected file changes are detected and answered.", "OPS-08 OPS-11"],
-      ["11.6", "Payment page changes", "Unauthorized changes to payment pages are detected and answered.", "OPS-08 OPS-12"],
+      ["11.6", "Payment page changes", "Inspect the last comparison of browser-visible payment content and headers with approved versions. Trace differences to alert decisions.", "OPS-08 SUP-04"],
     ]],
     ["Req 12: Security policies and programs", [
       ["12.1", "Security policy", "A complete security policy is published, known and kept current.", "GOV-01 GOV-02"],

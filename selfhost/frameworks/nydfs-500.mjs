@@ -46,8 +46,14 @@ export const nydfs500 = {
       ["500.16(a)", "Incident response plan", "Keep a written incident response plan covering roles, recovery and lessons learned.", "OPS-01 INC-02"],
       ["500.16(a)(2)", "Business continuity plan", "Keep a continuity and disaster recovery plan with backups.", "RES-03 RES-02"],
       ["500.16(d)", "Plan testing", "Test the incident and continuity plans at least once a year.", "RES-01 RES-05"],
+      ["500.16(b)", "Plan distribution", "Check that responders can retrieve current plans even when primary systems are unavailable.", "RES-03 OPS-01"],
+      ["500.16(c)", "Responder preparation", "Match recovery and response assignments to completed role training.", "PPL-03 RES-05"],
+      ["500.16(e)", "Isolated backups", "Inspect restrictions on backup modification and review the last recovery exercise.", "RES-02 RES-01"],
       ["500.17(a)", "Incident notice", "Notify the regulator within 72 hours of finding a reportable cybersecurity event.", "INC-01"],
       ["500.17(c)", "Extortion payment notice", "Report any extortion payment within 24 hours and explain why within 30 days.", "INC-01"],
+    ]],
+    ["Applicability", [
+      ["500.19", "Exemption tracking", "Record the grounds for any exemption and review changes that could end eligibility.", "GOV-06 GOV-11"],
     ]],
   ],
 };

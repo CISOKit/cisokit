@@ -26,8 +26,8 @@ export const requirementTitles = requirementCatalog.map((r) => r.title);
 
 // Essentials starter set. `check` names the collector check that tests the control automatically.
 export const starterControls = [
-  { key: "CTL-ACC-01", title: "Approve access requests", requirements: ["Access approval"], cadenceDays: 90, procedure: "Pick five recent grants and confirm each has a recorded owner approval." },
-  { key: "CTL-ACC-02", title: "Remove access at departure", requirements: ["Access removal"], cadenceDays: 30, check: "directory-deactivated", procedure: "Compare people marked as left with active directory accounts. Expect none." },
+  { key: "CTL-ACC-01", title: "Approve access requests", requirements: ["Access approval"], cadenceDays: 90, procedure: "Sample five grants. Compare the owner decision with the role assigned and confirm approval preceded provisioning." },
+  { key: "CTL-ACC-02", title: "Remove access at departure", requirements: ["Access removal"], cadenceDays: 30, check: "directory-deactivated", procedure: "Match the departure roster to disabled accounts and investigate sessions that survived the cutoff." },
   { key: "CTL-ACC-03", title: "Review access each quarter", requirements: ["Periodic access review", "Access approval"], cadenceDays: 90, check: "access-review-current", procedure: "Confirm every access review entry from the last campaign has a decision." },
   { key: "CTL-ACC-04", title: "Protect administrator accounts", requirements: ["Privileged access"], cadenceDays: 90, procedure: "Confirm administrator and root accounts use multi-factor sign-in." },
   { key: "CTL-DAT-01", title: "Encrypt stored evidence", requirements: ["Data protection", "Key management"], cadenceDays: 1, check: "instance-sealed", procedure: "Seal and open a canary object with the current data key." },

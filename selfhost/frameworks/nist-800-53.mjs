@@ -14,6 +14,8 @@ export const nist80053 = {
       ["AC-1", "Access control policy", "Keep a current access control policy and procedures, reviewed each year.", "GOV-01"],
       ["AC-2", "Account management", "Create, change, disable and remove accounts through a set process and disable idle ones.", "ACC-01 ACC-02 ACC-03"],
       ["AC-3", "Access enforcement", "Systems enforce the approved access rules.", "ACC-07"],
+      ["AC-4", "Permitted information paths", "Compare approved data routes with enforced network and application rules.", "DAT-07 OPS-10"],
+      ["AC-5", "Independent decisions", "Check that a requester cannot also authorize the same sensitive operation.", "ACC-07 ACC-01"],
       ["AC-6", "Least privilege", "Give users only the access their job needs.", "ACC-07 ACC-04"],
       ["AC-7", "Failed sign-in limits", "Lock or slow accounts after repeated failed sign-ins.", "ACC-09"],
       ["AC-17", "Remote access", "Authorize, encrypt and monitor all remote access.", "ACC-08"],
@@ -29,6 +31,8 @@ export const nist80053 = {
       ["AU-1", "Logging policy", "Keep an audit and logging policy and procedures, reviewed each year.", "GOV-01"],
       ["AU-2", "Event logging", "Decide which events to log, including sign-ins, privilege use and changes.", "OPS-04"],
       ["AU-3", "Audit record content", "Logs show who, what, when, where, source and outcome.", "OPS-04"],
+      ["AU-4", "Log capacity", "Check storage forecasts against the expected event rate and retention window.", "OPS-14 OPS-09"],
+      ["AU-5", "Collection interruptions", "Trace an ingestion outage to its alert, owner and recovery record.", "OPS-08 OPS-04"],
       ["AU-6", "Log review and reporting", "Review logs and alerts on a set schedule and act on findings.", "OPS-08"],
       ["AU-9", "Log protection", "Protect logs from tampering and unauthorized deletion.", "OPS-09"],
       ["AU-11", "Log retention", "Keep logs for the required period.", "OPS-09"],
@@ -46,6 +50,8 @@ export const nist80053 = {
       ["CM-1", "Configuration policy", "Keep a configuration management policy, reviewed each year.", "GOV-01"],
       ["CM-2", "Baseline configuration", "Keep a current secure baseline for each system type.", "OPS-11"],
       ["CM-3", "Change control", "Review and approve production changes through a documented workflow.", "OPS-02"],
+      ["CM-4", "Change impact", "Review a change assessment for affected permissions, data paths and dependent services.", "OPS-02 APP-05"],
+      ["CM-5", "Change authority", "Compare deployment permissions with the list of authorized maintainers.", "ACC-07 OPS-02"],
       ["CM-6", "Configuration settings", "Enforce secure settings and watch for drift.", "OPS-11 DAT-03"],
       ["CM-7", "Least functionality", "Disable or remove services, ports and software that are not needed.", "OPS-11 OPS-10"],
       ["CM-8", "Component inventory", "Keep an accurate inventory of system components.", "AST-01 AST-03"],
@@ -70,6 +76,7 @@ export const nist80053 = {
       ["IR-2", "Incident response training", "Train responders at hire and each year.", "PPL-03"],
       ["IR-3", "Incident response testing", "Exercise the response plan at least each year.", "OPS-01"],
       ["IR-4", "Incident handling", "Detect, analyze, contain, remove and recover from incidents.", "OPS-01 INC-02"],
+      ["IR-5", "Incident tracking", "Reconcile the response queue with reported events and check each case has a current disposition.", "OPS-01 INC-02"],
       ["IR-6", "Incident reporting", "Report incidents to the right authorities on the required timeline.", "INC-01"],
       ["IR-8", "Incident response plan", "Keep a current, approved and shared response plan.", "OPS-01"],
     ]],
@@ -164,3 +171,39 @@ export const nist80053 = {
     ]],
   ],
 };
+
+// Shared selection of base controls for the two cloud profiles. Keep enhancements and
+// program parameters separate from these family-level readiness checks.
+const moderateCodes = new Set([
+  "AC-1", "AC-2", "AC-3", "AC-4", "AC-5", "AC-6", "AC-7", "AC-17", "AC-18",
+  "AT-1", "AT-2", "AT-3", "AT-4",
+  "AU-1", "AU-2", "AU-3", "AU-4", "AU-5", "AU-6", "AU-9", "AU-11", "AU-12",
+  "CA-1", "CA-2", "CA-3", "CA-5", "CA-6", "CA-7",
+  "CM-1", "CM-2", "CM-3", "CM-4", "CM-5", "CM-6", "CM-7", "CM-8",
+  "CP-1", "CP-2", "CP-3", "CP-4", "CP-9", "CP-10",
+  "IA-1", "IA-2", "IA-3", "IA-5", "IA-8",
+  "IR-1", "IR-2", "IR-3", "IR-4", "IR-5", "IR-6", "IR-8",
+  "MA-1", "MA-2", "MA-4", "MA-5",
+  "MP-1", "MP-2", "MP-4", "MP-6", "MP-7",
+  "PE-1", "PE-2", "PE-3", "PE-6", "PE-12", "PE-13",
+  "PL-1", "PL-2", "PL-4", "PL-8",
+  "PS-1", "PS-3", "PS-4", "PS-5", "PS-6", "PS-7",
+  "RA-1", "RA-2", "RA-3", "RA-5", "RA-7",
+  "SA-1", "SA-2", "SA-4", "SA-9", "SA-11",
+  "SC-1", "SC-7", "SC-8", "SC-12", "SC-13", "SC-28",
+  "SI-1", "SI-2", "SI-3", "SI-4", "SI-5", "SI-7", "SI-12",
+  "SR-1", "SR-2", "SR-3", "SR-5", "SR-6", "SR-11",
+]);
+
+export function moderateFamilies(overrides) {
+  const groups = [];
+  for (const [name, rows] of nist80053.groups) {
+    const family = rows[0][0].split("-")[0];
+    const selected = new Map(rows.filter(([id]) => moderateCodes.has(id)).map(([id, ...fields]) => [id, fields]));
+    for (const [id, fields] of overrides) {
+      if (id.startsWith(family + "-")) selected.set(id, fields);
+    }
+    if (selected.size) groups.push([name + " (" + family + ")", [...selected].map(([id, fields]) => [id, ...fields])]);
+  }
+  return groups;
+}
