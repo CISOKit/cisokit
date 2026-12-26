@@ -108,14 +108,15 @@ export function attentionItems({
       action: "Refresh evidence",
     });
 
-  const failedTests = controls.filter((c) => c["Test result"] === "Failed");
+  const failedTests = controls.filter((c) => ["Failed","Error"].includes(c["Test result"]));
   if (failedTests.length)
     items.push({
       id: "failed-tests",
       severity: "high",
       title: "Failed control tests",
       count: failedTests.length,
-      detail: plural(failedTests.length, "control") + " failed the last test.",
+      detail: plural(failedTests.length, "control") + (failedTests.some(c => c["Test result"] === "Error")
+        ? " with a failed test or a check error." : " failed the last test."),
       href: href.controls,
       action: "Open controls",
     });

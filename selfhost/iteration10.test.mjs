@@ -1016,6 +1016,7 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("uses a fragment reset link and 
     expect(await page.getByLabel(/Test recipient/).evaluate(input=>input.required)).toBe(true);
     vi.stubEnv("EMAIL_PROVIDER","");
     await page.goto(origin+"/hosting");
+    await page.getByText("Optional email settings").click();
     await page.getByText("Email is not configured.",{exact:false}).first().waitFor();
     await fits("[data-email-panel]");
     expect(await page.getByRole("button",{name:"Send test email"}).count()).toBe(0);
@@ -1544,12 +1545,18 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("keeps keyboard focus in dialogs
   } finally { await browser.close(); }
 },60000);
 
-if (process.env.CISOKIT_BROWSER_TEST==="on") it("fits workspace navigation destinations on phones and desktops",async()=>{
+if (process.env.CISOKIT_BROWSER_TEST==="on") it.each([320,390,1366])("fits workspace navigation destinations at %i pixels",async(width)=>{
   await serveWorkspace();
   const {chromium}=await import("playwright");
   const browser=await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
   try {
     const page=await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(page.url()+" "+error.message));
+    page.on("console", message => {
+      if (message.type() === "error") errors.push(page.url()+" "+message.text());
+    });
+    await page.setViewportSize({width,height:844});
     page.setDefaultTimeout(8000);
     await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
@@ -1569,25 +1576,67 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("fits workspace navigation desti
     await page.locator('[data-kpi="evidence"] .kpi-link').click();
     await page.waitForURL(url => url.pathname === "/evidence-vault" && url.searchParams.get("status") === "Fresh");
     await page.getByTestId("page-ready").waitFor();
-    for (const width of [390,1366]) {
-      await page.setViewportSize({width,height:844});
-      for (const path of paths) {
-        await page.goto(origin+path);
+    if (width === 320) {
+      for (const [kind,title,fields] of [
+        ["actions","Outstanding",{Status:"Open"}], ["actions","Completed",{Status:"Done"}],
+        ["risks","Due review",{"Review date":"2020-01-01"}], ["risks","Later review",{"Review date":"2099-01-01"}],
+        ["evidence-vault","Needs attachment",{}],
+      ]) await db.put(kind,{title,...fields});
+      for (const [key,expected] of [["actions","Outstanding"],["risks","Due review"]]) {
+        await page.goto(origin+"/overview");
+        await page.locator('[data-kpi="'+key+'"] .kpi-link').click();
         await page.getByTestId("page-ready").waitFor();
-        if (path==="/system") await page.locator('[aria-labelledby="posture-title"] [aria-live]').waitFor();
-        if (path==="/vendors") await page.getByText(/54 questions in all/).waitFor();
-        const layout=await page.evaluate(async()=>{
-          await document.fonts.ready;
-          const fields=[...document.querySelectorAll("input,select,textarea,button")];
-          const unnamed=fields.filter(el=>el.getClientRects().length && !el.labels?.length &&
-            !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby") && !el.title &&
-            !(el.tagName==="BUTTON" && el.textContent.trim()));
-          return {width:document.body.scrollWidth,unnamed:unnamed.map(el=>el.outerHTML.slice(0,100))};
-        });
-        expect(layout.width,path).toBeLessThanOrEqual(width);
-        expect(layout.unnamed,path).toEqual([]);
+        const matches = page.locator("[data-record-list] tbody[data-record]");
+        expect(await matches.count(),key).toBe(1);
+        expect(await matches.innerText()).toContain(expected);
       }
+      await page.goto(origin+"/overview");
+      await page.locator('[data-kpi="coverage"] .kpi-link').click();
+      await page.getByTestId("page-ready").waitFor();
+      expect(await page.getByRole("combobox",{name:"Status",exact:true}).inputValue()).toBe("Met");
+      await page.goto(origin+"/overview");
+      const card = page.locator("[data-framework-link]").first();
+      const library = new URL(await card.getAttribute("href"),origin).searchParams.get("framework");
+      await card.press("Enter");
+      await page.getByTestId("page-ready").waitFor();
+      expect(await page.getByLabel("Crosswalk view").inputValue()).toBe(library);
+      await page.goto(origin+"/overview");
+      await page.locator('a[href*="freshness=Missing"]').first().click();
+      await page.getByTestId("page-ready").waitFor();
+      expect(await page.locator("[data-record-list] tbody[data-record]").innerText()).toContain("Needs attachment");
     }
+    if (width === 390) {
+      await call("frameworks/load",{frameworks:["soc2"]});
+      await page.goto(origin+"/overview");
+      await page.locator('.fw-ready-card[data-framework="soc2"]').press("Enter");
+      const pack = page.locator('[data-framework-view="soc2"]');
+      await pack.locator(".fw-readiness").click();
+      expect(await pack.getByRole("combobox",{name:"Status",exact:true}).inputValue()).toBe("Covered");
+      await pack.locator(".fw-domain").first().click();
+      expect(await pack.getByRole("combobox",{name:"Status",exact:true}).inputValue()).toBe("");
+      expect(await pack.getByRole("combobox",{name:"Domain",exact:true}).inputValue()).toBeTruthy();
+      await page.goto(origin+"/overview");
+      await page.locator('[data-kpi="coverage"] .kpi-link').click();
+      expect(await page.getByRole("combobox",{name:"Requirement status",exact:true}).inputValue()).toBe("Covered");
+    }
+    for (const path of paths) {
+      await page.goto(origin+path);
+      await page.getByTestId("page-ready").waitFor();
+      if (path==="/system") await page.locator('[aria-labelledby="posture-title"] [aria-live]').waitFor();
+      if (path==="/vendors") await page.getByText(/54 questions in all/).waitFor();
+      const layout=await page.evaluate(async()=>{
+        await document.fonts.ready;
+        const fields=[...document.querySelectorAll("input,select,textarea,button")];
+        const unnamed=fields.filter(el=>el.getClientRects().length && !el.labels?.length &&
+          !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby") && !el.title &&
+          !(el.tagName==="BUTTON" && el.textContent.trim()));
+        return {width:document.body.scrollWidth,unnamed:unnamed.map(el=>el.outerHTML.slice(0,100))};
+      });
+      expect(layout.width,path).toBeLessThanOrEqual(width);
+      expect(layout.unnamed,path).toEqual([]);
+      expect(await page.getByText(/Email is not configured|Configure BYO AI/).filter({visible:true}).count(),path).toBe(0);
+    }
+    expect(errors).toEqual([]);
   } finally { await browser.close(); }
 },120000);
 

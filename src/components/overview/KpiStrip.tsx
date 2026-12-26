@@ -83,17 +83,19 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
   }
   if (input.freshness) {
     const fresh = n(input.freshness.Fresh), due = n(input.freshness["Due soon"]), stale = n(input.freshness.Stale);
-    const total = fresh + due + stale;
+    const missing = n(input.freshness.Missing);
+    const total = fresh + due + stale + missing;
     kpis.push({
       id: "evidence", label: "Evidence fresh", value: fresh, unit: "of " + total,
-      detail: total ? stale + " stale, " + due + " due soon" : "No evidence files yet",
-      tone: !total ? "neutral" : stale ? "danger" : due ? "warning" : "success",
+      detail: total ? stale + " stale, " + due + " due soon" + (missing ? ", " + missing + " missing" : "") : "No evidence files yet",
+      tone: !total ? "neutral" : stale || missing ? "danger" : due ? "warning" : "success",
       href: link("evidence-vault", { freshness: "Fresh" }),
       destination: "fresh evidence",
       explanation: {
         counts: "Evidence files uploaded within the review cadence of the controls they support. Files near the end of the cadence are due soon. Files past it are stale.",
         matters: "Stale evidence no longer shows that a control works today, so it stops counting toward readiness.",
         next: [
+          ...(missing ? [{ label: "Add missing attachments", href: link("evidence-vault", { freshness: "Missing" }) }] : []),
           { label: "Refresh stale evidence", href: link("evidence-vault", { freshness: "Stale" }) },
           { label: "Plan uploads that are due soon", href: link("evidence-vault", { freshness: "Due soon" }) },
         ],

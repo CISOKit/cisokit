@@ -112,12 +112,41 @@ describe("Evidence Vault", () => {
     expect((await call("data/"+vault+"?archived=1")).map(r=>r.id)).toEqual([id]);
     expect(await call("data/evidence-mapping")).toEqual([]);
     expect((await call("data/evidence-mapping?archived=1")).map(r=>r.id)).toEqual(links.map(r=>r.id));
-    expect(await db.list("events")).toContainEqual(expect.objectContaining({action:"archive",record:id}));
+    const events = await db.list("events");
+    expect(events).toContainEqual(expect.objectContaining({action:"archive",record:id,actor:testAddress("editor")}));
+    expect(events.filter(e=>e.action==="archive-skipped" && e.reason==="locked").map(e=>e.record)).toEqual(ids.slice(1));
     expect((await bulk({action:"unarchive",ids:[id]})).results[0].status).toBe("saved");
     expect(await call("data/"+vault+"?archived=1")).toEqual([]);
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({action:"unarchive",record:id,actor:testAddress("editor")}));
     expect(await call("data/evidence-versions")).toEqual(versions);
     expect(await db.list("evidence-mapping")).toEqual(links);
     expect(await db.list("history")).toContainEqual(expect.objectContaining({previous:before[0]}));
+  });
+  it("preserves prior tests but rejects archived evidence on new manual and assigned tests",async()=>{
+    const id = await control(), evidenceId = await save(vault,{title:"Report",file});
+    const path = "controls/"+id+"/", body = {result:"Passed",note:"Verified",evidenceId};
+    await call(path+"test",{body});
+    const before = await db.list("control-tests");
+    expect(before[0].evidenceId).toBe(evidenceId);
+    expect((await bulk({action:"archive",ids:[evidenceId]})).results[0].status).toBe("saved");
+    await call(path+"test",{body,status:400});
+    const run = {owner:"Owner",dueDate:"2030-01-01",status:"Scheduled",evidenceId};
+    await call(path+"runs",{body:run,status:400});
+    expect(await db.list("control-tests")).toEqual(before);
+    await bulk({action:"unarchive",ids:[evidenceId]});
+    await call(path+"runs",{body:run});
+  });
+  it("rejects stale selections and never archives a replacement through its prior ID",async()=>{
+    const id = await save(vault,{title:"Old",file});
+    const before = await db.lockRecord(vault,id);
+    const expected = {[id]:{updated:before.updated,revision:"obsolete"}};
+    expect((await bulk({action:"archive",ids:[id],expected})).results[0].status).toBe("changed");
+    const next = await save(vault,{title:"Current",file});
+    await db.put(vault,{...before,supersededBy:next},id);
+    expect((await bulk({action:"archive",ids:[id]})).results[0].status).toBe("locked");
+    await call("evidence/zip",{body:{ids:[next,id]},status:404});
+    expect(await call("data/"+vault+"?archived=1")).toEqual([]);
+    expect((await call("data/"+vault)).map(row=>row.id)).toEqual([next]);
   });
   it("rejects outside downloads, unauthorized moves and IDs outside the tenant vault", async () => {
     const id = await save(vault,{title:"Report",file});
@@ -129,6 +158,8 @@ describe("Evidence Vault", () => {
     const foreign = randomUUID();
     objects.set(foreign,seal(key,[randomUUID(),"objects",foreign,1],Buffer.from("private")));
     await call("evidence/zip",{body:{ids:[id,foreign]},status:404});
+    const wrongTenant = await db.put(vault,{title:"Wrong scope",object:foreign});
+    expect(await call("evidence/zip",{body:{ids:[id,wrongTenant]},status:500})).toEqual({error:"Request failed"});
     expect((await bulk({action:"archive",ids:[foreign]})).results[0].status).toBe("missing");
     expect(await db.list("events")).not.toContainEqual(expect.objectContaining({action:"download-zip"}));
   });
@@ -139,7 +170,26 @@ describe("Evidence Vault", () => {
     const response = await fetch(base+"evidence/zip",{method:"POST",headers:{origin,cookie:as("viewer"),"content-type":"application/json"},
       body:JSON.stringify({ids:[ids[0],ids[0],ids[1]]})});
     expect(response.status).toBe(200);
-    const zip = readZip(Buffer.from(await response.arrayBuffer()));
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("content-type")).toMatch(/^application\/zip/);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const zip = readZip(bytes);
+    // Local headers alone do not prove that a ZIP reader can locate all entries.
+    const end = bytes.length - 22;
+    expect(bytes.readUInt32LE(end)).toBe(0x06054b50);
+    expect(bytes.readUInt16LE(end+10)).toBe(3);
+    let offset = bytes.readUInt32LE(end+16);
+    expect(offset + bytes.readUInt32LE(end+12)).toBe(end);
+    for (const name of Object.keys(zip)) {
+      expect(bytes.readUInt32LE(offset)).toBe(0x02014b50);
+      const local = bytes.readUInt32LE(offset+42);
+      expect(bytes.readUInt32LE(local)).toBe(0x04034b50);
+      const length = bytes.readUInt16LE(offset+28);
+      expect(bytes.subarray(offset+46,offset+46+length).toString()).toBe(name);
+      expect(bytes.subarray(local+30,local+30+length).toString()).toBe(name);
+      offset += 46 + length + bytes.readUInt16LE(offset+30) + bytes.readUInt16LE(offset+32);
+    }
+    expect(offset).toBe(end);
     const manifest = JSON.parse(zip["manifest.json"]);
     expect(manifest.map(f=>f.id)).toEqual(ids.slice(0,2));
     expect(Object.keys(zip)).toHaveLength(3);
@@ -152,6 +202,15 @@ describe("Evidence Vault", () => {
     bucket(vault).get(ids[0]).digest = "wrong";
     await call("evidence/zip",{body:{ids},status:409});
     await call("evidence/zip",{body:{ids:Array(501).fill(ids[0])},status:413});
+  });
+  it("keeps long names safe when truncation lands on a period",async()=>{
+    const id = await save(vault,{title:"Long name",file});
+    bucket(vault).get(id).filename = "a".repeat(91)+".extra-long-suffix.txt";
+    const response = await fetch(base+"evidence/zip",{method:"POST",headers:{origin,cookie:as("admin"),"content-type":"application/json"},
+      body:JSON.stringify({ids:[id]})});
+    expect(response.status).toBe(200);
+    const zip = readZip(Buffer.from(await response.arrayBuffer()));
+    expect(Object.keys(zip)).toEqual(["001-"+"a".repeat(91)+".txt","manifest.json"]);
   });
   it("bounds ZIP bytes even with a small selection and refuses empty downloads", async () => {
     const empty = await db.put(vault,{title:"Description"});

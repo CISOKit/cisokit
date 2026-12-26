@@ -1960,10 +1960,10 @@ html body {
 .review main :is([data-record-list], .fw-table-wrap, [id="coverage-table"], .ov-widget) {
   scroll-margin-top: calc(var(--shell-topbar) + 1rem);
 }
-:is(.review, .auditor-layout) :is(.status-chip, code, strong)[tabindex="0"][title] {
+:is(.review, .auditor-layout) :is([role="note"], code, strong)[tabindex="0"][title] {
   cursor: help;
 }
-:is(.review, .auditor-layout) :is(.status-chip, code, strong)[tabindex="0"][title]:focus-visible::after {
+:is(.review, .auditor-layout) :is([role="note"], code, strong)[tabindex="0"][title]:focus-visible::after {
   content: attr(title);
   position: fixed;
   inset: auto 1rem 1rem auto;

@@ -255,7 +255,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       columns={[
         { label: "Linked control", render: row => controlsOf(row).length ? <div className="flex flex-wrap gap-1">{[...new Set(controlsOf(row))].map(id => <ControlChip key={id} control={byId.get(id)}/>)}</div> : <ControlChip/> },
         { label: "Form", className: "whitespace-nowrap", render: row => <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : row.object ? <><FileLock2 size={14} aria-hidden="true"/><span title="Encrypted file with a fingerprint to check for changes">Sealed file</span></> : "Description only"}
+          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : row.object ? <><FileLock2 size={14} aria-hidden="true"/><span tabIndex={0} role="note" aria-label="Sealed file. Encrypted with a SHA-256 fingerprint to check for changes." title="Encrypted with a SHA-256 fingerprint to check for changes.">Sealed file</span></> : "Description only"}
         </span> },
       ]}
       empty={archived ? <EmptyState message="No archived evidence."/> : <EmptyState icon={UploadCloud} message={writable ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}

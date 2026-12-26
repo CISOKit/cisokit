@@ -359,7 +359,7 @@ export function CrosswalkMatrix({ rows, frameworks = CORE_FRAMEWORKS, crosswalkL
                           Not started
                         </span>
                       ) : (
-                        <StatusPill status={row.status} />
+                        <StatusPill inline status={row.status} />
                       )}
                       <span className="font-mono text-xs tabular-nums text-muted-foreground">{ref}</span>
                     </>

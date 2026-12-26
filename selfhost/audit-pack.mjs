@@ -15,7 +15,7 @@ export function safeName(value) {
   if (s.length > 100) {
     const dot = s.lastIndexOf(".");
     const ext = dot > 0 && s.length - dot <= 20 ? s.slice(dot) : "";
-    s = s.slice(0, 100 - ext.length) + ext;
+    s = s.slice(0, 100 - ext.length).replace(/\.+$/, "") + ext;
   }
   return s || "unnamed";
 }

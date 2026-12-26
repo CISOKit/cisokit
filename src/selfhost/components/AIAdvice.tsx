@@ -17,7 +17,7 @@ export function AIAdvice({settings, controls}: {settings?:boolean; controls?:Rec
   }, []);
   if (unavailable) return <p role="status">Could not check AI availability. Reload to retry.</p>;
   if (settings || !enabled) return settings && enabled === false
-    ? <p className="text-sm text-muted-foreground">Configure BYO AI in .env</p> : null;
+    ? <details><summary>Optional AI settings</summary><p>Configure BYO AI in .env</p></details> : null;
 
   async function request() {
     if (busy || !value.trim()) return;

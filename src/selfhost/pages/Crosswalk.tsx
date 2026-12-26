@@ -28,13 +28,22 @@ const PILL: Record<StatusWord, string> = {
   "Not started": "bg-muted text-muted-foreground border-border",
 };
 
-export function StatusPill({ status, className = "", notStarted = false }: { status: CrosswalkStatus | StatusWord; className?: string; notStarted?: boolean }) {
+export function StatusPill({ status, className = "", notStarted = false, inline = false }: { inline?: boolean; status: CrosswalkStatus | StatusWord; className?: string; notStarted?: boolean }) {
   // Before any control is linked, a gap is "not started" rather than failing (same vocabulary as the Overview matrix).
   const word = notStarted && status === "Gap" ? "Not started" : status === "Covered" ? "Met" : (status as StatusWord);
+  const hint = {
+    Met: "A linked control passed with fresh evidence.",
+    Partial: "Check the linked tests and evidence.",
+    Gap: "Check for missing controls, failed tests or expired exceptions.",
+    "Not started": "No control is mapped yet.",
+  }[word];
   return (
     <span
       data-status={word}
-      title={word === "Met" ? "A linked control passed with fresh evidence." : word === "Partial" ? "Check the linked tests and evidence." : "No control is mapped yet."}
+      title={inline ? undefined : hint}
+      role={inline ? undefined : "note"}
+      aria-label={inline ? undefined : word + ". " + hint}
+      tabIndex={inline ? undefined : 0}
       className={
         "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold whitespace-nowrap " +
         PILL[word] +
@@ -143,8 +152,9 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
       window.removeEventListener("hashchange", sync);
     };
   }, []);
-  function change(key: keyof typeof view, value: string) {
+  function change(key: keyof typeof view, value: string, resetSearch = false) {
     const url = new URL(window.location.href);
+    if (resetSearch) url.searchParams.delete("q");
     if (key === "framework") {
       const hash = new URLSearchParams(url.hash.slice(1));
       if (hash.has("framework")) {
@@ -182,7 +192,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
       ...records.map(r => Object.values(r)), ["DISCLAIMER", READINESS_DISCLAIMER, "", "", ""]]), "crosswalk.csv");
   }
   return (
-    <Surface className="grid gap-3" data-crosswalk="">
+    <Surface id="baseline" className="grid gap-3" data-crosswalk="">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid max-w-3xl gap-1">
           <h2 className="!m-0">{frameworkNames ? "CISOKit baseline" : "Map once, satisfy many"}</h2>
@@ -195,8 +205,8 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
           {(["Covered", "Partial", "Gap"] as const).map((status) => (
             <button key={status} type="button" className="metric-count inline-flex items-center gap-1.5"
               title={"Show " + status.toLowerCase() + " requirements"}
-              onClick={() => change("status", notStarted && status === "Gap" ? "Not started" : statusWord(status))}>
-              <StatusPill status={status} notStarted={notStarted} />
+              onClick={() => change("status", notStarted && status === "Gap" ? "Not started" : statusWord(status), true)}>
+              <StatusPill inline status={status} notStarted={notStarted} />
               <span className="font-semibold tabular-nums">{source.filter((row) => row.status === status).length}</span>
             </button>
           ))}

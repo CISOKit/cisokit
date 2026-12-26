@@ -224,7 +224,12 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
           const t = domainTotals(d.name);
           return (
             <button key={d.name} type="button" className="fw-domain" title={"Filter requirements by " + d.name} aria-pressed={domain === d.name}
-              onClick={() => setDomain(domain === d.name ? "" : d.name)}>
+              onClick={() => {
+                setDomain(domain === d.name ? "" : d.name);
+                setStatus("");
+                setQuery("");
+                document.getElementById("pack-results")?.focus();
+              }}>
               <span className="fw-domain-name">{d.name}</span>
               <span className="text-xs text-muted-foreground tabular-nums">{t.met} of {t.total} met</span>
               <ReadinessBar value={percent(t.met, t.total)} label={d.name} />

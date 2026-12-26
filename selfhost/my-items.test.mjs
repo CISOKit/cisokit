@@ -22,6 +22,13 @@ it("falls back to the team without a match", () => {
   expect(itemScope(rows).items).toBe(rows);
 });
 
+it("shows a single action without empty scope or digest controls for an empty team",()=>{
+  const html = renderToStaticMarkup(createElement(MyItems,{lists:{},today:"2026-01-01"}));
+  expect(html).toContain("Open Controls");
+  expect(html).not.toContain("Assignment scope");
+  expect(html).not.toContain("data-owner-digest");
+});
+
 it("renders the active scope, team counts and unmatched explanation", () => {
   const lists = {actions:rows.map((row,i) => ({...row, id:String(i), title:"Task " + i, Status:"Open"}))};
   const render = email => renderToStaticMarkup(createElement(MyItems, {email, lists, people:args[2], today:"2026-01-01"}));

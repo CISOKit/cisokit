@@ -103,6 +103,11 @@ export function timelineWindow(query, now = Date.now()) {
   return { from, to, start: Date.parse(from), end: Date.parse(to) + DAY };
 }
 
+async function currentEvidence(store, id) {
+  const file = await store.lockRecord("evidence-vault", id);
+  return file && !file.archivedAt && !file.supersededBy;
+}
+
 export function mountInteractivity(app, { db, actorOf }) {
   const staffOnly = (req, res, next) => (can(req.user.role, "staff") ? next() : res.sendStatus(403));
   const writer = kind => (req, res, next) => (can(req.user.role, "write", kind) ? next() : res.sendStatus(403));
@@ -177,7 +182,7 @@ export function mountInteractivity(app, { db, actorOf }) {
       if (!control) return null;
       const previous = id && await store.lockRecord("control-tests", id);
       if (id && (previous?.source !== "assigned" || previous.control !== control.id)) return null;
-      if (evidenceId && !await store.lockRecord("evidence-vault", evidenceId)) return null;
+      if (evidenceId && !await currentEvidence(store, evidenceId)) return null;
       const recordedAt = stamp();
       if (previous) await store.put("history", {kind:"control-tests", previous});
       const record = await store.put("control-tests", {
@@ -198,13 +203,14 @@ export function mountInteractivity(app, { db, actorOf }) {
     const { result, note, evidenceId } = req.body ?? {};
     if (!["Passed", "Failed"].includes(result) || !text(note, 2000) || !note.trim()) return res.sendStatus(400);
     if (evidenceId !== undefined && evidenceId !== null && evidenceId !== "" &&
-        (typeof evidenceId !== "string" || !(await db.list("evidence-vault")).some(e => e.id === evidenceId)))
+        (typeof evidenceId !== "string" || !uuid.test(evidenceId)))
       return res.sendStatus(400);
     const actor = actorOf(req.user);
     const at = stamp();
     const outcome = await db.transaction(async store => {
       const control = await store.lockRecord("controls", req.params.id);
       if (!control) return null;
+      if (evidenceId && !await currentEvidence(store, evidenceId)) return false;
       const test = await store.put("control-tests", {
         title: control.title + " manual test", control: control.id, result, note: note.trim(),
         ...(evidenceId ? { evidenceId } : {}), source: "manual", recordedBy: actor, recordedAt: at, at,
@@ -216,6 +222,7 @@ export function mountInteractivity(app, { db, actorOf }) {
         test, result, actor, reviewer: actor, at });
       return { id: test, at };
     });
+    if (outcome === false) return res.sendStatus(400);
     if (!outcome) return res.sendStatus(404);
     res.json(outcome);
   });

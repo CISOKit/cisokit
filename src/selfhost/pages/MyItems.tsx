@@ -45,17 +45,19 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
   const all = openItems(lists, today, href);
   const {scope, mine, items} = itemScope(all, email, people,
     typeof location === "undefined" ? "" : location.search, !!loadViews("my-items").length, choice);
+  if (!all.length) return <Surface as="section" aria-label="Open items" data-my-items={0}>
+    <EmptyState icon={Inbox} title="All clear" message="No open work for the team. Failed tests, stale evidence and due reviews will appear here."
+      action="Open Controls" onAction={() => location.assign(href?.("controls") ?? "/controls")}/>
+  </Surface>;
   const counts = TYPES.map(type => [type, items.filter(item => item.type === type).length] as const).filter(([, n]) => n > 0);
   const urgent = items.filter(item => ["Overdue", "Failed test", "Review overdue", "Acceptance expired"].includes(item.reason)).length;
   return (
-    <div className="grid gap-4" data-my-items={items.length}>
-      <Surface as="section" aria-labelledby="my-items-title" className="grid gap-3">
+    <div className="grid min-w-0 grid-cols-1 gap-4" data-my-items={items.length}>
+      <Surface as="section" aria-labelledby="my-items-title" className="grid min-w-0 grid-cols-1 gap-3">
         <div className="grid gap-1">
           <h2 id="my-items-title" className="!m-0">Open work</h2>
           <p className="!m-0 text-sm text-muted-foreground">
-            {items.length
-              ? items.length + (items.length === 1 ? " open item" : " open items") + (urgent ? ", " + urgent + " urgent." : ".")
-              : "Nothing is waiting. Failed tests, stale evidence, due reviews and open actions appear here."}
+            {items.length + (items.length === 1 ? " open item" : " open items") + (urgent ? ", " + urgent + " urgent." : ".")}
           </p>
         </div>
         <div role="group" aria-label="Assignment scope" className="flex flex-wrap gap-2">
@@ -64,7 +66,7 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
           <button className={scope === "team" ? "btn-primary" : "btn-secondary"}
             aria-pressed={scope === "team"} onClick={() => setChoice("team")}>All team items ({all.length})</button>
         </div>
-        {!!all.length && !mine.length && <p className="text-sm text-muted-foreground">
+        {!mine.length && <p className="text-sm text-muted-foreground">
           No open assignments matched your account. Showing team items.
         </p>}
         {counts.length > 0 && (
@@ -77,12 +79,11 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
           </ul>
         )}
       </Surface>
-      <Surface as="section" aria-label="Open items" className="grid gap-3">
+      <Surface as="section" aria-label="Open items" className="grid min-w-0 grid-cols-1 gap-3">
         <RecordTable<OpenItem> rows={items} label="Item" urlKey="my-items" exportName="my-open-items" savedViews
           status={item => item.reason}
           columns={[{ label: "Type", render: item => item.type, sortValue: item => item.type, filter: item => item.type }]}
           searchText={item => [item.type, item.reason, item.detail].join(" ")}
-          empty={<EmptyState icon={Inbox} title="All clear" message="Review the latest test results in Controls." action="Open Controls" onAction={() => location.assign("/controls")}/>}
           renderTitle={item => (
             <div className="grid gap-0.5" data-open-item={item.type}>
               <a href={item.href} title={item.type === "Control" ? "Open playbook" : "Open record"} className="font-semibold">{item.title}</a>

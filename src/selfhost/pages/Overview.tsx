@@ -141,6 +141,12 @@ export function Overview(props: OverviewProps) {
       ...row, "Test result":controlStatus(row, byControl.get(row.id)),
     }))};
   }, [props.lists]);
+  // Coverage treats missing attachments as stale. Use the vault labels for drilldowns.
+  const freshness = lists["evidence-vault"]?.reduce<Record<string, number>>((counts, file) => {
+    const label = file.freshness || "Missing";
+    counts[label] = (counts[label] ?? 0) + 1;
+    return counts;
+  }, {Fresh:0, "Due soon":0, Stale:0}) ?? summary?.freshness;
   type Program = {digestEnabled:boolean; sections: ExecutiveSummarySection[]; items: {id:string; kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
   const [program, setProgram] = useState<Program | null>();
   const emailEnabled = useContext(EmailEnabled);
@@ -193,6 +199,10 @@ export function Overview(props: OverviewProps) {
       return deepLink(href(key), {"f.Work":"Open", due:params.due}, hash);
     if (key === "control-crosswalk" && props.loadedFrameworks && params.status)
       return deepLink(href(key), {coverage:params.status}, hash);
+    if (key === "control-crosswalk" && params.status)
+      return deepLink(href(key), params, "baseline");
+    if (key === "controls" && params.result === "Failed" && lists.controls?.some(row => row["Test result"] === "Error"))
+      return deepLink(href(key), {"f.Outcome":"Failed or in error"}, hash);
     return deepLink(href(key), params, hash);
   };
   const crosswalk = href("control-crosswalk");
@@ -203,14 +213,14 @@ export function Overview(props: OverviewProps) {
     Gap: sum.Gap + f.totals.Gap,
   }), { Covered: 0, Partial: 0, Gap: 0 }) ?? summary?.totals;
   const kpis = overviewKpis({
-    controls: lists.controls, freshness: summary?.freshness, totals,
+    controls: lists.controls, freshness, totals,
     actions: lists.actions, risks: lists.risks, today,
   }, link);
   const fixes = fixFirstItems({
     controls: lists.controls, evidence: lists["evidence-vault"], actions: lists.actions, risks: lists.risks, today,
   }, link);
   const attentionInput: NeedsAttentionInput = {
-    freshness: summary?.freshness, checks, controls: lists.controls, risks: lists.risks,
+    freshness, checks, controls: lists.controls, risks: lists.risks,
     auditorRequests: lists.auditor, trustRequests: lists["trust-requests"],
     hrefs: {
       evidence: href("evidence-vault"), controls: href("controls"), risks: href("risks"),
@@ -237,7 +247,7 @@ export function Overview(props: OverviewProps) {
   const results = lists.controls ? controlResults(lists.controls) : null;
   const visitCounts: VisitCounts = {
     ...(results ? { passing: results.passed, failed: results.failed } : {}),
-    ...(summary ? { stale: summary.freshness.Stale ?? 0, covered: totals?.Covered ?? 0 } : {}),
+    ...(summary ? { stale: freshness?.Stale ?? 0, covered: totals?.Covered ?? 0 } : {}),
     ...(lists.actions ? { openActions: openActions(lists.actions, today).open } : {}),
     attention: attention.length,
   };
@@ -267,8 +277,8 @@ export function Overview(props: OverviewProps) {
       ? <LoadedFrameworkReadiness canLoad={admin && !sample} enabled={staff || sample} crosswalk={crosswalk} />
       : summary && (
       <FrameworkReadiness rows={summary.rows} crosswalkLink={crosswalk} previous={trend?.values} since={trend?.at}
-        hrefFor={(s) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title })}
-        statusHref={(s, value) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title, status: value })} />
+        hrefFor={(s) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title }, "baseline")}
+        statusHref={(s, value) => deepLink(crosswalk, { framework: s.libraries[0] ?? s.title, status: value }, "baseline")} />
     ),
     "fix-first": () => (sample || staff) && lists.controls && (
       <FixFirstList items={fixes} moreHref={link("controls")} />
@@ -287,9 +297,9 @@ export function Overview(props: OverviewProps) {
         <p className="muted !m-0">Confirm your backup schedule separately in the <a href="/help/backup">recovery guide</a>.</p>
       </div>
     ),
-    freshness: () => summary && (
-      <ReadinessChart title="Evidence freshness" counts={summary.freshness} href={href("evidence-vault")} action="Open Evidence Vault"
-        hrefFor={(name) => link("evidence-vault", { freshness: name })} noun={["file", "files"]} />
+    freshness: () => freshness && (
+      <ReadinessChart title="Evidence freshness" counts={freshness} href={href("evidence-vault")} action="Open Evidence Vault"
+        hrefFor={(name) => link("evidence-vault", { freshness: name })} noun={["record", "records"]} />
     ),
     coverage: () => totals && (
       <ReadinessChart title="Requirement coverage" counts={totals} href={crosswalk} action="Open Crosswalk"

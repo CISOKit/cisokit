@@ -1273,7 +1273,9 @@ export function App() {
       <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
         urlKey={route} exportName={exportNames[route]} savedViews
         selectable={bulk.length > 0} bulkActions={bulk}
-        filters={route === "risks" ? [{label:"Review", plural:"review dates", values:r =>
+        filters={route === "controls" && (rows.some(row => statusFor(row) === "Error") || new URLSearchParams(location.search).has("f.Outcome"))
+          ? [{label:"Outcome", plural:"outcomes", values:r => [["Failed","Error"].includes(statusFor(r)) ? "Failed or in error" : "Other"]}]
+          : route === "risks" ? [{label:"Review", plural:"review dates", values:r =>
           risksToReview([r], today).length ? ["due"] :
           r.acceptance === "Approved" && Date.parse(r["Review date"]) <= Date.now() + 30 * 86400000 ? ["expiring"] : ["current"]}] : route === "actions" ?
           [{label:"Work",plural:"work states",values:r => [openActions([r],today).open ? "Open" : "Closed"]}] : []}
@@ -1560,7 +1562,10 @@ export function App() {
                   <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
                 </>}
                 {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
-                {admin && !sample && route === "hosting" && <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>}
+                {admin && !sample && route === "hosting" && <details open={!!config?.emailConfigured}>
+                  <summary>Optional email settings</summary>
+                  <EmailPanel operatorMailbox={!!config?.operatorMailbox}/>
+                </details>}
                 {route === "setup" && (
                   <OnboardingStepper className="setup-stepper" finishLabel="Check and finish" onFinish={finishSetup}
                     next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}
@@ -1744,7 +1749,7 @@ export function App() {
                   </Surface>
                 )}
                 {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
-                {route === "overview" && !sample && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
+                {route === "overview" && !sample && admin && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
                 {route === "overview" && sample && !activePacks && (
                   <p role="status">{frameworkError ? "Sample framework data could not be loaded. Reload to retry." : "Loading sample frameworks..."}</p>
                 )}
@@ -1806,7 +1811,7 @@ export function App() {
                 )}
                 {route === "control-crosswalk" && writable && !sample && <Libraries admin={admin} state={frameworkData}/>}
                 {route === "control-crosswalk" && <FrameworkCrosswalk canLoad={admin && !sample} enabled={frameworkEnabled} />}
-                {route === "control-crosswalk" && <CoverageTable frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rows={summary?.rows || []}>
+                {route === "control-crosswalk" && <CoverageTable frameworkNames={sample || activePacks ? frameworkNames : undefined} rows={summary?.rows || []}>
                   <section aria-labelledby="control-links-title" className="grid gap-3 border-t border-border pt-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="grid gap-0.5">
