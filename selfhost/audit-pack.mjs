@@ -3,6 +3,7 @@
  * Only approved or accepted items qualify for the evidence directory.
  * Receipts travel separately and checksums alone cannot establish authorship.
  */
+import { formulaPrefix } from "./inventory-import.mjs";
 import { createHash } from "node:crypto";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -42,7 +43,7 @@ export function readZip(zip) {
 }
 const reasonText = {receipt:"Mapping receipt, listed under receipts/", superseded:"Replaced by a newer version before packaging", unverified:"File could not be verified against its recorded SHA-256"};
 const escape = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
-const csv = s => { s = String(s ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replaceAll('"','""') + '"'; };
+const csv = s => { s = String(s ?? ""); if (formulaPrefix(s)) s = "'" + s; return '"' + s.replaceAll('"','""') + '"'; };
 const sh = `#!/usr/bin/env sh
 set -eu
 cd "$(dirname "$0")"

@@ -1,4 +1,7 @@
-/** Route authorization and regression tests for staff mutations. */
+/**
+ * Exercise Express authorization and workflow transitions.
+ * Fixtures replace persistence, identity resolution and object storage.
+ */
 import { beforeAll, beforeEach, afterAll, it, expect, describe, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -428,16 +431,30 @@ describe("program reviews", () => {
     await db.remember("session",sid.auditor,{invite});
     const cookie = as("auditor");
     const request = {"Auditor email":email,Audit:audit,Status:"Responded"};
-    const assigned = await db.put("auditor",request);
-    const other = await db.put("auditor",{...request,Audit:randomUUID()});
-    expect((await call("data/auditor",{cookie})).map(r => r.id)).toEqual([assigned]);
+    const assigned = await db.put("auditor",{...request,title:"Assigned",comments:[
+      {message:"Shared",action:"comment"}, {message:"Private",private:true}, {message:"Private",isInternal:true},
+      {message:"Private",visibility:"internal"}, {message:"Private",action:"note"}, null,
+    ]});
+    const sibling = await db.put("audits",{"Auditor email":email,title:"Private","Period end":"2031-12-31"});
+    const other = await db.put("auditor",{...request,title:"Private",Audit:sibling,objectId:"private"});
+    await db.put("audit-samples",{audit:sibling,seed:"Private"});
+    const visible = await call("data/auditor",{cookie});
+    expect(visible.map(r => r.id)).toEqual([assigned]);
+    expect(visible[0].comments).toEqual([{message:"Shared",action:"comment"}]);
+    expect(JSON.stringify(await call("engagements",{cookie}))).not.toMatch(/Private|2031/);
+    expect(await call("search",{cookie,body:{query:"Private"}})).toEqual([]);
+    await call("auditor/"+other+"/file",{cookie,status:404});
+    for (const path of ["pack/"+audit,"pack/"+audit+"/zip","data/audit-samples","data/controls"])
+      await call(path,{cookie,status:403});
+    for (const path of ["auditor/"+assigned+"/unlock","auditor/"+assigned+"/respond","data/auditor"])
+      await call(path,{cookie,body:{},status:403});
     for (const operation of ["comment","return","accept"])
       await call("auditor/"+other+"/"+operation,{cookie,body:{message:"Hi",reason:"No"},status:404});
   });
 
   it("excludes free-form responses and discussion from the shareable audit ZIP",async()=>{
     const Audit = await db.put("audits",{title:"Review"});
-    await db.put("auditor",{Audit,title:"Request",Status:"Accepted",Response:"Private answer",comments:[{message:"Private thread"}]});
+    await db.put("auditor",{Audit,title:"Request",Status:"Accepted",Response:"Private answer",internalNotes:"Private note",comments:[{message:"Private thread"}]});
     const response = await fetch(base+"pack/"+Audit+"/zip",{headers:{cookie:as("admin")}});
     expect(response.status).toBe(200);
     const {readZip} = await import("./audit-pack.mjs");
@@ -445,6 +462,7 @@ describe("program reviews", () => {
     expect(manifest.requests).toMatchObject([{title:"Request"}]);
     expect(manifest.requests[0]).not.toHaveProperty("Response");
     expect(manifest.requests[0]).not.toHaveProperty("comments");
+    expect(JSON.stringify(manifest)).not.toContain("Private");
   });
 
   it("scopes comments, returns with a reason, resubmits and accepts pinned evidence",async()=>{
@@ -517,8 +535,25 @@ it("does not accept mapping receipts or allow the uploader to accept evidence",a
   const request = {Audit,Status:"Responded",evidenceId,objectId:"file","Auditor email":testAddress("auditor")};
   const id = await db.put("auditor",request);
   await call("auditor/"+id+"/accept",{body:{reason:"Self approval"},status:403});
-  const receipt = await db.put("auditor",{...request,mode:"requests",form:"receipt"});
-  await call("auditor/"+receipt+"/accept",{cookie:as("auditor"),body:{},status:409});
+  for (const fields of [{mode:"requests",form:"receipt"},{mode:"receipt"},{form:"receipt"}]) {
+    const receipt = await db.put("auditor",{...request,...fields});
+    await call("auditor/"+receipt+"/accept",{cookie:as("auditor"),body:{},status:409});
+  }
+  const visible = await call("data/auditor",{cookie:as("auditor")});
+  expect(visible.filter(row => row.canAccept).map(row => row.id)).toEqual([id]);
+});
+
+it("projects only the sampled version for the matching audit and digest", async()=>{
+  const email = testAddress("auditor"), cookie = as("auditor");
+  const Audit = await db.put("audits",{"Auditor email":email});
+  const request = {Audit,"Auditor email":email,evidenceId:"file",evidenceDigest:"pinned",objectId:"bytes"};
+  for (const [audit,sha256,version] of [[Audit,"pinned",1],[Audit,"newer",2],[randomUUID(),"pinned",3]]) {
+    const sample = await db.put("audit-samples",{audit,selectedVersions:[{id:"file",sha256,version,uploadedAt:"date"+version}]});
+    await db.put("auditor",{...request,sample});
+  }
+  const visible = await call("data/auditor",{cookie});
+  expect(visible.map(r => r.version)).toEqual([1,undefined,undefined]);
+  expect(visible.map(r => r.uploadedAt)).toEqual(["date1",undefined,undefined]);
 });
 
 it("keeps same-day campaigns distinct and refuses signatures on undecided accounts",async()=>{

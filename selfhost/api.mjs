@@ -89,7 +89,7 @@ import {
   publicTrust, publicAreas, publishedCounts, monitoringStatus, approvalState,
   trustRequest, eligibleStatement,
   decideTrustRequest,
-  visibleRows, assignedRequest, assignedAudit,
+  visibleRows, assignedRequest, assignedAudit, auditorContext,
   campaignEntries,
   revocationAction,
 } from "./workflows.mjs";
@@ -650,16 +650,24 @@ export async function createApi(mailDeps = {}) {
     if (kind === "audit-samples") return closed(row.audit) || requests.some(r => r.sample === row.id && accepted(r));
     return requests.some(r => r.evidenceId === row.id && (accepted(r) || closed(r.Audit)));
   }
+  const isReceipt = row => ["requests","receipt"].includes(String(row.mode).trim().toLowerCase()) ||
+    String(row.form).trim().toLowerCase() === "receipt";
+  const reviewable = (row, file) => row.Status === "Responded" && !isReceipt(row) &&
+    !!row.objectId && file?.object === row.objectId;
+  const independent = (file, user) => !!file.uploadedBy && file.uploadedBy.toLowerCase() !== actorOf(user).toLowerCase();
+
   app.get("/api/engagements", async (req,res) => {
     if (!can(req.user.role, "read", "auditor")) return res.sendStatus(403);
     const audits = await db.list("audits");
-    // Check both assignment and invite scope before projecting titles or sample metadata.
     const visible = audits.filter(a => staff(req.user.role) ||
       assignedAudit(req.user, a));
     const selected = req.query.engagement;
     if (selected !== undefined && !visible.some(a => a.id === selected)) return res.sendStatus(404);
     const samples = await db.list("audit-samples");
+    const context = req.user.role === "auditor" && visible.length
+      ? await Promise.all([db.list("controls"), db.list("control-crosswalk"), db.list("framework-requirements")]) : null;
     res.json(visible.filter(a => selected === undefined || a.id === selected).map(a => ({id:a.id, title:a.title, closed:!!a.closedAt,
+      ...(context && auditorContext(a, ...context)),
       "Period start":a["Period start"], "Period end":a["Period end"],
       samples:samples.filter(s => s.audit === a.id).map(({id, mode, seed, size, population, populationSha256}) =>
         ({id, mode, seed, size, population, populationSha256}))})));
@@ -712,11 +720,24 @@ export async function createApi(mailDeps = {}) {
       }));
     }
     if (kind === "auditor" && rows.length) {
-      // Requests carry the review period of their audit so the portal can show real dates.
       const periods = new Map((await db.list("audits")).map(a => [a.id, a]));
       const owned = new Set(req.user.role === "viewer" && req.user.email
         ? (await db.list("controls")).filter(c => c.Owner?.trim().toLowerCase() === req.user.email.toLowerCase()).map(c => c.id) : []);
-      if (own) rows = rows.filter(row => assignedAudit(req.user, periods.get(row.Audit)));
+      if (own) {
+        rows = rows.filter(row => assignedRequest(req.user,row) && assignedAudit(req.user, periods.get(row.Audit)));
+        const files = new Map(rows.some(r => r.Status === "Responded" && r.objectId)
+          ? (await db.list("evidence-vault")).map(file => [file.id,file]) : []);
+        const draws = new Map(rows.some(r => r.sample)
+          ? (await db.list("audit-samples")).map(draw => [draw.id,draw]) : []);
+        rows = rows.map(row => {
+          const file = files.get(row.evidenceId);
+          const draw = draws.get(row.sample);
+          const pinned = draw && draw.audit === row.Audit && row.evidenceDigest &&
+            draw.selectedVersions?.find(v => v.id === row.evidenceId && v.sha256 === row.evidenceDigest);
+          return {...row, version:pinned?.version, uploadedAt:pinned?.uploadedAt,
+            canAccept:!periods.get(row.Audit).closedAt && reviewable(row,file) && independent(file,req.user)};
+        });
+      }
       return res.json(visibleRows(req.user, kind, rows).map(row => {
         const audit = periods.get(row.Audit);
         return audit ? { ...row, auditClosed:!!audit.closedAt, ownerCanSubmit:!audit.closedAt && owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;
@@ -1062,7 +1083,7 @@ export async function createApi(mailDeps = {}) {
       const items = [], excluded = [], receipts = {};
       for (const row of requests) {
         if (!/^(approved|accepted)$/i.test(row.Status || "")) continue;
-        if (row.mode === "requests" || row.form === "receipt") {
+        if (isReceipt(row)) {
           excluded.push({title:row.title, reason:"receipt"});
           if (row.objectId && files[row.objectId]) receipts[row.id + ".json"] = Buffer.from(files[row.objectId].base64, "base64");
           continue;
@@ -1089,8 +1110,12 @@ export async function createApi(mailDeps = {}) {
         }
         if (!found) items.push({form:source.form, status:row.Status, bytes:Buffer.from(stored.base64,"base64"), objectId:row.objectId, framework:"Unmapped", filename:source.title || "evidence.bin"});
       }
-      // Keep free-form discussion out of the shareable ZIP alongside response text.
-      const packRequests = requests.filter(r => /^(approved|accepted)$/i.test(r.Status || "")).map(({Response, comments, ...row}) => row);
+      const packRequests = requests.filter(r => /^(approved|accepted)$/i.test(r.Status || ""))
+        .map(row => {
+          const fields = ["id","Audit","title","Status","Due date","Evidence request","Sample","Method","sample",
+            "mode","form","evidenceId","objectId","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest"];
+          return Object.fromEntries(fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]]));
+        });
       const packFiles = Object.fromEntries(Object.entries(files).filter(([id]) => packRequests.some(r => r.objectId === id)).map(([id, file]) => [id, {sha256:file.sha256}]));
       const packBody = {audit, requests:packRequests, samples, policies, files:packFiles};
       const packManifest = {...manifest, files:entries.filter(e => packFiles[e.id]), contentSha256:digest(JSON.stringify(packBody)).toString("hex")};
@@ -1128,9 +1153,8 @@ export async function createApi(mailDeps = {}) {
       if (audit?.closedAt) return 409;
       const evidence = row.evidenceId && await store.lockRecord("evidence-vault", row.evidenceId);
       if (await evidenceLocked(store, "auditor", row)) return 409;
-      if (row.Status !== "Responded" || row.mode === "requests" || row.form === "receipt" ||
-          !evidence || !row.objectId || evidence.object !== row.objectId) return 409;
-      if (!evidence.uploadedBy || evidence.uploadedBy.toLowerCase() === actorOf(req.user).toLowerCase()) return 403;
+      if (!reviewable(row,evidence)) return 409;
+      if (!independent(evidence,req.user)) return 403;
       const {id, updated, ...data} = row;
       await store.put("history", {kind:"auditor", previous:row});
       await store.put("auditor", {...data, Status:"Accepted", acceptedBy:actorOf(req.user), acceptedAt:new Date().toISOString(), acceptedDigest:row.evidenceDigest}, id);

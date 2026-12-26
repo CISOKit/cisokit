@@ -28,4 +28,4 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   }
   return response.json();
 }
-export const sample = /^\/sample(?:\/|$)/.test(location.pathname);
+export const sample = typeof location !== "undefined" && /^\/sample(?:\/|$)/.test(location.pathname);

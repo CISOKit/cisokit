@@ -1,24 +1,27 @@
+/**
+ * External auditor workspace for the selected engagement.
+ * The summary covers the full assignment even when the review queue is filtered.
+ */
 import { useState } from "react";
-import { CalendarDays, ShieldCheck, Shuffle } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { downloadCsv } from "@/lib/csv-cell";
 import { formatDay } from "@/lib/format";
-import { AuditorRequestList, requestStatus, type AuditorRequestListProps } from "./AuditorRequestList";
+import type { DiscussionProps } from "@/components/auditor/Discussion";
+import type { AuditorRow } from "@/lib/auditor-portal/requests";
+import { filterRequests, headings, reviewCounts, pbcCsv, pbcSummary, statuses, type Filter } from "@/lib/auditor-portal/review";
+import { AuditorRequestList } from "./AuditorRequestList";
 
-const statuses = ["Open", "Submitted", "Accepted", "Returned"] as const;
-
-export interface AuditorShellProps extends Omit<AuditorRequestListProps, "onCreate" | "statusFilter" | "auditTitles"> {
+export interface AuditorShellProps extends DiscussionProps {
   audit: {
     id: string; title: string; "Period start"?: string; "Period end"?: string;
-    draw?: { seed: string; population: number; mode?: string };
+    scope?: string; control?: string; requirements?: string[]; closed?: boolean;
+    samples?: { id:string; seed:string; population:number; mode:string; size:number; populationSha256:string }[];
   };
+  rows: AuditorRow[];
+  initialId?: string;
   onSignOut?: () => void;
 }
 
-function downloadHref(row: AuditorShellProps["rows"][number]) {
-  if (!row.file && !row.objectId) return undefined;
-  return typeof row.id === "string" ? "/api/auditor/" + encodeURIComponent(row.id) + "/file" : undefined;
-}
-
-/** "Jan 1, 2026 to Dec 31, 2026", one side when only one date is set, or "Period not set". */
 export function reviewPeriod(start?: string, end?: string) {
   const from = formatDay(start, "");
   const to = formatDay(end, "");
@@ -28,61 +31,84 @@ export function reviewPeriod(start?: string, end?: string) {
   return "Period not set";
 }
 
-export function AuditorShell({ audit, rows, onSignOut, ...thread }: AuditorShellProps) {
-  const scoped = rows.filter(row => row.Audit === audit.id);
-  const [chosen, select] = useState<typeof statuses[number] | null>(null);
-  // Open first, but never land on an empty tab when another status has requests.
-  const selected = chosen ?? statuses.find(status => scoped.some(row => requestStatus(row) === status)) ?? "Open";
-  const draw = audit.draw;
-  const count = (status: typeof statuses[number]) => scoped.filter(row => requestStatus(row) === status).length;
-  const done = count("Submitted") + count("Accepted");
-  const progress = scoped.length ? Math.round((100 * done) / scoped.length) : 0;
-  return <main data-auditor-portal="" className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-5 text-foreground sm:px-10 sm:py-8">
-    <header className="flex items-center justify-between gap-4 border-b border-border pb-4">
-      <span className="inline-flex items-center gap-2 font-semibold text-ink-primary">
-        <ShieldCheck size={20} className="text-primary" aria-hidden="true"/>CISOKit
-      </span>
-      {onSignOut && <button type="button" onClick={onSignOut}
-        className="rounded-lg border border-border-strong bg-card px-3 py-1.5 text-sm font-semibold hover:bg-surface">Sign out</button>}
-    </header>
-    <section className="grid gap-4 rounded-2xl border border-border bg-card p-6 shadow-sm lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-      <div className="grid gap-2">
-        <h1 data-page-header="" className="grid gap-1">
-          <span className="text-sm font-semibold uppercase tracking-wide text-primary">Auditor Portal</span>
-          <span className="text-3xl font-semibold leading-tight text-ink-primary">{audit.title}</span>
-        </h1>
-        <p className="inline-flex items-center gap-2 text-muted-foreground" data-review-period="">
-          <CalendarDays size={16} aria-hidden="true"/>Review period: {reviewPeriod(audit["Period start"], audit["Period end"])}
-        </p>
-        <div className="mt-2 grid max-w-md gap-1">
-          <div className="flex justify-between text-xs text-muted-foreground">
-            <span>{done} of {scoped.length} requests answered</span><span className="tabular-nums">{progress}%</span>
-          </div>
-          <div role="progressbar" aria-label="Requests answered" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}
-            className="h-2 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-success" style={{ width: progress + "%" }}/>
-          </div>
+const colors = {Submitted:"bg-status-info", Open:"bg-border-strong", Returned:"bg-status-warning", Accepted:"bg-status-success"};
+
+export function AuditorShell({ audit, rows, onSignOut, onReview, initialId }: AuditorShellProps) {
+  const [order] = useState(() => new Map(rows.map((row,i) => [row.id,i])));
+  const scoped = rows.filter(row => audit.id && row.Audit === audit.id)
+    .sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
+    .map(row => audit.closed ? {...row, auditClosed:true} : row);
+  const {counts, files, receipts} = reviewCounts(scoped);
+  const pending = counts["Needs my review"];
+  const [filter, select] = useState<Filter>(() => pending && !scoped.some(r => r.id === initialId) ? "Needs my review" : "All");
+  const [query, search] = useState("");
+  const [busy, setBusy] = useState(false);
+  const filtered = filterRequests(scoped, filter, query);
+  const buckets = statuses.map(status => ({status, count:counts[status]}));
+  const done = counts.Submitted + counts.Accepted;
+  const filters: Filter[] = ["All", "Needs my review", ...statuses];
+  return <main data-auditor-portal="" className="mx-auto w-full min-w-0 max-w-7xl flex-1 p-3 text-foreground [overflow-wrap:anywhere] sm:p-6">
+    <div className="grid min-w-0 gap-4 print:hidden">
+      <header className="flex items-center justify-between gap-2 border-b pb-3 text-sm">
+        <span className="inline-flex items-center gap-2 font-semibold"><ShieldCheck size={20} aria-hidden="true"/>CISOKit Auditor Portal</span>
+        {onSignOut && <button onClick={onSignOut}>Sign out</button>}
+      </header>
+      <section className="grid min-w-0 gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-semibold">{audit.title}{audit.closed && " (closed)"}</h1>
+          {!!scoped.length && <div className="flex flex-wrap gap-2 text-sm">
+            <button disabled={busy} onClick={() => downloadCsv(pbcCsv(audit, scoped), "pbc-summary.csv")}>Download PBC CSV</button>
+            <button disabled={busy} onClick={() => window.print()}>Print PBC summary</button>
+          </div>}
         </div>
-      </div>
-      <section aria-labelledby="sample-draw-title" className="min-w-0 rounded-xl border border-border bg-surface p-4 text-sm lg:min-w-72">
-        <h2 id="sample-draw-title" className="inline-flex items-center gap-2 font-semibold"><Shuffle size={16} aria-hidden="true"/>Sample draw</h2>
-        {draw ? <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <dt className="text-muted-foreground">Population</dt>
-          <dd className="font-semibold tabular-nums">{draw.population} {draw.mode === "tickets" ? "tickets" : draw.mode === "requests" ? "mapping receipts" : "evidence items"}</dd>
-          <dt className="text-muted-foreground">Seed</dt>
-          <dd><code className="break-all text-xs">{draw.seed}</code></dd>
-        </dl> : <p className="mt-2 text-muted-foreground">No sample recorded.</p>}
+        <p className="text-sm">Review period: {reviewPeriod(audit["Period start"],audit["Period end"])}</p>
+        <p className="whitespace-pre-wrap text-sm">Scope: {audit.scope || "Not recorded"}</p>
+        {!!audit.samples?.length && <details className="text-sm">
+          <summary className="cursor-pointer">Recorded samples ({audit.samples.length})</summary>
+          {audit.samples.map(s => <div key={s.id} className="mt-2 rounded-lg bg-card p-2">
+            {s.size} of <span>{s.population} {s.mode === "tickets" ? "tickets" : s.mode === "requests" ? "mapping receipts" : "evidence items"}</span>
+            <p>Seed <code>{s.seed}</code></p><p>Population SHA-256 <code>{s.populationSha256}</code></p>
+          </div>)}
+        </details>}
+        <div className="mt-1 flex flex-wrap justify-between gap-1 text-sm">
+          <span className="font-semibold">{pending ? "Needs my review: "+pending : audit.closed ? "Review closed" : "Review queue clear"}</span>
+          <span>{done} of {scoped.length} requests answered</span>
+          <span>{files} sealed files · {receipts} mapping receipts</span>
+        </div>
+        <div role="img" aria-label={buckets.map(b => b.status + " " + b.count).join(", ")}
+          className="flex h-2 overflow-hidden rounded-full bg-muted">
+          {buckets.map(({status,count}) => count > 0 && <span key={status} className={colors[status]} style={{flex:count}}/>)}
+        </div>
       </section>
-    </section>
-    <div role="group" aria-label="Request status" className="flex flex-wrap gap-1 border-b border-border">
-      {statuses.map(status => <button type="button" key={status} aria-pressed={status === selected}
-        className="-mb-px inline-flex items-center gap-2 border-b-2 border-transparent px-4 py-3 text-sm text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:font-semibold aria-pressed:text-foreground"
-        onClick={() => select(status)}>{status}{" "}
-        <span className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{count(status)}</span>
-      </button>)}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="Request status" className="flex flex-wrap gap-1 text-sm">
+          {filters.map(name => <button key={name} disabled={busy} aria-pressed={filter === name}
+            className="inline-flex items-center gap-2 !rounded-full aria-pressed:border-primary aria-pressed:bg-surface aria-pressed:font-semibold"
+            onClick={() => select(name)}>
+            {name !== "All" && <span aria-hidden="true" className={"size-2 rounded-full " + colors[name === "Needs my review" ? "Submitted" : name]}/>}
+            {name} {counts[name]}
+          </button>)}
+        </div>
+        <input type="search" disabled={busy} aria-label="Search requests" placeholder="Search requests" value={query}
+          onChange={e => search(e.target.value)} className="w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2 text-sm sm:w-64"/>
+      </div>
+      <p role="status" className="sr-only">{filtered.length} matching requests</p>
+      <AuditorRequestList emptyMessage={!audit.id ? "Ask the audit lead to check your assignment or invitation."
+        : !scoped.length ? "No requests assigned yet." : query.trim() ? "No requests match this search and filter."
+        : filter === "Needs my review" ? "No requests need your review." : "No requests in this view."}
+        rows={filtered} audit={audit} initialId={initialId} busy={busy} setBusy={setBusy}
+        onReview={onReview} reset={() => {select("All"); search("");}} hasRequests={!!scoped.length}/>
     </div>
-    <AuditorRequestList fileHref={downloadHref} receiptHref={downloadHref} {...thread} auditTitles={{[audit.id]: audit.title}} statusFilter={false}
-      rows={scoped.filter(row => requestStatus(row) === selected)}/>
+    <div className="hidden print:block">
+      <h1 className="text-xl font-bold">{audit.title} · PBC summary</h1>
+      <p>{reviewPeriod(audit["Period start"],audit["Period end"])} · {files} sealed files · {receipts} mapping receipts</p>
+      <table className="mt-4 w-full table-fixed text-left text-xs">
+        <thead><tr>{headings.slice(3).map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+        <tbody>{pbcSummary(audit,scoped).map((cells,i) => <tr key={i}>
+          {cells.slice(3).map((value,j) => <td className="border-t py-2 pr-2 align-top" key={j}>{value || "None"}</td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>
   </main>;
 }
 

@@ -30,6 +30,14 @@ When responding as an editor or administrator, **Link control**, **Link evidence
 
 A useful response might read, "In the December review, row 3 shows approval 23 minutes after the grant. The owner confirmed the exception. We changed the workflow on January 4 and tested five later grants on January 8." Keep customer names, invitation links and private ticket text out of the reply.
 
+## Review assigned requests
+
+Check the engagement, period and scope in **Auditor Portal**. **Needs my review** shows submitted responses awaiting a decision. **Submitted** includes responses even when the audit is closed. **Open** means staff have yet to respond. Choose **All** to include open, returned and accepted requests. Search by title, sample or hash. Use **Previous** and **Next** or the left and right arrow keys to move through the results.
+
+**Preview as text** shows the beginning of a UTF-8 file. Download binary files for inspection. Compare the downloaded file with the recorded SHA-256 when available. A mapping receipt documents missing evidence. Use **Accept evidence** for eligible files or enter what needs to change and select **Return with reason**. The next pending response opens within your results. **Add comment** shares a message without changing status.
+
+**Download PBC CSV** and **Print PBC summary** cover all assigned requests in the selected engagement, regardless of filters. They omit discussion and response text.
+
 ## What good looks like
 
 Only linked files within the cutoff appear in the sample. Administrators can download the audit pack and compare the SHA-256 of each decoded file with its manifest entry. Auditors can read assigned requests and download their selected files. Protect downloaded CSV files and printouts.
