@@ -20,6 +20,9 @@ services:
     restart: unless-stopped
     environment:
       REVIEW_IMAGE_TAG: ${REVIEW_IMAGE_TAG:-local}
+      # Optional questionnaire polish is off by default.
+      QUESTIONNAIRE_LLM_URL: ${QUESTIONNAIRE_LLM_URL:-}
+      QUESTIONNAIRE_LLM_MODEL: ${QUESTIONNAIRE_LLM_MODEL:-}
       KMS_KEY_ID: ${KMS_KEY_ID:-}
       EVIDENCE_KMS_KEY_ID: ${EVIDENCE_KMS_KEY_ID:-}
       SIEM_AUDIT_STDOUT: ${SIEM_AUDIT_STDOUT:-off}

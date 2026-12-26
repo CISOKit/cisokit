@@ -18,7 +18,7 @@ import { levels } from "./model.mjs";
 import { riskAssessment } from "./risk-register.mjs";
 import { riskScore } from "../src/lib/risk-register/scoring";
 import { drawSample } from "./sampling.mjs";
-import { unpack, archiveNotice } from "./archive.mjs";
+import { unpack, archiveNotice, kinds } from "./archive.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 
 // Exercise the actual Express middleware and routes on loopback. Only the
@@ -275,7 +275,42 @@ it("keeps signed documents private and delivers only an optional redacted notifi
   expect(await (await call("data/trust",undefined,guest)).text()).not.toContain(evidenceId);
 });
 
+it("requires vendor write permission for questionnaire runs, sign-off and downloads",async()=>{
+  const path = "questionnaires/"+randomUUID();
+  for (const role of ["viewer","auditor","guest"]) {
+    const cookie = await member(role);
+    for (const url of ["questionnaires",path,path+"/export/csv",path+"/export/md"]) await call(url,undefined,cookie,403);
+    for (const url of ["questionnaires",path+"/edit",path+"/approve",path+"/polish"]) await call(url,{},cookie,403);
+  }
+  await call("questionnaires",undefined,"",401);
+});
+
+it("binds approval to the reviewed revision and session and reopens edited replies",async()=>{
+  const editor = await member("editor");
+  const run = await (await call("questionnaires",{csv:"Question\nFirst\nSecond"},editor)).json();
+  const path = "questionnaires/"+run.id;
+  expect(run.rows[0].state).toBe("Drafted");
+  const body = {revision:1,index:0,reviewer:"spoof",approvedAt:"yesterday"};
+  const approved = await (await call(path+"/approve",body,editor)).json();
+  expect(approved.rows[0]).toMatchObject({state:"Approved",reviewer:testAddress("editor")});
+  expect(Date.parse(approved.rows[0].approvedAt)).toBeGreaterThan(Date.now()-60000);
+  await call(path+"/approve",body,editor,409);
+  for (const format of ["csv","md"]) {
+    const output = await (await call(path+"/export/"+format,undefined,editor)).text();
+    expect(output).toContain("First");
+    expect(output).not.toContain("Second");
+  }
+  await call(path+"/edit",{...body,revision:2,reply:"Updated"},editor);
+  const saved = (await get(path)).rows[0];
+  expect(saved).toMatchObject({state:"Drafted",reply:"Updated"});
+  expect(saved.reviewer).toBeUndefined();
+  expect(saved.approvedAt).toBeUndefined();
+  expect(await (await call(path+"/export/csv")).text()).not.toContain("Updated");
+});
+
 it("round trips inventory fields through encrypted backups and the migration ZIP",async()=>{
+  const run = await (await call("questionnaires",{packId:"core-saas"})).json();
+  await call("questionnaires/"+run.id+"/approve",{revision:1,index:0});
   const audit = await db.put("audits",{title:"Review"});
   await call("audits/"+audit+"/sample",tickets);
   await call("frameworks/import",{...packInput,mode:"commit"});
@@ -292,10 +327,19 @@ it("round trips inventory fields through encrypted backups and the migration ZIP
   expect(manifest.formatVersion).toBe(2);
   const entries = readZip(zip);
   expect(entries["evidence/"+object]).toEqual(bytes);
-  for (const kind of ["evidence-vault","control-tests","audit-samples","frameworks","framework-requirements","trust-requests"]) {
+  expect(records["questionnaire-runs"][0].rows[0].state).toBe("Approved");
+  for (const kind of ["questionnaire-runs","evidence-vault","control-tests","audit-samples","frameworks","framework-requirements","trust-requests"]) {
     expect(records[kind]).toEqual(JSON.parse(JSON.stringify(await db.list(kind))));
     expect(JSON.parse(entries["data/"+kind+".json"])).toEqual(records[kind]);
   }
+  // Rehydrate an empty fixture using the restore kind list and original record IDs.
+  rows.clear();
+  for (const kind of kinds) {
+    for (const {id,updated,...data} of records[kind] ?? []) await db.put(kind,data,id);
+  }
+  const restored = await get("questionnaires/"+run.id);
+  expect(restored.rows).toEqual(records["questionnaire-runs"][0].rows);
+  expect(await (await call("questionnaires/"+run.id+"/export/csv")).text()).toContain("CS-01");
 });
 
 it("rejects stale risk forms after approval and after a new treatment plan",async()=>{

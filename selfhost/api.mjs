@@ -56,6 +56,8 @@ import {
 } from "./model.mjs";
 import { check, inspect, upload, download } from "./storage.mjs";
 import { log, rotationEnabled } from "./crypto.mjs";
+import { packs, packMetadata, importQuestions } from "./questionnaire-templates.mjs";
+import { draftQuestions, modelUrl, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
 import { exportRecords } from "./archive.mjs";
 import { cloudMigration } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
@@ -1381,6 +1383,90 @@ export async function createApi() {
     const {status, ...payload} = result;
     res.status(status).json(payload);
   });
+  const runKind = "questionnaire-runs";
+  // Staff includes viewers. Require vendor write access for all drafts and exports.
+  const vendorWriter = (req, res, next) =>
+    can(req.user.role, "write", "vendors") ? next() : res.sendStatus(403);
+  app.get("/api/questionnaires", staffOnly, vendorWriter, async (req, res) => {
+    const runs = (await db.list(runKind)).map(({id,title,createdAt}) => ({id,title,createdAt}));
+    res.json({packs:packMetadata, runs, modelConfigured:Boolean(modelUrl(env))});
+  });
+  // Creation and generation are atomic. A new run never overwrites earlier sign-offs.
+  app.post("/api/questionnaires", staffOnly, vendorWriter, async (req, res) => {
+    const pack = packs.find(p => p.id === req.body?.packId);
+    let questions;
+    try {
+      if (pack && req.body.csv === undefined) questions = pack.questions;
+      else if (req.body?.packId === undefined) questions = importQuestions(req.body?.csv);
+      else return res.sendStatus(400);
+    } catch (error) {
+      return res.status(error instanceof RangeError ? 413 : 400).json({code:"invalid-questionnaire",message:error.message,
+        fix:{href:"/vendors",label:"Check the CSV"}});
+    }
+    const [controls, policies, evidence, mappings] = await Promise.all(
+      ["controls","policies","evidence-vault","evidence-mapping"].map(kind => db.list(kind)));
+    const now = Date.now();
+    const run = {title:pack?.title || "Customer CSV", createdAt:new Date(now).toISOString(), revision:1,
+      rows:draftQuestions(questions, {controls, policies, evidence, mappings}, now)};
+    const id = await db.put(runKind, run);
+    res.json({...run,id});
+  });
+  app.use("/api/questionnaires/:id", (req,res,next) =>
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id) ? next() : res.sendStatus(400));
+  app.get("/api/questionnaires/:id", staffOnly, vendorWriter, async (req,res) => {
+    const run = await db.lockRecord(runKind,req.params.id);
+    if (!run) return res.sendStatus(404);
+    res.json(run);
+  });
+  app.post("/api/questionnaires/:id/:action", staffOnly, vendorWriter, async (req,res) => {
+    const {id,action} = req.params;
+    const {index,revision,reply} = req.body || {};
+    if (!Number.isSafeInteger(index) || index < 0 || !["edit","approve","polish"].includes(action)) return res.sendStatus(400);
+    if (action === "edit" && (typeof reply !== "string" || !reply.trim() || reply.length > 16000)) return res.sendStatus(400);
+    let polished;
+    if (action === "polish") {
+      if (!modelUrl(env)) return res.sendStatus(404);
+      // Do not hold a transaction during inference. Recheck the revision under lock.
+      const run = await db.lockRecord(runKind,id);
+      if (!run?.rows[index]) return res.sendStatus(404);
+      // The model never sees manual edits, so it cannot safely rewrite them.
+      if (run.revision !== revision || run.rows[index].state !== "Drafted" || run.rows[index].edited) return res.sendStatus(409);
+      polished = await polishDraft(run.rows[index],env);
+      if (polished === run.rows[index].reply) return res.json(run);
+    }
+    const result = await db.transaction(async store => {
+      const run = await store.lockRecord(runKind,id);
+      const row = run?.rows[index];
+      if (!row) return 404;
+      if (revision !== run.revision) return 409;
+      // Human sign-off applies only to the reviewed text. Never accept reviewer fields from clients.
+      if (action === "approve") {
+        if (row.state !== "Drafted") return 409;
+        Object.assign(row,{state:"Approved", reviewer:actorOf(req.user), approvedAt:new Date().toISOString()});
+      } else {
+        row.reply = action === "edit" ? reply : polished;
+        if (action === "edit") row.edited = true;
+        row.state = "Drafted";
+        delete row.reviewer;
+        delete row.approvedAt;
+      }
+      run.revision++;
+      const {id:record,updated,...data} = run;
+      await store.put(runKind,data,record);
+      await store.put("events",{title:action+" questionnaire reply",action,kind:runKind,record,index,actor:actorOf(req.user)});
+      return run;
+    });
+    if (typeof result === "number") return res.sendStatus(result);
+    res.json(result);
+  });
+  app.get("/api/questionnaires/:id/export/:format", staffOnly, vendorWriter, async (req,res) => {
+    const {id,format} = req.params;
+    if (!["csv","md"].includes(format)) return res.sendStatus(400);
+    const run = await db.lockRecord(runKind,id);
+    if (!run) return res.sendStatus(404);
+    res.attachment("approved-replies."+format).send(exportApproved(run.rows,format));
+  });
+
   app.post("/api/vendors/:id/questionnaire", staffOnly, async (req, res) => {
     if (!can(req.user.role, "write", "vendors")) return res.sendStatus(403);
     const id = req.params.id;

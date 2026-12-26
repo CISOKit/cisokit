@@ -34,6 +34,12 @@ For ticket sampling, upload a UTF-8 CSV up to 1 MiB with at most 5,000 data rows
 
 The population SHA-256 covers sorted identifiers joined with line breaks. It does not verify other cell values. Keep the original CSV and use the recorded sample size and seed to repeat a draw while the audit is open.
 
+## Security Questionnaires
+
+Administrators and editors can open Security Questionnaires on /vendors or follow the link from /trust. Choose Core SaaS (20 questions), Access and identity (12), Data and cloud security (12), Incident response and continuity (10) or a customer CSV. Each run captures references to matching workspace records at generation time. Check the current records again before sharing an older reply.
+
+Only approved replies appear in CSV and Markdown downloads. Encrypted CSK1 backups and Cloud migration ZIPs include saved runs, draft text and approval details in questionnaire-runs. Protect these exports as confidential.
+
 ## Custom libraries and Trust Center
 
 Administrators can preview and import up to 1,000 requirements per library from a CSV or JSON array up to 1 MiB. Each entry needs a unique code, title and description. Administrators and editors can map these requirements to existing controls. Built-in mappings stay separate.

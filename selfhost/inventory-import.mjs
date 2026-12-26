@@ -6,8 +6,11 @@ function check(ok) {
   if (!ok) throw new Error("Invalid import");
 }
 // Apply the same spreadsheet guard to CSV cells, JSON strings and pack metadata.
+export function formulaPrefix(value) {
+  return /^[=+@-]/.test(value.trimStart().normalize("NFKC"));
+}
 function safeCell(value) {
-  return !/^[=+@-]/.test(value.trimStart().normalize("NFKC")) && !/[\ud800-\udfff]/u.test(value);
+  return !formulaPrefix(value) && !/[\ud800-\udfff]/u.test(value);
 }
 function bounded(text) {
   check(typeof text === "string" && !text.includes("\ufffd"));
@@ -17,7 +20,8 @@ function bounded(text) {
 
 // Parse quoted commas, escaped quotes and embedded newlines. Reject ambiguous
 // quoting, ragged records and spreadsheet instructions before trimming cells.
-function csv(text) {
+export function parseInventoryCsv(input, {neutralize = false} = {}) {
+  const text = bounded(input);
   const rows = [];
   let row = [], cell = "", quoted = false, closed = false;
   for (let i = 0; i <= text.length; i++) {
@@ -30,7 +34,13 @@ function csv(text) {
       else { quoted = false; closed = true; }
     } else if (c === undefined || c === "," || c === "\n" || c === "\r") {
       if (c === undefined && !row.length && !cell && !closed) break;
-      check(row.length < 32 && !/[\x00-\x09\x0b-\x0d\x0e-\x1f]/.test(cell) && safeCell(cell));
+      if (neutralize) {
+        cell = cell.replace(/\r\n/g, "\n").trim();
+        // Customer questions may begin with a formula prefix. Store those as literal text.
+        if (formulaPrefix(cell)) cell = "'" + cell;
+      }
+      check(row.length < 32 && !/[\x00-\x09\x0b-\x0d\x0e-\x1f]/.test(cell));
+      check(safeCell(cell));
       row.push(cell.trim());
       cell = "";
       closed = false;
@@ -52,7 +62,7 @@ function csv(text) {
 }
 
 export function ticketSample({csv: text, size, seed = randomBytes(16).toString("hex")}) {
-  const {headers, rows} = csv(bounded(text));
+  const {headers, rows} = parseInventoryCsv(text);
   const key = headers.indexOf(headers.includes("id") ? "id" : "title");
   check(key >= 0 && Number.isInteger(size) && size > 0 && size <= rows.length);
   check(typeof seed === "string" && /^(?:[a-f0-9]{2}){16,64}$/.test(seed));
@@ -71,7 +81,7 @@ export function library({title, version, source, content, format}) {
   let entries;
   if (format === "json") entries = JSON.parse(file);
   else {
-    const {headers, rows} = csv(file);
+    const {headers, rows} = parseInventoryCsv(file);
     entries = rows.map(row => Object.fromEntries(headers.map((h,i) => [h,row[i]])));
   }
   check(Array.isArray(entries) && entries.length > 0 && entries.length <= 1000);

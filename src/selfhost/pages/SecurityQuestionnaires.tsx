@@ -1,0 +1,144 @@
+/** Staff workspace for generating, reviewing and exporting customer replies. */
+import { useEffect, useState } from "react";
+import Surface from "@/components/primitives/Surface";
+import { api, RequestError } from "../api";
+import { StatusChip } from "../components/StatusChip";
+
+type Reference = {id:string; title:string};
+type Summary = Reference & {createdAt:string};
+type Catalog = {
+  packs: (Reference & {count:number; description:string})[];
+  runs: Summary[];
+  modelConfigured: boolean;
+};
+type Reply = {
+  code:string; domain:string; question:string; reply:string; expectedEvidence:string;
+  gap:boolean; state:"Drafted"|"Approved"; reviewer?:string; approvedAt?:string; edited?:boolean;
+  controls:(Reference & {status:string})[]; policies:Reference[]; evidence:Reference[];
+};
+type Run = Summary & {rows:Reply[]; revision:number};
+
+export function SecurityQuestionnaires() {
+  const [catalog,setCatalog] = useState<Catalog>();
+  const [pack,setPack] = useState("core-saas");
+  const [file,setFile] = useState<File>();
+  const [run,setRun] = useState<Run>();
+  const [index,setIndex] = useState(0);
+  const [edit,setEdit] = useState<string>();
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [notice,setNotice] = useState("");
+  const row = run?.rows[index];
+  const dirty = edit !== undefined && edit !== row?.reply;
+  const approved = run?.rows.filter(r => r.state === "Approved").length || 0;
+
+  useEffect(() => {
+    api<Catalog>("questionnaires").then(setCatalog).catch(() => setError("Could not load questionnaires. Reload to retry."));
+  }, []);
+
+  async function perform(work:()=>Promise<Run>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const next = await work();
+      if (next.id !== run?.id) setIndex(0);
+      setEdit(undefined);
+      setRun(next);
+    } catch (e) {
+      setError(e instanceof RequestError ? e.problem?.message || "Request failed. Reload and try again." :
+        e instanceof Error ? e.message : "Could not open the questionnaire.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function generate() {
+    void perform(async () => {
+      if (!catalog) throw Error("Questionnaires are loading.");
+      if (!pack && (!file || file.size > 1048576)) throw Error("Choose a CSV file up to 1 MiB.");
+      const next = await api<Run>("questionnaires",pack ? {packId:pack} : {csv:await file!.text()});
+      setCatalog({...catalog,runs:[{id:next.id,title:next.title,createdAt:next.createdAt},...catalog.runs]});
+      return next;
+    });
+  }
+
+  function change(action:"edit"|"approve"|"polish") {
+    if (!run || !row) return;
+    void perform(async () => {
+      const next = await api<Run>("questionnaires/"+run.id+"/"+action,
+        {index, revision:run.revision, reply:action === "edit" ? edit : undefined});
+      if (action === "polish" && next.rows[index].reply === row.reply) setNotice("No changes returned. The draft is unchanged.");
+      return next;
+    });
+  }
+
+  return <Surface as="section" className="grid min-w-0 gap-4">
+    <div id="security-questionnaires">
+      <h2>Security Questionnaires</h2>
+      <p>Draft customer replies from workspace records. Check each source before approving.</p>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {catalog && <fieldset disabled={busy || dirty} className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <label>Question set<select value={pack} onChange={e => { setPack(e.target.value); setFile(undefined); }}>
+          {catalog.packs.map(p => <option key={p.id} value={p.id}>{p.title} ({p.count})</option>)}
+          <option value="">Customer CSV</option>
+        </select></label>
+        {!pack && <label>CSV with Question and optional Code and Domain (1 MiB max)
+          <input type="file" accept=".csv,text/csv" onChange={e => setFile(e.target.files?.[0])}/></label>}
+        <button type="button" onClick={generate}>Generate templated drafts</button>
+      </div>
+      {pack && <p className="text-sm text-muted-foreground">{catalog.packs.find(p => p.id === pack)?.description}</p>}
+      {!!catalog.runs.length && <label>Saved questionnaires<select value={run?.id || ""} onChange={e => {
+        const path = "questionnaires/"+e.target.value;
+        void perform(() => api<Run>(path));
+      }}>
+        <option disabled value="">Open a saved questionnaire</option>
+        {catalog.runs.map(r => <option key={r.id} value={r.id}>{r.title} / {new Date(r.createdAt).toLocaleString()}</option>)}
+      </select></label>}
+    </fieldset>}
+    {run && row && <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-border pt-4">
+      <div className="flex flex-wrap items-center gap-4">
+        <strong>{approved} of {run.rows.length} approved</strong>
+        {approved > 0 && !dirty && !busy && <>
+          <a href={"/api/questionnaires/"+run.id+"/export/csv"}>Export approved CSV</a>
+          <a href={"/api/questionnaires/"+run.id+"/export/md"}>Export approved Markdown</a>
+        </>}
+      </div>
+      <label>Review question<select className="w-full" disabled={dirty} value={index} onChange={e => {
+        setIndex(Number(e.target.value)); setEdit(undefined); setNotice("");
+      }}>
+        {run.rows.map((r,i) => <option key={i} value={i}>{r.code} / {r.state} / {r.question.slice(0,100)}</option>)}
+      </select></label>
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusChip label={row.state === "Approved" && !dirty ? "Approved" : "Drafted"} tone={row.state === "Approved" && !dirty ? "success" : "warning"}/>
+        {row.gap && <StatusChip label="Gap"/>}
+        <strong>{row.domain}</strong>
+        {row.approvedAt && !dirty && <span>{row.reviewer} / {new Date(row.approvedAt).toLocaleString()}</span>}
+      </div>
+      <h3 className="break-words">{row.question}</h3>
+      <div className="grid gap-1 break-words text-sm">
+        {row.expectedEvidence && <p>Expected evidence: {row.expectedEvidence}</p>}
+        {row.controls.map(c => <p key={c.id}>Control: <a href={"/controls?control="+c.id}>{c.title}</a> ({c.status})</p>)}
+        {row.policies.map(p => <p key={p.id}>Policy: <a href={"/policies#"+p.id}>{p.title}</a></p>)}
+        {row.evidence.map(e => <p key={e.id}>Evidence: <a href={"/evidence-vault#"+e.id}>{e.title}</a></p>)}
+      </div>
+      <label>Reply<textarea rows={5} maxLength={16000} value={edit ?? row.reply} onChange={e => setEdit(e.target.value)}/></label>
+      {dirty && row.state === "Approved" && <p>Saving this edit removes the previous approval.</p>}
+      <div className="flex flex-wrap gap-2">
+        {dirty ? <>
+          <button disabled={!edit?.trim()} onClick={() => change("edit")}>Save draft</button>
+          <button className="btn-secondary" onClick={() => setEdit(undefined)}>Discard edit</button>
+        </> : row.state === "Drafted" && <>
+          <button onClick={() => change("approve")}>Approve reply</button>
+          {catalog?.modelConfigured && !row.edited && !!row.controls.length && <button className="btn-secondary" onClick={() => change("polish")}>Polish draft with local model</button>}
+        </>}
+        {index + 1 < run.rows.length && <button className="btn-secondary" disabled={dirty} onClick={() => {
+          setIndex(index+1); setEdit(undefined); setNotice("");
+        }}>Next question</button>}
+      </div>
+    </fieldset>}
+  </Surface>;
+}

@@ -59,7 +59,8 @@ import "../index.css";
 import "./style.css";
 
 import { Vendors, vendorStatus } from "./pages/Vendors";
-import { TrustInbox } from "./pages/TrustManage";
+import { TrustInbox, QuestionnaireLink } from "./pages/TrustManage";
+import { SecurityQuestionnaires } from "./pages/SecurityQuestionnaires";
 import { GuestAgreement } from "@/components/trust-center/GuestAgreement";
 import { GUEST_AGREEMENT_VERSION } from "../../selfhost/guest-agreement.mjs";
 import { Access } from "./pages/Access";
@@ -1752,6 +1753,8 @@ export function App() {
                   </Surface>
                 ))}
                 {route === "trust" && staff && !sample && <SignedDocuments requests={references["trust-requests"] || []} files={references["evidence-vault"] || []} admin={admin}/>}
+                {route === "trust" && !sample && (admin || role === "editor") && <QuestionnaireLink/>}
+                {route === "vendors" && writable && !sample && <SecurityQuestionnaires/>}
                 {switcher}
                 {route === "auditor" && (
                   <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">

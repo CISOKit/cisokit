@@ -82,6 +82,9 @@ services:
       - ADMIN_HASH
       - SAMPLE_WORKSPACE=${SAMPLE_WORKSPACE:-on}
       - PUBLIC_ORIGIN
+      # Optional questionnaire polish is off by default.
+      - QUESTIONNAIRE_LLM_URL=${QUESTIONNAIRE_LLM_URL:-}
+      - QUESTIONNAIRE_LLM_MODEL=${QUESTIONNAIRE_LLM_MODEL:-}
       - PUBLIC_GUIDES
       - REMINDER_WEBHOOK_URL
       - TRUST_WEBHOOK_URL

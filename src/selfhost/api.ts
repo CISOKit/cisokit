@@ -23,7 +23,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   );
   lastRequestId = response.headers.get("X-Request-Id") || lastRequestId;
   if (!response.ok) {
-    const problem = response.status === 409 ? await response.json().catch(()=>null) : null;
+    const problem = response.status === 409 || path === "questionnaires" ? await response.json().catch(()=>null) : null;
     throw new RequestError(response.status, problem?.fix?.href?.startsWith("/") && !problem.fix.href.startsWith("//") ? problem : undefined);
   }
   return response.json();

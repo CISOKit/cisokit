@@ -4,6 +4,10 @@ import { TrustDecision, type TrustAccessQueue } from "@/components/trust-center/
 import type { SaveRecord } from "@/components/ui/sheet";
 
 type Row = Record<string,string>;
+
+export function QuestionnaireLink() {
+  return <a href="/vendors#security-questionnaires">Security Questionnaires</a>;
+}
 type Action = (path:string,body:unknown,done:string,reload?:boolean)=>void;
 
 function ruleActions(action: Action): Pick<React.ComponentProps<typeof TrustAllowlist>, "onAdd" | "onRevoke"> {

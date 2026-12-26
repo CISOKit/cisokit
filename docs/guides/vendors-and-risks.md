@@ -6,6 +6,14 @@ A storage supplier says it tests recovery every quarter. Your contract renews ne
 
 Identify the supplier owner and review date. For example, ask a storage provider when it last tested recovery.
 
+## Answer a customer questionnaire
+
+1. As an administrator or editor, open **Security Questionnaires** in **Vendor risk** or follow the link from the Trust Center. Choose a question set or upload a UTF-8 CSV up to 1 MiB with a **Question** column. **Code** and **Domain** are optional. Use up to 5,000 questions, 32 columns and 4,096 characters per cell.
+2. Select **Generate templated drafts**. Each run is saved separately. Compare each reply with the linked control status, approved policies and current Evidence Vault records. A gap means the workspace lacks matching control or evidence records. Investigate before answering.
+3. Edit the text, select **Save draft**, then **Approve reply**. Approval records your session identity and the time. Saving another edit clears that approval. **Export approved CSV** and **Export approved Markdown** include only signed-off replies.
+
+Optional polishing is off by default. Set QUESTIONNAIRE_LLM_URL to a trusted HTTP or HTTPS chat completions endpoint and optionally set QUESTIONNAIRE_LLM_MODEL. For drafts with matched controls, use **Polish draft with local model** before manual edits. It sends only recognized question and control topics plus control statuses. Check the result before approval. If the request fails, the saved text stays unchanged.
+
 ## Review a vendor
 
 1. In **Vendor risk**, enter the supplier title, **Owner**, **Contact email**, **Tier** and **Review date**. Select **Save record**, then **Start questionnaire**. Open the current round, select **Download questionnaire** and share the CSV through an approved channel.
