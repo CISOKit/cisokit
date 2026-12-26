@@ -1,3 +1,8 @@
+/**
+ * Deliver opt-in outbound mail through an operator-configured provider only.
+ * Provider credentials stay in server configuration and never reach responses, logs or records.
+ * Outbound delivery stays off until an operator enables it, so the zero-egress default holds.
+ */
 import net from "node:net";
 import tls from "node:tls";
 import { createHash, createHmac, randomUUID } from "node:crypto";
