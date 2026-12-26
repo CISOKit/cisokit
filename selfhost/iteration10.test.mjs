@@ -72,6 +72,7 @@ beforeAll(async()=>{
   vi.stubEnv("ADMIN_HASH",["s1",randomBytes(16).toString("hex"),randomBytes(32).toString("hex")].join(":"));
 });
 beforeEach(async()=>{
+  for (const key of ["AI_PROVIDER","AI_API_KEY","AI_BASE_URL","AI_MODEL"]) vi.stubEnv(key,"");
   const {createApi}=await import("./api.mjs");
   app=await createApi();
   vi.stubEnv("TRUST_WEBHOOK_URL","");
@@ -1153,3 +1154,77 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("fits workspace navigation desti
     }
   } finally { await browser.close(); }
 },120000);
+
+it("exposes the session email only for staff assignment matching", async () => {
+  for (const role of ["viewer","editor","auditor","guest"]) {
+    const config = await (await call("config",undefined,await member(role))).json();
+    expect(config.email).toBe(["viewer","editor"].includes(role) ? testAddress(role) : undefined);
+  }
+});
+
+function mockAI() {
+  const local = globalThis.fetch;
+  const outbound = vi.fn(async () => Response.json({choices:[{message:{content:"Check retention."}}]}));
+  vi.stubGlobal("fetch",(url,options) => String(url).startsWith(base) ? local(url,options) : outbound(url,options));
+  return outbound;
+}
+
+it("keeps inference offline by default and enforces roles before reading records",async()=>{
+  const outbound = mockAI();
+  expect(await get("ai/status")).toEqual({enabled:false,provider:null,model:null});
+  await call("ai/status",undefined,await member("guest"),403);
+  for (const role of ["viewer","auditor"]) await call("ai/status",undefined,await member(role));
+  for (const path of ["ai/advisor","ai/review-evidence"]) {
+    const body = {question:"Check coverage",controlId:"control",AI_PROVIDER:"openai",AI_BASE_URL:"https://client.invalid"};
+    expect(await (await call(path,body,admin,503)).json()).toMatchObject({message:"BYO AI is disabled."});
+    for (const role of ["viewer","guest","auditor"]) await call(path,body,await member(role),403);
+  }
+  expect((await db.list("events")).filter(row => row.outcome === "failed")).toHaveLength(6);
+  expect((await db.list("events")).filter(row => row.outcome === "disabled")).toHaveLength(2);
+  expect(outbound).not.toHaveBeenCalled();
+});
+
+it("grounds advisory answers, excludes file contents and audits only metadata",async()=>{
+  const outbound = mockAI();
+  vi.stubEnv("AI_PROVIDER","openai");
+  vi.stubEnv("AI_MODEL","sample");
+  vi.stubEnv("AI_API_KEY","provider-private");
+  const editor = await member("editor");
+  expect(await get("ai/status")).toEqual({enabled:true,provider:"openai",model:"sample"});
+  const controlId = await db.put("controls",{title:"MFA",Status:"Active","Test result":"Failed"});
+  const Evidence = await db.put("evidence-vault",{title:"Access log",Description:"Bearer sensitive",
+    object:"raw-file",content:"raw-content",uploadedAt:"2020-01-01"});
+  await db.put("evidence-mapping",{Control:controlId,Evidence});
+  await db.put("auditor",{evidenceId:Evidence,Status:"Accepted",acceptedBy:"private-reviewer"});
+  await db.put("actions",{title:"Investigate",Status:"Open","Due date":"2020-01-01"});
+  const advisory = "Advisory only: human review required";
+  expect(await (await call("ai/review-evidence",{controlId},editor)).json()).toEqual({answer:"Check retention.",advisory});
+  const prompt = index => JSON.parse(JSON.parse(outbound.mock.calls[index][1].body).messages.at(-1).content);
+  expect(prompt(0)).toMatchObject({control:{title:"MFA"},evidence:[{title:"Access log",freshness:"Stale","Review state":"Accepted"}]});
+  expect(JSON.stringify(prompt(0))).not.toMatch(/raw-|sensitive|private-reviewer/);
+  const question = "Which records need attention?";
+  await call("ai/advisor",{question:"q".repeat(1001)},admin,400);
+  await call("ai/advisor",{question});
+  expect(prompt(1)).toMatchObject({question,facts:{overdueReminders:1,failing:1,staleEvidence:1,untested:0}});
+  outbound.mockRejectedValueOnce(Error("provider-private"));
+  const failure = await (await call("ai/advisor",{question},admin,502)).text();
+  const run = await (await call("questionnaires",{csv:"Question\nMFA?"})).json();
+  outbound.mockResolvedValueOnce(Response.json({choices:[{message:{content:"We record {0} as Active."}}]}));
+  const polished = await (await call("questionnaires/"+run.id+"/polish",{index:0,revision:1})).json();
+  expect(polished).toMatchObject({advisory,rows:[{state:"Drafted",reply:'We record "MFA" as Active. Recorded test result: Failed.'}]});
+  const events = await db.list("events");
+  expect(events).toEqual(expect.arrayContaining([
+    expect.objectContaining({action:"ai.review_evidence",record:controlId,actor:testAddress("editor"),provider:"openai",model:"sample",outcome:"ok"}),
+    expect.objectContaining({action:"ai.advisor",record:"workspace",outcome:"failed"}),
+    expect.objectContaining({action:"ai.questionnaire_polish",record:run.id,outcome:"ok"}),
+  ]));
+  expect(JSON.stringify([failure,events,await db.list("instance-logs")])).not.toMatch(/provider-private|Check retention|Which records|Access log/);
+});
+
+it("limits inference by actor across routes",async()=>{
+  const outbound = mockAI();
+  for (let i=0; i<12; i++) await call("ai/advisor",{question:"Check"},admin,503);
+  await call("ai/review-evidence",{controlId:"control"},admin,429);
+  await call("ai/advisor",{question:"Check"},await member("editor"),503);
+  expect(outbound).not.toHaveBeenCalled();
+});

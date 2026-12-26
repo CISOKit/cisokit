@@ -1,4 +1,5 @@
 /** Rank workspace records, draft factual references and export human-approved replies. */
+import { aiStatus, askAI, modelText } from "./ai-advisor.mjs";
 import { fileDeadlines } from "./coverage.mjs";
 import { formulaPrefix } from "./inventory-import.mjs";
 import { packs } from "./questionnaire-templates.mjs";
@@ -99,46 +100,38 @@ function redact(text) {
     .split(/\s+/).filter(word => vocabulary.has(word)).slice(0, 24).join(" ");
 }
 
-// Bound decompressed bytes even when a server omits Content-Length.
-async function modelText(response) {
-  if (!response.ok) {
-    await response.body?.cancel();
-    return;
-  }
-  const chunks = [];
-  let bytes = 0;
-  for await (const chunk of response.body) {
-    bytes += chunk.length;
-    if (bytes > 65536) return;
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8")).choices?.[0]?.message?.content?.trim();
+export function polishStatus(env) {
+  if (!env.QUESTIONNAIRE_LLM_URL?.trim()) return aiStatus(env);
+  const model = env.QUESTIONNAIRE_LLM_MODEL || "";
+  return {enabled:!!modelUrl(env), provider:"questionnaire", model:
+    /^[\w.:/-]{1,160}$/.test(model) && !(env.AI_API_KEY && model.includes(env.AI_API_KEY.trim())) ? model : null};
 }
 
 /**
  * The model can select wording for a draft. It cannot add sources or approve a reply.
  * Skip ineligible rows unchanged. On inference failure, rebuild the template locally.
  */
-export async function polishDraft(row, env) {
+export async function polishDraft(row, env, onAccepted = () => {}) {
   const url = modelUrl(env);
   // Zero egress by default. Only the unapproved control summary is eligible.
-  if (!url || row.edited || row.state !== "Drafted" || !row.controls.length || row.gap) return row.reply;
+  if (!polishStatus(env).enabled || row.edited || row.state !== "Drafted" || !row.controls.length || row.gap) return row.reply;
   const fallback = deterministicReply(row);
   try {
     if (row.controls.some(c => !eligible.test(c.status))) return fallback;
     const summary = row.controls.map(c => ({topic: redact(c.title), status: c.status}));
-    const response = await fetch(url, {
+    const instruction = "Choose the clearest wording for each control in order. Return only sentences in one of these forms: The register shows {0} as Active. We record {0} as Active. The recorded status of {0} is Active. Keep the numbered placeholders {0}, {1} and use the exact supplied status instead of Active.";
+    const facts = {question:redact(row.question), controls:summary};
+    const text = url ? await modelText(await fetch(url, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify({
         model: env.QUESTIONNAIRE_LLM_MODEL || undefined,
         messages: [
-          {role:"system", content:"Choose the clearest wording for each control in order. Return only sentences in one of these forms: The register shows {0} as Active. We record {0} as Active. The recorded status of {0} is Active. Keep the numbered placeholders {0}, {1} and use the exact supplied status instead of Active."},
-          {role:"user", content: JSON.stringify({question:redact(row.question), controls:summary})},
+          {role:"system", content:instruction},
+          {role:"user", content: JSON.stringify(facts)},
         ],
       }),
-    });
-    const text = await modelText(response);
+    })) : await askAI(env, instruction, facts);
     // Accept wording changes only. Restore private titles locally and preserve source facts.
     if (!text || text.length > 1500) return fallback;
     const sentences = text.split(/\s+(?=The |We )/);
@@ -152,6 +145,7 @@ export async function polishDraft(row, env) {
       polished.push(sentences[i].replace(slot, () => '"' + c.title + '"'));
       if (c.test) polished.push("Recorded test result: " + c.test + ".");
     }
+    onAccepted();
     return [...polished,
       ...row.policies.map(p => "Approved policy: " + p.title + "."),
       ...row.evidence.map(e => "Evidence Vault: " + e.title + ".")].join(" ");

@@ -17,6 +17,7 @@ import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
 import { Overview, type OverviewLists } from "./pages/Overview";
 import { AuditorShell } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
+import { AIAdvice } from "./components/AIAdvice";
 import { MyItems } from "./pages/MyItems";
 import { actionSort, linkedTo } from "@/lib/remediation";
 import { OVERVIEW_ACTIONS } from "./pages/Overview";
@@ -70,6 +71,7 @@ import { ActionError, type Problem } from "./components/ActionError";
 type Row = Record<string, string>;
 type Check = { id: string; label: string; collector: string; result: string; detail: string };
 type Config = {
+  email?: string;
   sampleWorkspace?: boolean;
   tourOnly?: boolean;
   publicGuides?: boolean;
@@ -189,7 +191,6 @@ const exportNames: Record<string, string> = {
 };
 // Kinds the bulk API accepts. Server code decides access; the bar only appears for writers.
 const bulkRoutes = ["controls", "actions", "access", "evidence-mapping"];
-// The Trust Center is one nav item. Its three views are tabs on the page.
 const trustRoutes = ["trust", "trust-requests", "public"];
 const subtitles: Record<string, string> = {
   sample: "A read-only workspace with synthetic records and replayed checks.",
@@ -221,8 +222,6 @@ const subtitles: Record<string, string> = {
 const roleLabels: Record<string, string> = {
   admin: "Administrator", editor: "Editor", viewer: "Viewer", auditor: "Auditor", guest: "Trust Center reader",
 };
-// Every module opens on a populated table. These three own their tables and sheets;
-// the rest share the generic records table and record sheet below.
 const listFirst = ["evidence-vault", "trust-requests", "auditor"];
 // Specific labels for the page header create action. Never a generic "New record".
 const createLabels: Record<string, string> = {
@@ -263,7 +262,7 @@ const referencePrompt: Record<string, string> = {
 };
 const readyKey = "cisokit.workspace-ready";
 const readinessKey = "cisokit.readiness";
-/** Last saved readiness reading in this browser, used for the Overview trend delta. Saves a new one when none is stored or the stored one is 30 days old. Cleared on sign out. */
+/** Browser-local readiness history must be cleared on sign out. */
 function readinessTrend(current: Record<string, number>) {
   try {
     const saved = JSON.parse(localStorage.getItem(readinessKey) || "null") as { at: string; values: Record<string, number> } | null;
@@ -671,7 +670,7 @@ export function App() {
           if (route === "my-items" || route === "actions") {
             // My open items reads every queue. Remediation reads titles for its "Linked to" column.
             // A list the role cannot read is left out.
-            const kinds = route === "my-items" ? ["controls", "actions", "evidence-vault", "risks", "access", "auditor"]
+            const kinds = route === "my-items" ? ["controls", "actions", "evidence-vault", "risks", "access", "auditor", "people"]
               : ["controls", "evidence-vault", "risks", "access"];
             const lists = await Promise.all(kinds.map(k =>
               optionalRows(k).then(list => [k, list] as const)));
@@ -1705,7 +1704,9 @@ export function App() {
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
                     trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
                 )}
-                {route === "my-items" && <MyItems lists={myLists} today={today} href={pageHref} />}
+                {!sample && canDraft && route === "overview" && <AIAdvice admin={admin}/>}
+                {!sample && canDraft && route === "evidence-vault" && <AIAdvice admin={admin} controls={references.Control || []}/>}
+                {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
                 {route === "system" && (

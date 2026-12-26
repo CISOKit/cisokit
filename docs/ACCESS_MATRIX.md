@@ -1,6 +1,6 @@
 # CISOKit access matrix
 
-Who can reach what, and where the code enforces it. Every row below was read out of `selfhost/api.mjs`, `selfhost/interactivity.mjs`, `selfhost/policy.mjs`, `selfhost/auth.mjs`, `selfhost/web.mjs` and the SQL migrations. If you change one of those files, update this page in the same change.
+Who can reach what, and where the code enforces it. Route and role checks include `selfhost/api.mjs`, `selfhost/ai-routes.mjs`, `selfhost/interactivity.mjs`, `selfhost/policy.mjs`, `selfhost/auth.mjs`, `selfhost/web.mjs` and the SQL migrations. If you change one of those files, update this page in the same change.
 
 For the day-to-day version of the same rules, read the [administrator guide](ADMIN_GUIDE.md).
 
@@ -109,6 +109,8 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
 | POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
+| GET | `/api/ai/status` | N | N | Y | Y | Enabled flag, provider and model only |
+| POST | `/api/ai/advisor`, `/api/ai/review-evidence` | N | N | N | Y | Admin or editor. Rate limit shared with questionnaire polish per user |
 | GET, POST | `/api/questionnaires` | N | N | N | Y | Admin or editor. List packs and runs or generate new templated drafts |
 | GET | `/api/questionnaires/:id` | N | N | N | Y | Admin or editor. Read a saved run |
 | POST | `/api/questionnaires/:id/:action` | N | N | N | Y | Admin or editor. Edit, approve or polish at the current revision. Editing clears sign-off |

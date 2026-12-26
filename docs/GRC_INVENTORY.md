@@ -36,7 +36,7 @@ The population SHA-256 covers sorted identifiers joined with line breaks. It doe
 
 ## Security Questionnaires
 
-Administrators and editors can open Security Questionnaires on /vendors or follow the link from /trust. Choose Core SaaS (20 questions), Access and identity (12), Data and cloud security (12), Incident response and continuity (10) or a customer CSV. Each run captures references to matching workspace records at generation time. Check the current records again before sharing an older reply.
+Administrators and editors can open Security Questionnaires on /vendors or follow the link from /trust. Choose Core SaaS, Access and identity, Data and cloud security, Incident response and continuity or a customer CSV. Each run captures references to matching workspace records at generation time. Check the current records again before sharing an older reply.
 
 Only approved replies appear in CSV and Markdown downloads. Encrypted CSK1 backups and Cloud migration ZIPs include saved runs, draft text and approval details in questionnaire-runs. Protect these exports as confidential. A local CSK1 restore reopens all replies as drafts. Review and approve them again before sharing.
 
@@ -49,3 +49,15 @@ On /trust, administrators can link an uploaded vault file to a request as its si
 Set TRUST_WEBHOOK_URL to a public HTTPS endpoint to receive a request ID, the fixed audience label and a timestamp after each public access request. An empty setting disables delivery. Failures do not affect the request. CRM lookups and reminder delivery have separate settings.
 
 Encrypted CSK1 backups and version 2 Cloud migration ZIPs use the existing record kinds for assignments, samples, libraries, mappings and NDA links. The migration ZIP includes decrypted evidence. Protect it during storage and transfer.
+
+## BYO Enterprise AI
+
+**Advisory only: human review required**
+
+AI is off by default. Leave `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` and `QUESTIONNAIRE_LLM_URL` empty for zero AI egress. Drafting and matching run locally. Only an explicit request from an admin or editor can start inference. Choose `openai` or `anthropic` with a model and key, or `openai-compatible` with a model and explicit base URL. Compatible servers may omit the key.
+
+On Overview, ask AI Advisor about coverage gaps, overdue reminders, failing or untested controls, stale evidence and top risks by inherent score. In Evidence Vault, select a control and choose **Review evidence quality**. The review includes linked titles, descriptions, dates and status fields. It cannot verify file contents. Neither action changes records. In Security Questionnaires, polish can adjust wording before editing. Invalid wording restores the deterministic draft. Only human-approved replies can be exported.
+
+The provider receives redacted question text and selected metadata or counts, never files or workspace credentials. Keep secrets out of questions and record descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
+
+Workspace events record `ai.review_evidence`, `ai.advisor` and `ai.questionnaire_polish` with actor, target, provider, model and outcome. Prompts and answers stay out of the audit trail.

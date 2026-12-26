@@ -6,6 +6,18 @@ import { googleDirectoryReader } from "./idp-checks.mjs";
 import { reconcileGoogleSessions } from "./auth.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
+export async function runCollectionCycle(db, context, collectNow = collect, heartbeat = writeFileSync) {
+  try {
+    const result = await collectNow(db, context);
+    log("collection", console.info, { failing: result.failing, drift: result.drift });
+  } catch {
+    // Collector exceptions may include provider credentials.
+    log("failed", console.info, {source:"collection", error:"CollectionError"});
+  }
+  // The heartbeat indicates worker liveness even during provider outages.
+  heartbeat("/tmp/heartbeat", String(Date.now()));
+}
+
 async function run() {
   const ring = await initialize();
   const db = repository(ring);
@@ -21,13 +33,11 @@ async function run() {
         log("failed", console.info, {source:"directory"});
       }
     }
-    const result = await collect(db, context);
-    writeFileSync("/tmp/heartbeat", String(Date.now()));
-    log("collection", console.info, { failing: result.failing, drift: result.drift });
+    await runCollectionCycle(db, context);
     await wait(60000);
   }
 }
-run().catch(() => {
+if (import.meta.main) run().catch(() => {
   log("failed");
   process.exit(1);
 });

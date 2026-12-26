@@ -155,7 +155,7 @@ export function SecurityQuestionnaires() {
       </div>
       <label>Reply<textarea rows={5} maxLength={16000} value={edit ?? row.reply} onChange={e => { setEdit(e.target.value); setNotice(""); setError(""); }}/></label>
       {catalog?.modelConfigured && !row.edited && !!row.controls.length && !dirty && row.state === "Drafted" &&
-        <p>Polishing sends topic words and control statuses to the configured model. If it fails, the original template replaces any earlier polish.</p>}
+        <p><strong>Advisory only: human review required</strong>. Polishing sends topic words and control statuses to the configured model. If it fails, the original template replaces any earlier polish.</p>}
       {dirty && !edit?.trim() && <p role="alert">Enter a reply or discard the edit.</p>}
       {dirty && row.state === "Approved" && <p>Saving this edit removes the previous approval.</p>}
       <div className="flex flex-wrap gap-2">

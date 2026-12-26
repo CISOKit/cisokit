@@ -57,7 +57,9 @@ import {
 import { check, inspect, upload, download } from "./storage.mjs";
 import { log, rotationEnabled } from "./crypto.mjs";
 import { packs, packMetadata, importQuestions } from "./questionnaire-templates.mjs";
-import { draftQuestions, modelUrl, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
+import { mountAI } from "./ai-routes.mjs";
+import { advisory } from "./ai-advisor.mjs";
+import { draftQuestions, polishStatus, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
 import { exportRecords } from "./archive.mjs";
 import { cloudMigration } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
@@ -408,6 +410,7 @@ export async function createApi() {
       : null;
     res.json({
       role: req.user?.role ?? null,
+      email: staff(req.user?.role) ? req.user.email : undefined,
       ndaRequired: Boolean(req.user?.role==="guest" && req.user.invite && !req.user.nda),
       sampleWorkspace: Boolean(sample),
       tourOnly: Boolean(sample && !env.ADMIN_HASH && (!env.SSO_PROVIDER || env.SSO_PROVIDER === "local")),
@@ -1386,13 +1389,14 @@ export async function createApi() {
     const {status, ...payload} = result;
     res.status(status).json(payload);
   });
+  const guardPolish = mountAI(app, {db, env, actorOf});
   const runKind = "questionnaire-runs";
   // Staff includes viewers. Require vendor write access for all drafts and exports.
   const vendorWriter = (req, res, next) =>
     can(req.user.role, "write", "vendors") ? next() : res.sendStatus(403);
   app.get("/api/questionnaires", staffOnly, vendorWriter, async (req, res) => {
     const runs = (await db.list(runKind)).map(({id,title,createdAt}) => ({id,title,createdAt}));
-    res.json({packs:packMetadata, runs, modelConfigured:Boolean(modelUrl(env))});
+    res.json({packs:packMetadata, runs, modelConfigured:polishStatus(env).enabled});
   });
   // Creation and generation are atomic. A new run never overwrites earlier sign-offs.
   app.post("/api/questionnaires", staffOnly, vendorWriter, async (req, res) => {
@@ -1421,23 +1425,33 @@ export async function createApi() {
     if (!run) return res.sendStatus(404);
     res.json(run);
   });
-  app.post("/api/questionnaires/:id/:action", staffOnly, vendorWriter, async (req,res) => {
+  app.post("/api/questionnaires/:id/:action", guardPolish, staffOnly, vendorWriter, async (req,res) => {
     const {id,action} = req.params;
     const {index,revision,reply} = req.body || {};
+    const reject = async code => {
+      if (action !== "polish") return res.sendStatus(code);
+      await req.auditAI("failed");
+      return res.status(code).json({advisory, message:"Cannot polish this draft."});
+    };
     if (!Number.isSafeInteger(index) || index < 0 || index >= 5000 ||
-        !Number.isSafeInteger(revision) || revision < 1 || !["edit","approve","polish"].includes(action)) return res.sendStatus(400);
+        !Number.isSafeInteger(revision) || revision < 1 || !["edit","approve","polish"].includes(action)) return reject(400);
     if (action === "edit" && (typeof reply !== "string" || !reply.trim() ||
         reply.length > 16000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]/u.test(reply))) return res.sendStatus(400);
     let polished;
     if (action === "polish") {
-      if (!modelUrl(env)) return res.sendStatus(404);
+      if (!polishStatus(env).enabled) {
+        await req.auditAI("disabled");
+        return res.status(404).json({advisory, message:"Questionnaire polish is disabled."});
+      }
       // Do not hold a transaction during inference. Recheck the revision under lock.
       const run = await db.lockRecord(runKind,id);
-      if (!run?.rows[index]) return res.sendStatus(404);
+      if (!run?.rows[index]) return reject(404);
       // The model never sees manual edits, so it cannot safely rewrite them.
-      if (run.revision !== revision || run.rows[index].state !== "Drafted" || run.rows[index].edited) return res.sendStatus(409);
-      polished = await polishDraft(run.rows[index],env);
-      if (polished === run.rows[index].reply) return res.json(run);
+      if (run.revision !== revision || run.rows[index].state !== "Drafted" || run.rows[index].edited) return reject(409);
+      let accepted = false;
+      polished = await polishDraft(run.rows[index],env, () => { accepted = true; });
+      await req.auditAI(accepted ? "ok" : "failed");
+      if (polished === run.rows[index].reply) return res.json({...run, advisory});
     }
     const result = await db.transaction(async store => {
       const run = await store.lockRecord(runKind,id);
@@ -1462,7 +1476,7 @@ export async function createApi() {
       return run;
     });
     if (typeof result === "number") return res.sendStatus(result);
-    res.json(result);
+    res.json(action === "polish" ? {...result, advisory} : result);
   });
   app.get("/api/questionnaires/:id/export/:format", staffOnly, vendorWriter, async (req,res) => {
     const {id,format} = req.params;

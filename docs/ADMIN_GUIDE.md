@@ -57,7 +57,7 @@ Setup (`/setup`, admin only) has eight steps: company, sign-in, directory, stora
 - The provider you pick must equal the server's `SSO_PROVIDER` (or `local` when unset). The SPA cannot switch providers; only server configuration can.
 - If `checkConfig` reports any missing setting, Setup returns 409 and nothing is saved. The Setup page lists the missing names, never values.
 - **Approvals per policy** is `1` or `2`. This is your separation-of-duties dial for policy approval (more in [Managing Controls](#managing-controls--evidence-retention--review-cadences)).
-- The **starter program** adds 18 Essentials controls with starter crosswalk links and 10 draft policies with your company name filled in. Record ids are derived from a stable hash, so running Setup twice never duplicates starter content.
+- The **starter program** adds Essentials controls with starter crosswalk links and draft policies with your company name filled in. Record ids are derived from a stable hash, so running Setup twice never duplicates starter content.
 - The optional **practice audit** creates a synthetic evidence item (an attestation by default, or a small CSV), a mapping and an audit called "Starter audit (practice only)". It lives in a separate practice population, so generated records can never satisfy a real audit.
 
 Finishing Setup runs every automated check once. From then on the worker repeats them every minute.
@@ -236,7 +236,7 @@ Widgets adapt to the role. A list the role cannot read is left out, so its measu
 
 Other ways to shape daily work:
 
-- **My open items** (`/my-items`) gathers each person's failed tests, stale evidence, open actions, auditor requests and pending access decisions in one queue.
+- **My open items** (`/my-items`) gathers each person's failed tests, stale evidence, open actions, auditor requests and pending access decisions in one queue. With no saved view or URL filter, it matches your email and the name linked to it in People. Choose **All team items** for the full queue. This is also the fallback when no assignment matches.
 - **Search** (Ctrl+K or Command+K) covers staff records and guides. Auditors search only their assigned requests. Guests see guides only. Queries are capped at 100 characters and 60 searches per minute.
 - **Bulk edit** on Controls, Remediation, Access reviews and Evidence Mapping changes `Owner`, `Cadence days`, `Status`, `Decision` or `Due date` on up to 200 records at once. All records are locked first, so one missing id changes nothing.
 - `PUBLIC_GUIDES=false` hides signed-out guide links and guide search. `SAMPLE_WORKSPACE=off` on both web and api removes the synthetic sample tour.

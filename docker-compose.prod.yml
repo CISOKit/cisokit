@@ -20,7 +20,11 @@ services:
     restart: unless-stopped
     environment:
       REVIEW_IMAGE_TAG: ${REVIEW_IMAGE_TAG:-local}
-      # Optional questionnaire polish is off by default.
+      # Leave AI settings empty to keep drafting offline.
+      AI_PROVIDER: ${AI_PROVIDER:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
       QUESTIONNAIRE_LLM_URL: ${QUESTIONNAIRE_LLM_URL:-}
       QUESTIONNAIRE_LLM_MODEL: ${QUESTIONNAIRE_LLM_MODEL:-}
       KMS_KEY_ID: ${KMS_KEY_ID:-}

@@ -137,13 +137,13 @@ Check it from outside: `curl -sI https://grc.example.com/` should show the CSP, 
 
 **The big gotcha: client addresses.** web ignores any incoming `X-Forwarded-For` and uses the TCP peer address, unless `TRUST_ALB=true`. Compose does not pass `TRUST_ALB` to web (it is meant for the AWS task behind an append-mode load balancer only). So in Compose, every request reaches web from the same local address, typically the gateway of the Compose default network, whether or not you use a proxy. Three consequences:
 
-- **Rate limits are shared by everyone.** The general limit of 300 API requests per minute, the 60 per minute search limit and the operator lockout (5 failed passphrases per source in 15 minutes) all count your whole team as one client. For a small team that is fine. If people see 429 responses during busy periods, this is why. The AWS module keeps client addresses through the load balancer and does not have this problem.
+- **IP rate limits are shared by everyone.** The general limit of 300 API requests per minute, the 60 per minute search limit and the operator lockout (5 failed passphrases per source in 15 minutes) all count your whole team as one client. For a small team that is fine. If people see 429 responses during busy periods, this is why. The AWS module keeps client addresses through the load balancer and does not have this problem.
 - **`SCIM_SOURCE_CIDRS` cannot tell your IdP from anyone else.** The SCIM gate sees the same local address for every caller. Enforce the IdP's egress networks at the proxy instead (for nginx, an `allow` list followed by `deny all;` in a `location /scim/` block), and set `SCIM_SOURCE_CIDRS` to the single address the API actually sees, which you can confirm with a test push. Find the gateway with `docker network inspect cisokit-review_default --format '{{(index .IPAM.Config 0).Gateway}}'`.
 - **Your proxy log is the only record of real client addresses.** Keep it, with the minimal format above.
 
 ## First run
 
-Setup has eight steps: company, sign-in, directory, storage and keys, optional cloud checks, starter program, admit staff and finish. The [Get started guide](guides/getting-started.md) explains each one. The starter program adds 18 Essentials controls (plus a check control for each AWS, GitHub or Okta inventory integration you configured) and 10 draft policies. Finishing Setup runs every automated check once. After that the worker repeats them every minute.
+Setup covers company details, sign-in, directory sync, storage and keys, optional cloud checks, the starter program and staff access. The [Get started guide](guides/getting-started.md) explains each one. The starter program adds Essentials controls (plus a check control for each AWS, GitHub or Okta inventory integration you configured) and draft policies. Finishing Setup runs every automated check once. After that the worker repeats them every minute.
 
 ## Configuration reference
 
@@ -255,6 +255,7 @@ For your firewall rules, here is every outbound destination the code can contact
 | `https://api.github.com` | api, worker | `GITHUB_ORG` or `GITHUB_REPOS` with `GITHUB_TOKEN` | Read-only GET requests, no redirects, 6 second timeout |
 | Your Okta org API | api, worker | `SSO_PROVIDER=okta` and `OKTA_CHECKS_TOKEN` | Read-only inventory requests |
 | `https://admin.googleapis.com` | worker | `SSO_PROVIDER=google_workspace` and `GOOGLE_DIRECTORY_TOKEN` | Directory user list for your domain, every 15 minutes |
+| BYO AI | api | Configure [BYO AI](#byo-enterprise-ai) and request advice or polish | Redacted questions and workspace metadata, or recognized topics and statuses for polish |
 | Your optional model endpoint | api | Set `QUESTIONNAIRE_LLM_URL` and select **Polish draft with configured model** | Recognized question and control topics, control statuses and optional `QUESTIONNAIRE_LLM_MODEL`. Disabled by default. No redirects. Timeout after 20 seconds |
 | Your Salesforce instance or webhook | api | `TRUST_CRM_URL` | The requester's email domain only, 3 second timeout, no redirects |
 | Docker and npm registries | your build host | Building the image | Image and package downloads. Nothing from your workspace |
@@ -304,3 +305,15 @@ Use **Download summary** for Markdown or **Print summary** for PDF via the brows
 On Access reviews, use the reviewer's sign-in email. Each system, campaign and reviewer has a separate attestation. Decide every account before signing. Rejected accounts count as revoked, and approved accounts with an exception note count as exceptions. Verify each actual removal separately and record how you checked it. Changes to membership, reviewer, system, decisions or exceptions require a new signature. Renaming the record preserves the signature.
 
 On Auditor Portal, staff and assigned auditors can comment. Editors, administrators and the linked control owner can submit a response. An assigned auditor or administrator can return it with a reason. After resubmission the same acceptance and evidence lock rules apply.
+
+## BYO Enterprise AI
+
+**Advisory only: human review required**
+
+AI is off by default. Leave `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` and `QUESTIONNAIRE_LLM_URL` empty for zero AI egress. Drafting and matching run locally. Only an explicit request from an admin or editor can start inference. Choose `openai` or `anthropic` with a model and key, or `openai-compatible` with a model and explicit base URL. Compatible servers may omit the key.
+
+Set these values in `.env` and recreate the API container. The defaults for official providers are `https://api.openai.com/v1` and `https://api.anthropic.com`. Each requires its own HTTPS origin. Only compatible mode accepts private and loopback servers. In Compose, localhost points inside the API container. Use a reachable service name for a separate model server. Prefer HTTPS. URLs with credentials, queries or fragments disable the adapter. Requests reject redirects and time out after 20 seconds.
+
+The provider receives redacted question text and selected metadata or counts, never files or workspace credentials. Keep secrets out of questions and record descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
+
+Workspace events record `ai.review_evidence`, `ai.advisor` and `ai.questionnaire_polish` with actor, target, provider, model and outcome. Prompts and answers stay out of the audit trail.

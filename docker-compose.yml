@@ -82,7 +82,11 @@ services:
       - ADMIN_HASH
       - SAMPLE_WORKSPACE=${SAMPLE_WORKSPACE:-on}
       - PUBLIC_ORIGIN
-      # Optional questionnaire polish is off by default.
+      # Leave AI settings empty to keep drafting offline.
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_MODEL=${AI_MODEL:-}
       - QUESTIONNAIRE_LLM_URL=${QUESTIONNAIRE_LLM_URL:-}
       - QUESTIONNAIRE_LLM_MODEL=${QUESTIONNAIRE_LLM_MODEL:-}
       - PUBLIC_GUIDES

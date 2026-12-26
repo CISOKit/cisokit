@@ -2,13 +2,13 @@
 
 This handbook covers everything that moves data into or out of a CISOKit instance automatically: the collectors that test your controls, the cloud, identity and code hosting readers behind them, the SCIM provisioning endpoint, the optional Trust Center CRM lookup, and the HTTP routes you can script against to bring your own evidence.
 
-The rule behind all of it: integrations read and never change the systems they look at, and results carry counts and fixed messages, never provider responses. Failures give `Error` or `Not run` with a short fixed message instead of a stack trace full of account ids. That keeps evidence clean of personal data; the troubleshooting section shows how to work with it.
+Collectors read and never change the systems they look at, and results carry counts and fixed messages, never provider responses. Failures give `Error` or `Not run` with a short fixed message instead of a stack trace full of account ids. That keeps evidence clean of personal data; the troubleshooting section shows how to work with it.
 
-Sources: routes in `selfhost/api.mjs` and `selfhost/interactivity.mjs` (there is no separate server module), checks in `selfhost/collectors.mjs`, `aws-checks.mjs`, `idp-checks.mjs` and `github-checks.mjs`, wiring in `selfhost/runtime.mjs` and `selfhost/worker.mjs`.
+Sources include routes in `selfhost/api.mjs`, `selfhost/ai-routes.mjs` and `selfhost/interactivity.mjs`, checks in `selfhost/collectors.mjs`, `aws-checks.mjs`, `idp-checks.mjs` and `github-checks.mjs`, wiring in `selfhost/runtime.mjs` and `selfhost/worker.mjs`.
 
 ## How collection works
 
-1. The worker container (`node selfhost/worker.mjs`) runs every collector, writes a heartbeat to `/tmp/heartbeat`, logs a `collection` event with the failing and drift counts, then sleeps 60 seconds and repeats.
+1. The worker container (`node selfhost/worker.mjs`) logs collection results or a redacted failure, refreshes `/tmp/heartbeat` and waits 60 seconds before trying again. A current heartbeat means the worker is running. Check the logs for collection failures.
 2. An admin can run the same collection on demand with **Run checks now** in System health, which calls `POST /api/cloud/check`. Completing setup also runs one collection.
 3. Both paths take a per-tenant advisory lock (`withCollectionLock`), so a manual run and a scheduled run never interleave writes.
 4. Each check returns one of the four `Test result` choices: `Passed`, `Failed`, `Error` or `Not run`, plus a detail string of at most 200 characters. `defineCheck` in `collectors.mjs` rejects any detail that the redacting logger would alter, so emails, long tokens and URLs with credentials cannot end up in a result.
@@ -443,3 +443,15 @@ Then look at the platform:
 - [SSO_SETUP.md](SSO_SETUP.md) and [OKTA_SETUP.md](OKTA_SETUP.md): sign-in, groups and SCIM
 - [TERRAFORM.md](TERRAFORM.md): the AWS task roles and settings
 - [ADR 0008 collectors](adr/0008-collectors.md): why collectors read and never write
+
+## BYO Enterprise AI
+
+**Advisory only: human review required**
+
+AI is off by default. Leave `AI_PROVIDER`, `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` and `QUESTIONNAIRE_LLM_URL` empty for zero AI egress. Drafting and matching run locally. Only an explicit request from an admin or editor can start inference. Choose `openai` or `anthropic` with a model and key, or `openai-compatible` with a model and explicit base URL. Compatible servers may omit the key.
+
+Use `POST /api/ai/review-evidence` with `controlId` to review a control and its linked evidence. Use `POST /api/ai/advisor` with a `question` of up to 1,000 characters for computed workspace facts. Inference shares a per-user limit of 12 requests per minute. OpenAI and compatible servers use Chat Completions. Anthropic uses Messages. For Ollama, vLLM or a private gateway, include the API path prefix in the base. The adapter appends `/chat/completions`. See [server settings](SELF_HOSTING.md#byo-enterprise-ai).
+
+The provider receives redacted question text and selected metadata or counts, never files or workspace credentials. Keep secrets out of questions and record descriptions. Questionnaire polish sends only recognized topic words and control statuses. A configured `QUESTIONNAIRE_LLM_URL` takes precedence for polish and uses its existing optional `QUESTIONNAIRE_LLM_MODEL`.
+
+Workspace events record `ai.review_evidence`, `ai.advisor` and `ai.questionnaire_polish` with actor, target, provider, model and outcome. Prompts and answers stay out of the audit trail.

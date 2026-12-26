@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { loadViews } from "@/lib/saved-views";
+import { readTableState } from "@/lib/table-state";
 import { Inbox } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
@@ -8,6 +11,8 @@ import { OwnerDigestPanel } from "./OwnerDigest";
 export interface MyItemsProps {
   /** Lists this role can read. A list the role cannot read is left out. */
   lists: OpenItemLists;
+  email?: string;
+  people?: Record<string, string>[];
   /** Today as YYYY-MM-DD. */
   today: string;
   href?: (key: string) => string;
@@ -15,9 +20,26 @@ export interface MyItemsProps {
 
 const TYPES = ["Action", "Control", "Evidence", "Risk", "Access review", "Auditor request"] as const;
 
-/** One queue of open work across modules, most urgent first. Filter by owner and save the view as yours. */
-export function MyItems({ lists, today, href }: MyItemsProps) {
-  const items = openItems(lists, today, href);
+type Scope = "mine" | "team";
+const normalize = (value = "") => value.trim().replace(/\s+/g, " ").toLowerCase();
+
+export function itemScope(rows: OpenItem[], email = "", people: MyItemsProps["people"] = [],
+  search = "", saved = false, choice?: Scope) {
+  const identity = normalize(email);
+  const names = people.filter(p => identity && normalize(p.Email) === identity).map(p => normalize(p.title));
+  const aliases = new Set([identity, ...names].filter(Boolean));
+  const mine = rows.filter(row => aliases.has(normalize(row.Owner)));
+  const { q, status, filters, ids, view } = readTableState(search);
+  const filtered = saved || q || status || Object.keys(filters).length || ids.length || view;
+  const scope = mine.length ? choice ?? (filtered ? "team" : "mine") : "team";
+  return { scope, mine, items: scope === "mine" ? mine : rows };
+}
+
+export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
+  const [choice, setChoice] = useState<Scope>();
+  const all = openItems(lists, today, href);
+  const {scope, mine, items} = itemScope(all, email, people,
+    typeof location === "undefined" ? "" : location.search, !!loadViews("my-items").length, choice);
   const counts = TYPES.map(type => [type, items.filter(item => item.type === type).length] as const).filter(([, n]) => n > 0);
   const urgent = items.filter(item => ["Overdue", "Failed test", "Review overdue", "Acceptance expired"].includes(item.reason)).length;
   return (
@@ -27,11 +49,19 @@ export function MyItems({ lists, today, href }: MyItemsProps) {
           <h2 id="my-items-title" className="!m-0">Open work</h2>
           <p className="!m-0 text-sm text-muted-foreground">
             {items.length
-              ? items.length + (items.length === 1 ? " open item" : " open items") + (urgent ? ", " + urgent + " urgent." : ".") +
-                " Choose your name in the owner filter, then save the view to keep it as your list."
+              ? items.length + (items.length === 1 ? " open item" : " open items") + (urgent ? ", " + urgent + " urgent." : ".")
               : "Nothing is waiting. Failed tests, stale evidence, due reviews and open actions appear here."}
           </p>
         </div>
+        <div role="group" aria-label="Assignment scope" className="flex gap-2">
+          <button className={scope === "mine" ? "btn-primary" : "btn-secondary"} disabled={!mine.length}
+            aria-pressed={scope === "mine"} onClick={() => setChoice("mine")}>My items ({mine.length})</button>
+          <button className={scope === "team" ? "btn-primary" : "btn-secondary"}
+            aria-pressed={scope === "team"} onClick={() => setChoice("team")}>All team items ({all.length})</button>
+        </div>
+        {!!all.length && !mine.length && <p className="text-sm text-muted-foreground">
+          No open assignments matched your account. Showing team items.
+        </p>}
         {counts.length > 0 && (
           <ul className="flex flex-wrap gap-2" aria-label="Open items by type">
             {counts.map(([type, n]) => (
