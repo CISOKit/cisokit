@@ -1,3 +1,8 @@
+/**
+ * Prepare instance diagnostics for storage and administrator review.
+ * Treat client values as untrusted. Redaction matches field names and known
+ * patterns, so callers should keep raw secrets out of diagnostic messages.
+ */
 import { randomUUID } from 'node:crypto';
 import { redactAuditPayload } from './siem-audit.mjs';
 
@@ -48,6 +53,7 @@ export function createInstanceLogger(store, options = {}) {
   return {
     record(entry) {
       try {
+        // Callers must supply a trusted timestamp and request ID. Both bypass pattern redaction.
         const safe = { ...redact(entry), timestamp: entry.timestamp, requestId: entry.requestId };
         const { actor, summary, detail, ...output } = safe;
         (options.write || (line => process.stdout.write(line)))(JSON.stringify({ event: 'instance_log', ...output, summary: redactAuditPayload(summary), ...(detail && { detail: redactAuditPayload(detail) }) }) + '\n');

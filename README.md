@@ -15,13 +15,11 @@ If someone just asked you to "get us audit ready," this is for you. CISOKit brin
 
 ## Why we built it
 
-The bar for managing compliance should not be the $30,000 to $100,000 a year that some companies pay for GRC tools. We built CISOKit so a capable security team can run a real compliance program without paying that price just to get started.
+You shouldn't need an expensive commercial suite to run a compliance program. When two frameworks ask for the same access review, you should be able to collect it once, link it to both and share just the evidence your auditor needs.
 
-We built this for the security lead who has just been handed "get us audit ready" and a deadline: the first security hire, or a fractional CISO carrying several clients. You probably know the controls already. What you lack is one place to keep evidence straight, a way to show an auditor exactly what they asked for and nothing more, and a way to stop rebuilding the same spreadsheet every quarter.
+With Self-Hosted, your data stays in your Postgres database and object store. You control the key service, whether you use a local wrapping key or AWS KMS. See [what the software sends to CISOKit](#what-the-software-sends-to-cisokit) before connecting outside services.
 
-The self-hosted edition exists because some teams would rather not put access lists, vendor contracts and incident notes in someone else's database. That is a healthy instinct. Here your data stays in your Postgres, your object store and your key service, and the app sends nothing to CISOKit unless you configure it to ([details](#what-the-software-sends-to-cisokit)).
-
-It is also honest about its limits. Risk scoring is illustrative, and framework references help you map work rather than certify it. The [GRC inventory](docs/GRC_INVENTORY.md) lists what ships today and what is still being ported.
+Risk scoring is illustrative, and framework references help you map work rather than certify it. The [GRC inventory](docs/GRC_INVENTORY.md) lists what ships today and what is still being ported.
 
 ![CISOKit Overview with Fix these first, Needs attention, Since your last visit and Workspace setup](docs/screenshots/overview-dashboard.png)
 
@@ -91,11 +89,9 @@ Press **Ctrl+K** (**Cmd+K** on macOS), or **/** outside a form field, to search 
 
 ![Command palette with quick actions and keyboard hints](docs/screenshots/command-palette.png)
 
-## Getting it running
+## Quick start
 
-You can be clicking around the sample in a few minutes, and have your own workspace up shortly after. Start with the tour, then decide whether you want it on a laptop, a VPS or AWS.
-
-Prefer to follow along on screen first? Watch the [2:32 walkthrough](https://cisokit.com/#why-we-did-it). The online [how-to guides](https://cisokit.com/how-to) cover the same three setup steps, and [Deploy with Claude](DEPLOY_WITH_CLAUDE.md) walks through them here in the repo.
+Use Docker Compose v2 for a local tour. For your own instance, you can [generate settings](#generate-instance-settings) or follow the [Docker setup with preflight checks](#set-up-your-own-docker-workspace). For AWS, start with [Terraform](#aws-with-terraform).
 
 ### Five-minute Docker quickstart
 
@@ -107,7 +103,25 @@ docker compose up
 
 Open the [sample workspace](http://127.0.0.1:8080/sample) for a read-only tour with synthetic data. No sign-in needed. On a VPS, forward port 8080 with `ssh -N -L 8080:127.0.0.1:8080 user@your-vps` from your laptop. Compose listens on loopback.
 
-Liked what you saw? To save your own work, stop the tour with Ctrl+C, [configure operator sign-in](#set-up-your-own-docker-workspace), then open [Setup](http://127.0.0.1:8080/setup). Two things trip up almost everyone on that first real run: a `.env` file and a git remote. Both are covered in the gotchas just below.
+Stop the tour with Ctrl+C before setting up your own instance.
+
+### Generate instance settings
+
+With Node 24 and Docker running, use `./cisokit-setup` to generate configuration. Give it a new path in a private directory outside the checkout.
+
+```sh
+./cisokit-setup --target docker-local --out "$HOME/cisokit-local.env"
+```
+
+Move the generated password from the adjacent `.admin-password` file into your password manager, then delete the password file. Protect the settings file too. It contains the backup passphrase. Set `PUBLIC_ORIGIN` to the exact URL you will open, including the port.
+
+```sh
+PUBLIC_ORIGIN=http://127.0.0.1:8080 docker compose --env-file "$HOME/cisokit-local.env" up
+```
+
+Open [Setup](http://127.0.0.1:8080/setup) and sign in. The generator writes `.env` in the checkout if you omit `--out`. The separate review workflow below rejects that file and reads settings from your shell.
+
+### Set up your own Docker workspace
 
 If you would rather have Claude drive, paste this prompt:
 
@@ -121,9 +135,7 @@ and walk me through preflight, configure and local bootstrap in one shell.
 I'll handle secrets privately. Never read or print them. Keep volumes intact.
 ```
 
-### Set up your own Docker workspace
-
-This is condensed from [the three setup steps](DEPLOY_WITH_CLAUDE.md). Each step prints one expected line, shown as a comment, so you always know whether it worked.
+For a deployment with preflight and bootstrap checks, follow [the three setup steps](DEPLOY_WITH_CLAUDE.md). The comments below show what to expect at each step.
 
 **You need:** Docker Engine 24 or later with Compose v2, Node 24 with npm, git and Terraform 1.9 or later, plus about 4 GB of free memory. Terraform is needed even locally because preflight validates the AWS module offline. Full requirements are in [Self-hosting](docs/SELF_HOSTING.md#requirements).
 
@@ -217,40 +229,18 @@ the runtime secret, image digest, migration and then enable_service=true.
 Use only mocked plans. No AWS calls, secrets, pushes, DNS changes or apply.
 ```
 
-## Locking it down and running repeatable audits
+## Architecture and security model
 
-Getting it running is the easy part. Before you put real access lists and contracts in it, you will want to know how it is built, how to harden it and how audits actually flow through it. Here is the short version.
+Follow a request from the browser to encrypted storage in [Architecture](docs/ARCHITECTURE.md). The [data model](docs/DATA_MODEL.md) explains what Postgres holds. Use the [threat model](docs/THREAT_MODEL.md) and [access matrix](docs/ACCESS_MATRIX.md) to review who can read or change it.
 
-### Architecture and security at a glance
+## Operating your program
 
-A small stack you can read in an afternoon. The full picture is in [Architecture](docs/ARCHITECTURE.md) and [Threat model](docs/THREAT_MODEL.md).
-
-| Service | What it does |
-| --- | --- |
-| `web` | Serves the SPA with CSP and security headers, proxies `/api`, `/sso` and `/scim`. The only service with a published port, bound to `127.0.0.1` |
-| `api` | Authorization, roles, sessions, OIDC and SAML, SCIM, setup, sampling, packs, invites, Trust Center, encrypted export |
-| `worker` | Runs the read-only automated checks every minute, keeps control test history and opens drift actions |
-| `postgres` | PostgreSQL 17 with three tables: `tenant_keys`, `records` and `transient` |
-| `store` | SeaweedFS locally, or S3 with KMS default encryption on AWS. Objects are sealed by the app before they arrive |
-| `init` | Local only. Generates the tenant id, local wrapping key and service passwords into named volumes, with no network |
-
-**Tenant isolation.** Every table has row level security enabled and forced, matching rows to `current_setting('app.tenant')`. Each database call runs in a transaction that sets `app.tenant` first, the app role has no BYPASSRLS, and lint fails if a migration adds a table without these policies ([ADR 0003](docs/adr/0003-tenant.md)).
-
-**Envelope encryption.** Records are sealed with AES-256-GCM under a per-tenant data key, with authenticated data binding tenant, kind, record id and key version, so a ciphertext copied elsewhere fails to open. Data keys are wrapped by AWS KMS or a 32 byte local key in its own volume. Contact fields get an HMAC blind index for lookups without decrypting ([ADR 0002](docs/adr/0002-envelope.md)). Sessions live in Postgres keyed by an HMAC of the token.
-
-**CSK1 encrypted archives.** Exports are `.cskx` files: a version tag, a salt and authenticated ciphertext under a scrypt key from a per-export passphrase. Sessions, invites, directory accounts and wrapping keys stay behind ([Archive format](docs/ARCHIVE_FORMAT.md)).
-
-**No phone-home telemetry.** No usage analytics or error reporting that contacts CISOKit.
-
-**A minimal runtime image.** The final stage is `FROM scratch`: Node, the musl loader, the C++ runtime, CA certificates, production dependencies and the app, with no shell or package manager, running as `USER 1000:1000`. Compose adds a read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges`, process limits and internal-only `database` and `evidence` networks. Base images are pinned by digest.
-
-Before you invite anyone, work through the [hardening checklist](docs/HARDENING.md). It is the difference between a demo and a system you can defend.
+Start with the [administrator guide](docs/ADMIN_GUIDE.md) to assign roles and set up checks. Before inviting staff, work through [hardening](docs/HARDENING.md) and rehearse a [full restore](docs/BACKUP_AND_DR.md#restore-drill). Keep the [runbook](docs/RUNBOOK.md) and [upgrade guide](docs/UPGRADE.md) handy for maintenance.
 
 ### Enterprise lifecycle tools
 
 For day-two operations, use the lifecycle tools from the repository root. Supply credentials through the protected operator environment and review each command's help before use.
 
-- `./cisokit-setup` prepares instance configuration.
 - `./cisokit-doctor` checks configuration and instance readiness.
 - `./cisokit-upgrade --to v1.2.3 --dry-run` prints the upgrade plan. Execution is disabled in this release.
 - `./cisokit-restore-drill` decrypts and integrity-checks a backup. For a full restore use `scripts/restore-local.ps1`.
@@ -265,7 +255,7 @@ For production, combine `docker-compose.yml` with `docker-compose.prod.yml` and 
 
 ### SIEM streaming
 
-Your SOC will want the audit trail. Set `SIEM_AUDIT_STDOUT=on` to stream structured JSON audit events to container stdout. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET`; protect the secret in the operator environment. In System, administrators can use Instance Security & Lockdown to review readiness and remediation steps.
+With the production Compose override, set `SIEM_AUDIT_STDOUT=on` to stream structured JSON audit events to container stdout. An optional HTTPS webhook uses `SIEM_WEBHOOK_URL` and `SIEM_WEBHOOK_SECRET`. Protect the secret in the operator environment. In System, administrators can use Instance Security & Lockdown to review readiness and remediation steps.
 
 ### Audits and the auditor view
 
@@ -302,7 +292,9 @@ Both editions share the same core readiness and evidence workflows. The shared m
 | Price | No charge | $79 per user per month |
 | External auditor access | No charge | Free |
 
-**Moving between them.** You can move a Self-Hosted workspace to CISOKit Cloud in three steps: export a migration bundle from System health or with the export command, preview it in your Cloud workspace, then confirm the import. See [Move from Self-Hosted to CISOKit Cloud](docs/MIGRATE_TO_CLOUD.md) for the full walkthrough. The software never transfers an archive for you. Opening a hosting link sends only `from` (the page it came from) and `v` (the release), and only when `MANAGED_HOSTING_URL` is set. [Hosting and migration](docs/MANAGED_HOSTING.md) has the questions to ask before any handoff.
+### Moving from Self-Hosted to Cloud
+
+[Export a migration ZIP](docs/MIGRATE_TO_CLOUD.md), preview it in Cloud and confirm the import. You transfer the file yourself. It contains **unencrypted evidence**, so protect it in transit and delete it when you're done. Keep a separate [encrypted recovery archive](docs/ARCHIVE_FORMAT.md) for restores.
 
 ## License and support
 
@@ -318,29 +310,4 @@ If you find a security issue, please report it through the [security policy](SEC
 
 ### Documentation map
 
-Every guide is plain Markdown. Most also open under Help inside CISOKit. The [documentation hub](docs/README.md) organizes them by role.
-
-| Guide | What it covers |
-| --- | --- |
-| [Deploy with Claude](DEPLOY_WITH_CLAUDE.md) | Go from a clean checkout to a verified instance in three steps |
-| [Self-hosting](docs/SELF_HOSTING.md) | Install, finish first run and look up every setting |
-| [Administrator guide](docs/ADMIN_GUIDE.md) | Run the workspace day to day |
-| [Working in CISOKit](docs/WORKSPACE.md) | Learn the daily flows |
-| [Data model](docs/DATA_MODEL.md) | Record kinds, fields and storage |
-| [Access matrix](docs/ACCESS_MATRIX.md) | What each of the five roles can read and change |
-| [Integrations](docs/INTEGRATIONS.md) | Cloud, directory, code hosting and CRM sources |
-| [Sign-in and directory setup](docs/SSO_SETUP.md) | Okta, Google Workspace or Microsoft Entra ID over OIDC or SAML, plus SCIM |
-| [Architecture](docs/ARCHITECTURE.md) | Services, request flow and keys |
-| [Threat model](docs/THREAT_MODEL.md) | Trust boundaries, STRIDE threats, search privacy |
-| [Hardening checklist](docs/HARDENING.md) | Lock it down before admitting staff |
-| [Operator runbook](docs/RUNBOOK.md) | Deploy, roll back, fix problems, key maintenance |
-| [Move from Self-Hosted to CISOKit Cloud](docs/MIGRATE_TO_CLOUD.md) | Export, review and import your workspace |
-| [Backup and disaster recovery](docs/BACKUP_AND_DR.md) | Protect data and keys, rehearse a restore |
-| [Upgrade and maintenance](docs/UPGRADE.md) | Test, apply and roll back a release |
-| [AWS deployment kit](docs/TERRAFORM.md) | What the Terraform module creates and the operator sequence |
-| [Archive format](docs/ARCHIVE_FORMAT.md) | What a CSK1 export contains and how it is verified |
-| [Search records and guides](docs/SEARCH_AND_DOCS.md) | Find anything with Ctrl+K |
-| [Hosting and migration](docs/MANAGED_HOSTING.md) | Compare editions and prepare a migration file |
-| [Practitioner guides](docs/guides/) | Twelve task guides, from first Setup to the Trust Center |
-| [Decision records](docs/adr/README.md) | Why the core designs were chosen |
-| [Security policy](SECURITY.md) | Report a vulnerability |
+[Find your path through the docs](docs/README.md) by role, from a first evaluation to an audit or a restore drill.

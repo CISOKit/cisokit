@@ -1,8 +1,6 @@
 # Architecture
 
-This is the map of how CISOKit Self-Hosted Edition fits together: which processes run, how a request gets from a browser to an encrypted row in PostgreSQL, where the keys live, and why it was built this way. It is written for the person who will run it and answer for it in a security review. Every name below (files, tables, environment variables, routes) comes from this repository. If you change one of them in code, change it here too.
-
-Short version: a small Express 5 API holds all identity, authorization and encryption logic. A React SPA built with Vite renders the workspace and only hides what a role cannot use. PostgreSQL stores three tables, every row is tenant-scoped by forced row level security, and every record body is sealed with AES-256-GCM before it reaches the database. The runtime image is built `FROM scratch`, so it contains Node, a few shared libraries, CA certificates and the app. Nothing else.
+The browser renders the workspace. The Express API decides which operations a caller may perform. Both the API and the scheduled worker can decrypt tenant data, so include both processes in your security review.
 
 Related reading:
 
@@ -16,22 +14,29 @@ Related reading:
 Six containers in Docker Compose, three of them running the same image with a different entry point. On AWS the web, api and worker containers share one ECS task and a separate migration task replaces init.
 
 ```mermaid
-flowchart LR
-  browser["Browser"] -->|"HTTPS"| edge["TLS gateway (local) or ALB + WAF (AWS)"]
-  edge --> web["web: selfhost/web.mjs, port 8080"]
-  web -->|"/api, /sso, /scim"| api["api: selfhost/api.mjs, port 3000"]
-  worker["worker: selfhost/worker.mjs, every 60 s"]
-  api --> pg[("PostgreSQL 17: tenant_keys, records, transient")]
+flowchart TB
+  browser["Browser"] --> web
+  subgraph app["Application processes"]
+    web["Web proxy"] -->|"/api, /sso, /scim"| api["Express API<br/>Server-side RBAC and rate limits"]
+    worker["Scheduled worker"]
+  end
+  subgraph data["Storage and keys you control"]
+    pg[("Postgres<br/>Tenant scope and forced row level security")]
+    store[("SeaweedFS or Amazon S3<br/>Envelope-encrypted evidence")]
+    keys["Data key wrapping<br/>Local key or AWS KMS"]
+  end
+  api --> pg
+  api --> store
+  api --> keys
   worker --> pg
-  api --> store[("Evidence objects: SeaweedFS S3 (local) or Amazon S3")]
   worker --> store
-  api --> kek["Wrapping key: local file or AWS KMS"]
-  worker --> kek
-  idp["Okta, Google Workspace, Entra ID"] -->|"SCIM push"| edge
-  api -->|"OIDC discovery and token exchange"| idp
-  worker -->|"read-only checks"| ext["GitHub, Okta, Google directory, AWS APIs"]
-  init["init: selfhost/init.mjs, no network"] -.->|"writes once"| vols[("local, database, storage volumes")]
+  worker --> keys
+  api -.-> siem["Optional HTTPS SIEM webhook<br/>Address blocklist and pinned lookup"]
+  api -.-> providers["Configured identity, CRM or check providers"]
+  worker -.-> checks["Configured directory and check providers"]
 ```
+
+The API checks user permissions. Postgres enforces a separate tenant boundary through transaction-local `app.tenant`. The app seals evidence before upload and stores wrapped data keys in Postgres. Default local operation needs no external provider calls, but Compose does not block all egress. Dotted arrows show optional calls. The SIEM sender checks every resolved address and connects to a selected answer. Other integrations have their own checks.
 
 | Service | Entry point | What it does |
 | --- | --- | --- |

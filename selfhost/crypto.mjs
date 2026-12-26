@@ -1,3 +1,8 @@
+/**
+ * Seal application data and wrap tenant keys locally or with AWS KMS.
+ * Callers must reproduce the exact JSON bytes of the authenticated context.
+ * Key wrapping binds the tenant, version and purpose to the wrapped key.
+ */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, hkdfSync } from "node:crypto";
 import {
   KMSClient,
@@ -7,6 +12,7 @@ import {
 } from "@aws-sdk/client-kms";
 
 export function seal(key, context, data) {
+  // The base64 box has no length fields. Readers expect a 12-byte IV and a trailing 16-byte tag.
   const iv = randomBytes(12),
     c = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
   c.setAAD(Buffer.from(JSON.stringify(context)));

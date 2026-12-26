@@ -1,3 +1,8 @@
+/**
+ * Render workspace routes, sample views and navigation in the browser.
+ * Route and role checks here guide the user. The API must independently
+ * check access to records, including those reached through a direct URL.
+ */
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";

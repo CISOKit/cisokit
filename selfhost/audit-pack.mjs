@@ -1,3 +1,8 @@
+/**
+ * Package caller-scoped audit material and checksums for external review.
+ * Only approved or accepted items qualify for the evidence directory.
+ * Receipts travel separately and checksums alone cannot establish authorship.
+ */
 import { createHash } from "node:crypto";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");

@@ -1,3 +1,8 @@
+/**
+ * Seal evidence before it crosses the S3 boundary and authenticate it on read.
+ * The version selects a tenant key and also binds the object to that version,
+ * the tenant and the requested object ID through GCM authenticated data.
+ */
 import {
   S3Client,
   CreateBucketCommand,

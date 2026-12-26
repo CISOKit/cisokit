@@ -1,3 +1,8 @@
+/**
+ * Send selected audit fields to stdout or a configured HTTPS webhook.
+ * By default, reject the whole DNS answer set if any address is blocked.
+ * Delivery is best effort. The bounded queue can drop events under load.
+ */
 import { createHmac, randomUUID, randomBytes } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
@@ -28,6 +33,7 @@ export async function sendWebhook(url, secret, body, allowPrivate) {
   const host = target.hostname.replace(/^\[|\]$/g,'');
   const addresses = isIP(host) ? [{address:host,family:isIP(host)}] : await lookup(host,{all:true,verbatim:true});
   if (!addresses.length || (!allowPrivate && addresses.some(a => !allowed(a.address)))) throw Error('Webhook address rejected');
+  // Reuse a checked answer for the connection so a second DNS lookup cannot change the destination.
   const selected = addresses[0];
   await new Promise((resolve,reject) => {
     const req = request(target,{method:'POST',headers:{'Content-Type':'application/json',...(secret && {'X-CISOKit-Signature':signSiemPayload(body,secret)})},lookup:(_host,opts,cb)=>opts.all ? cb(null,[selected]) : cb(null,selected.address,selected.family),timeout:5000},res=>{ res.resume(); res.on('end',()=>res.statusCode >= 200 && res.statusCode < 300 ? resolve() : reject(Error('Webhook failed'))); });

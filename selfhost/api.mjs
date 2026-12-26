@@ -1,3 +1,8 @@
+/**
+ * Enforce session, role and resource checks at the Express boundary.
+ * Public routes precede the session gate. Protected handlers still need to
+ * check the requested action and any invite scope before returning records.
+ */
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip } from "./audit-pack.mjs";
 import { mountProgram } from "./program.mjs";
@@ -1510,6 +1515,7 @@ export async function createApi() {
        (previous["Period end"]||"")!==data["Period end"] || (previous["Period start"]||"")!==data["Period start"]);
     const saved = await tx(async c => {
       const scoped = repository(ring, fn => fn(c));
+      // Match bulk access edits in interactivity.mjs by taking the tenant lock before the row lock.
       if (kind === "access") await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [tenant]);
       if (kind === "audits" && data.prior_audit_id !== (previous?.prior_audit_id || "")) {
         await c.query("SELECT pg_advisory_xact_lock(hashtext(current_setting('app.tenant')), hashtext('audit-links'))");

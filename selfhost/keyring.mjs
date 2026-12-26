@@ -1,3 +1,8 @@
+/**
+ * Rotate encrypted records and rewrap tenant keys in the supplied key ring.
+ * Record rotation rebuilds keyed indexes. Rewrapping preserves the data keys
+ * and versions so existing ciphertext remains readable.
+ */
 import { recordTerms } from "./search.mjs";
 import { seal, open, index } from "./crypto.mjs";
 

@@ -1,12 +1,28 @@
 # CISOKit documentation
 
-Welcome. Every guide here is plain Markdown that you can read on disk, in your Git viewer or inside the app. Most of them also open under Help in CISOKit, and Search (Ctrl+K, or Cmd+K on macOS) finds their sections alongside your records.
+## Why CISOKit exists
 
-You do not need to read all of this. Find the role below that sounds most like you, start with the first link and follow the trail. If you only have ten minutes, read [the three setup steps](../DEPLOY_WITH_CLAUDE.md) and [Get started](guides/getting-started.md), and you will have a working instance.
+You can run a compliance program without buying an expensive suite or handing over your evidence. With Self-Hosted, you control Postgres, the object store and the keys. [Why we built it](../README.md#why-we-built-it) explains the tradeoffs.
 
-Outside this repository: watch the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it), follow the online [how-to guides](https://cisokit.com/how-to), compare [Self-Hosted vs CISOKit Cloud](https://cisokit.com/features), and visit [cisokit.com](https://cisokit.com) for more info.
+## Quick start
 
-CISOKit is a readiness and evidence workflow tool, not legal advice, an accredited audit, or a formal certification.
+Try the [Docker Compose v2 sample](../README.md#five-minute-docker-quickstart) with synthetic records. For your own workspace, [generate settings with `./cisokit-setup`](../README.md#generate-instance-settings), follow the [three-step Docker deployment](../DEPLOY_WITH_CLAUDE.md) or [deploy on AWS with Terraform](TERRAFORM.md).
+
+## Architecture and security model
+
+Trace a request through [Architecture](ARCHITECTURE.md) and the [data model](DATA_MODEL.md). Review the [threat model](THREAT_MODEL.md) for trust boundaries and the [access matrix](ACCESS_MATRIX.md) for role permissions.
+
+## Operating your program
+
+Use the [administrator guide](ADMIN_GUIDE.md) for workspace decisions and the [runbook](RUNBOOK.md) for instance maintenance. Rehearse [backup and recovery](BACKUP_AND_DR.md), check [hardening](HARDENING.md) before admitting staff and plan [upgrades](UPGRADE.md).
+
+## Moving between Self-Hosted and Cloud
+
+[Compare hosting responsibilities](MANAGED_HOSTING.md), then follow [the Self-Hosted to Cloud migration guide](MIGRATE_TO_CLOUD.md) to review the export before importing it. The Cloud ZIP contains unencrypted evidence. Use a [CSK1 archive](ARCHIVE_FORMAT.md) for Self-Hosted recovery.
+
+## Find your role
+
+Choose a trail below. Most guides also open in Help. Press Ctrl+K (Cmd+K on macOS) to search their sections alongside your records.
 
 ## First-time evaluator
 
@@ -19,8 +35,6 @@ You want to know whether CISOKit fits before you commit any real data. Good inst
 5. [Workspace glossary](guides/glossary.md): the terms you will see everywhere, such as Covered, Partial, Gap and mapping receipt.
 6. [Hosting and migration](MANAGED_HOSTING.md): how self-hosting compares with CISOKit Cloud, so you can decide who should operate it.
 7. [GRC inventory](GRC_INVENTORY.md): what ships today and what is still being ported. Read this before you promise anything to your leadership.
-
-Two things trip up almost everyone on the first run: do not create a `.env` file (the scripts refuse to run with one), and remove any git remote from your local checkout before preflight. The [main README](../README.md#five-minute-docker-quickstart) explains both.
 
 ## Security engineer or administrator
 
@@ -71,7 +85,7 @@ You keep it running, backed up and patched. These are the guides you will come b
 | [Upgrade and maintenance](UPGRADE.md) | Test a release candidate, apply it and roll back |
 | [AWS deployment kit](TERRAFORM.md) | Review what the Terraform module creates and the operator plan, migrate and apply sequence |
 | [Archive format](ARCHIVE_FORMAT.md) | Check what a CSK1 encrypted export contains and how its integrity is verified |
-| [Hosting and migration](MANAGED_HOSTING.md) | Decide who owns recovery and prepare an encrypted migration file |
+| [Hosting and migration](MANAGED_HOSTING.md) | Decide who owns recovery and protect the migration ZIP |
 
 The one rule that matters most: keep the named volumes, especially `local`. It holds the tenant id and local wrapping key, and losing it makes every record unreadable. A database dump alone also omits evidence objects and key material, so rehearse the full [restore drill](BACKUP_AND_DR.md#restore-drill) before your first upgrade.
 
@@ -121,23 +135,11 @@ For quick reference, here is every guide in [guides/](guides/) in one list:
 11. [Trust Center](guides/trust-center.md)
 12. [Workspace glossary](guides/glossary.md)
 
-## Release review and planning
+## Release review
 
-These are for maintainers and reviewers checking a release candidate. They do not open under Help.
-
-| Guide | Use it to |
-| --- | --- |
-| [Release notes](RELEASE_NOTES.md) | See what the 0.2.0 release candidate includes, how to install it and its known limits |
-| [Gaps triage](GAPS_TRIAGE.md) | See which open items block the release candidate, which are accepted limits and where each is documented |
-| [Self-host verification](SELF_HOST_REVIEW.md) | Read the latest local gate and browser drill results |
-| [Open-core release and sync](OPEN_CORE_SYNC.md) | Prepare and verify the public snapshot |
-| [Changelog](../CHANGELOG.md) | See what changed in each release candidate |
+[Self-host verification](SELF_HOST_REVIEW.md) records local checks and browser drills for the build under review.
 
 When you check the authenticated browser run, compare the route list, restore drill and tenant isolation results with the same build's evidence index. A signed-out visit only checks public navigation. Confirm the source digest in `e2e-flows.json` matches the review before relying on its restore or access results.
-
-## Not documentation
-
-`docs/ollama-drafts/`, `docs/xai-reviews/`, `docs/claude-design/` and `docs/design/` hold machine drafts, review notes and design working papers. They can be out of date or wrong, and they are excluded from the image and the release copy. When a draft disagrees with a guide listed above, the guide and the code win.
 
 ## Example: find the restore drill
 

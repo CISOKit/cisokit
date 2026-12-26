@@ -1,3 +1,8 @@
+/**
+ * Calculate illustrative risk scores and synchronize mitigation actions.
+ * The API authorizes writes and supplies the transaction. A complete acceptance
+ * with a past review date is expired even if it has an approver.
+ */
 import { levels } from "./model.mjs";
 
 // Completing a POAM item is a deliberate decision. Editing the score or

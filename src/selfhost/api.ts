@@ -1,3 +1,8 @@
+/**
+ * Send JSON requests from the browser and retain request IDs for diagnostics.
+ * Sample mode rejects calls with a body before sending. The generic result
+ * type describes the expected response without validating it at runtime.
+ */
 export let lastRequestId: string | null = null;
 export class RequestError extends Error {
   constructor(public status: number, public problem?: import("./components/ActionError").Problem) {
