@@ -7,7 +7,7 @@ import { ticketSample } from "./inventory-import.mjs";
 import { sendWebhook } from "./siem-audit.mjs";
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip } from "./audit-pack.mjs";
-import { mountProgram } from "./program.mjs";
+import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
 import { trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
@@ -37,7 +37,7 @@ import {
   scim,
   hosting,
   hostingLink,
-  digest,
+  digest, equal,
   roleFor,
   finishSignIn,
   groupMapping,
@@ -64,7 +64,8 @@ import { exportRecords } from "./archive.mjs";
 import { cloudMigration } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
-import { verify } from "./operator.mjs";
+import { mailStatus, mailbox, isMailConfigured, notification, sendMail } from "./mailer.mjs";
+import { encode, verify } from "./operator.mjs";
 import { plan } from "./sampling.mjs";
 import { coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
 import { checks as collectorChecks } from "./collectors.mjs";
@@ -120,7 +121,7 @@ async function session(db, res, user) {
   res.cookie("sid", token, cookie);
   log("login");
 }
-export async function createApi() {
+export async function createApi(mailDeps = {}) {
   const app = express();
   const ring = await initialize(),
     db = repository(ring);
@@ -224,7 +225,7 @@ export async function createApi() {
     const test = req.query.test === "1";
     if (test) {
       const current = await db.recall("session", req.cookies.sid);
-      if (!current || current.invite || (!current.local &&
+      if (!current || current.invite || (current.local && !localEnabled()) || (!current.local &&
           await roleFor(env, db, current.email, current.groups) !== "admin")) return res.sendStatus(403);
     }
     const auth = await adapter(env);
@@ -282,17 +283,76 @@ export async function createApi() {
     if (req.method !== "GET" && req.get("origin") !== origin) return res.sendStatus(403);
     next();
   });
+  const localEnabled = () => env.LOCAL_PASSWORD_LOGIN !== "off" && /^s1:[a-f0-9]{32}:[a-f0-9]{64}$/.test(env.ADMIN_HASH);
+  const linkOriginReady = () => {
+    try {
+      const url = new URL(env.PUBLIC_ORIGIN);
+      return env.PUBLIC_ORIGIN === origin && url.origin === origin && (url.protocol === "https:" ||
+        (url.protocol === "http:" && ["127.0.0.1","localhost","[::1]"].includes(url.hostname)));
+    } catch { return false; }
+  };
+  const resetEnabled = () => localEnabled() && mailbox(env.LOCAL_OPERATOR_EMAIL) && isMailConfigured(env) && linkOriginReady();
+  const resetScope = () => digest(JSON.stringify([origin,env.LOCAL_OPERATOR_EMAIL.toLowerCase(),env.ADMIN_HASH])).toString("hex");
+  const operatorHash = async store => {
+    const [override] = await store.list("operator-credential");
+    return override ? override.hash : env.ADMIN_HASH;
+  };
+  const notify = async (template,to,link,detail) => {
+    try {
+      if (!isMailConfigured(env) || !linkOriginReady()) return {attempted:false,sent:false,outcome:"skipped"};
+      return await sendMail(notification(template,to,link,detail),
+        {...mailDeps,env,store:db,actor:template === "password-reset" ? "System" : "Admin"});
+    } catch { return {attempted:false,sent:false,outcome:"failed"}; }
+  };
+  const resetLimits = action => [
+    rateLimit({windowMs:600000,limit:5}),
+    async (_req,res,next) => await db.reserveReset(action) ? next() : res.sendStatus(429)
+  ];
+  app.post("/api/password-reset/request", ...resetLimits("request"), async (req, res) => {
+    res.json({ok:true});
+    const email = req.body?.email;
+    if (!resetEnabled() || !mailbox(email) ||
+        !equal(email.toLowerCase(),env.LOCAL_OPERATOR_EMAIL.toLowerCase())) return;
+    try {
+      const token = randomBytes(32).toString("hex");
+      await db.transaction(async store => {
+        await store.lockOperator();
+        await store.replaceReset(digest(token).toString("hex"),resetScope());
+      });
+      await notify("password-reset",env.LOCAL_OPERATOR_EMAIL,origin+"/reset-password#"+token);
+    } catch { log("failed"); }
+  });
+  app.post("/api/password-reset/confirm", ...resetLimits("confirm"), async (req, res) => {
+    const {token,newPassword} = req.body ?? {};
+    if (!resetEnabled() || typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token) ||
+        typeof newPassword !== "string" || newPassword.length < 24 || newPassword.length > 512) return res.sendStatus(400);
+    const changed = await db.transaction(async store => {
+      await store.lockOperator();
+      if (!await store.consumeReset(digest(token).toString("hex"),resetScope())) return false;
+      await store.put("operator-credential",{hash:await encode(newPassword)},singleton);
+      await store.purgeSessions(null);
+      return true;
+    });
+    if (!changed) return res.sendStatus(400);
+    res.json({ok:true});
+  });
   app.post("/api/login", rateLimit({ windowMs: 60000, limit: 8 }), async (req, res) => {
     const password = req.body?.password;
     if (!(await db.reserveLogin(req.ip))) { req.aggregateAction = "auth.login.locked"; return res.sendStatus(429); }
-    if (!(await verify(password, env.ADMIN_HASH))) {
+    const hash = localEnabled() && await operatorHash(db);
+    const signedIn = hash && await verify(password,hash) && await db.transaction(async store => {
+      await store.lockOperator();
+      if (!localEnabled() || !equal(hash,await operatorHash(store))) return false;
+      await session(store,res,{local:true});
+      return true;
+    });
+    if (!signedIn) {
       authLog(req, "auth.login.failure", 403);
       log("denied");
       return res.sendStatus(403);
     }
     await db.resetLogin(req.ip);
     req.logActor = { role: "admin" };
-    await session(db, res, { local: true });
     authLog(req, "auth.login.success", 200);
     res.json({ ok: true });
   });
@@ -386,7 +446,7 @@ export async function createApi() {
       let role = null,
         email = user.email,
         nda = false;
-      if (user.local) role = "admin";
+      if (user.local) role = localEnabled() ? "admin" : null;
       else if (user.invite) {
         const scoped = await inviteRole(db, user.invite);
         if (scoped) {
@@ -413,6 +473,10 @@ export async function createApi() {
       email: staff(req.user?.role) ? req.user.email : undefined,
       ndaRequired: Boolean(req.user?.role==="guest" && req.user.invite && !req.user.nda),
       sampleWorkspace: Boolean(sample),
+      passwordReset: resetEnabled(),
+      localLogin: localEnabled(),
+      emailConfigured: admin ? isMailConfigured(env) && linkOriginReady() : undefined,
+      operatorMailbox: admin ? mailbox(env.LOCAL_OPERATOR_EMAIL) : undefined,
       tourOnly: Boolean(sample && !env.ADMIN_HASH && (!env.SSO_PROVIDER || env.SSO_PROVIDER === "local")),
       publicGuides: env.PUBLIC_GUIDES !== "false",
       missing: admin ? checkConfig(env).missing : undefined,
@@ -438,6 +502,15 @@ export async function createApi() {
   });
   app.use((req, res, next) => (req.user ? next() : res.sendStatus(401)));
   const adminOnly = (req, res, next) => (can(req.user.role, "admin") ? next() : res.sendStatus(403));
+  app.get("/api/email/status", adminOnly, (req, res) => {
+    const status = mailStatus(env);
+    if (status.provider && !linkOriginReady()) status.missing.push("PUBLIC_ORIGIN");
+    res.json({...status,configured:!status.missing.length});
+  });
+  app.post("/api/email/test", adminOnly, rateLimit({windowMs:600000,limit:5}), async (req, res) => {
+    const outcome = await notify("test",req.body?.to ?? req.body?.email ?? env.LOCAL_OPERATOR_EMAIL);
+    res.json({configured:isMailConfigured(env) && linkOriginReady(),...outcome});
+  });
   app.post('/api/client-errors', rateLimit({ windowMs: 60000, limit: 10 }), (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const message = typeof body.message === 'string' ? redact(body.message).slice(0, 500) : 'Client error';
@@ -1165,7 +1238,8 @@ export async function createApi() {
     });
     if (!id) return res.sendStatus(409);
     // The link is shown once. Only an HMAC of the token is stored.
-    res.json({ id, link: origin + "/invite#" + token });
+    const link = origin + "/invite#" + token;
+    res.json({id,link,email:req.body.sendEmail === true ? await notify("invite",email,link) : undefined});
   });
   app.post("/api/invite/:id/revoke", adminOnly, async (req, res) => {
     const result=await db.transaction(store=>revokeInvite(store,req.params.id,actorOf(req.user)));
@@ -1193,6 +1267,7 @@ export async function createApi() {
   });
   app.post("/api/trust-requests/:id/:decision", adminOnly, async (req, res) => {
     const { id } = req.params;
+    let recipient;
     const decision=req.params.decision==="deny" ? "decline" : req.params.decision;
     if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return res.sendStatus(404);
     const result = await db.transaction(async store => {
@@ -1220,6 +1295,7 @@ export async function createApi() {
         kind: "trust-requests", record: id, actor: actorOf(req.user),
         ...(decision==="approve" && {documents:outcome.record.documents,expires:outcome.record.expires})});
       if (decision === "decline") return { ok: true };
+      recipient = request.Email;
       const {days,documents}=outcome.record;
       const token = randomBytes(32).toString("hex");
       const inviteId = await store.put("invites", {
@@ -1238,7 +1314,13 @@ export async function createApi() {
     });
     if (result.status === 409) return res.status(409).json({code:"already-decided", message:"Another administrator already reviewed this request.", fix:{href:"/trust-requests",label:"Refresh requests"}});
     if (result.status) return res.sendStatus(result.status);
+    if (result.link && req.body?.sendEmail === true) result.email = await notify("trust",recipient,result.link);
     res.json(result);
+  });
+  app.post("/api/access/nudge", adminOnly, rateLimit({windowMs:600000,limit:5}), async (req, res) => {
+    if (!isMailConfigured(env) || !linkOriginReady()) return res.json({configured:false});
+    const pending = (await db.list("access")).filter(row => row.Reviewer && (!row.Decision || row.Decision === "Pending"));
+    res.json({email:await emailOwners(db,pending.map(row=>({owner:row.Reviewer})),notify,"access",origin+"/access")});
   });
   // Starts an access review: one entry per active person for the named system.
   app.post("/api/access/campaign", adminOnly, async (req, res) => {
@@ -1752,8 +1834,12 @@ export async function createApi() {
     if (kind==="evidence-vault") return res.json({id,form:data.form,digest:data.digest});
     res.json({ id });
   });
-  mountProgram(app, {db, env, staffOnly, adminOnly, actorOf});
-  mountReviews(app, {db, actorOf, evidenceLocked});
+  app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
+  mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
+  mountReviews(app, {db, actorOf, evidenceLocked, returned:async (control,requester) => {
+    const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
+    return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
+  }});
   mountInteractivity(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   app.use(async (err, req, res, next) => {

@@ -305,7 +305,7 @@ Your endpoint answers with JSON. `{"match":"Customer"}` or `{"match":"Qualified 
 
 What is sent: the domain part of the requester's email. What is not sent: the local part of the email, the requester's name, company, reason or requested documents, their IP address, anything from your workspace, and nothing at all when the request is approved, declined or revoked.
 
-There are no outbound notifications from Trust Center decisions. CISOKit does not send email. When an administrator approves a request (`POST /api/trust-requests/:id/approve` with `days` of 30 or 90 and the explicit `documents` list), the response includes a one-time invite link, and the administrator delivers it to the verified mailbox through their own channel. If you want a ticket or chat message on new requests, watch the `request` events in the Trust Center requests view rather than expecting a push.
+An administrator can optionally email a scoped invite link when approving a Trust Center request. See [Outbound email](EMAIL_SETUP.md).
 
 A synthetic request, for testing a staging instance:
 

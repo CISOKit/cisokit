@@ -74,6 +74,8 @@ describe('instance logs API', () => {
     server = createServer((req, res) => app(req, res)).listen(0, '127.0.0.1'); await once(server, 'listening');
     origin = 'http://127.0.0.1:' + server.address().port;
     vi.stubEnv('PUBLIC_ORIGIN', origin); vi.stubEnv('SAMPLE_WORKSPACE', 'off');
+    vi.stubEnv('LOCAL_PASSWORD_LOGIN', '');
+    vi.stubEnv('ADMIN_HASH', ['s1',randomBytes(16).toString('hex'),randomBytes(32).toString('hex')].join(':'));
     for (const role of Object.keys(cookies)) await fixtureDb.remember('session', cookies[role], role === 'admin' ? { local: true } : { email: role + '@example.invalid' });
     app = await (await import('./api.mjs')).createApi();
   });
@@ -135,11 +137,12 @@ describe('instance logs API', () => {
     expect(response.status).toBe(400);
   });
   it('downloads a redacted attachment and blocks generic access', async () => {
-    vi.stubEnv('ADMIN_HASH', 'synthetic-admin-secret'); vi.stubEnv('DATABASE_URL', 'synthetic-db-secret'); vi.stubEnv('SIEM_WEBHOOK_SECRET', 'synthetic-siem-secret');
+    vi.stubEnv('SMTP_PASS', 'synthetic-admin-secret'); vi.stubEnv('DATABASE_URL', 'synthetic-db-secret'); vi.stubEnv('SIEM_WEBHOOK_SECRET', 'synthetic-siem-secret');
     await fixtureDb.put('instance-logs', { actor: 'staff@example.invalid', kind: 'error', level: 'error', summary: 'token=privatevalue contact staff@example.invalid' });
     const response = await call('/api/admin/diagnostics-bundle', 'admin');
     expect(response.status).toBe(200); expect(response.headers.get('content-disposition')).toContain('attachment');
     const bundle = await response.text();
+    expect(bundle).not.toContain(process.env.ADMIN_HASH);
     for (const secret of ['staff@example.invalid', 'privatevalue', 'synthetic-admin-secret', 'synthetic-db-secret', 'synthetic-siem-secret', ...Object.values(cookies)]) expect(bundle).not.toContain(secret);
     expect(archiveKinds).not.toContain('instance-logs'); expect(archiveKinds).not.toContain('instance-log-anonymous');
     for (const kind of ['instance-logs', 'instance-log-anonymous']) for (const role of Object.keys(cookies)) for (const method of ['GET', 'POST']) {

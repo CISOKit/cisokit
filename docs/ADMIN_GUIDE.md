@@ -45,7 +45,7 @@ Bootstrap builds the image, waits for health, checks that the running `api`, `wo
 
 Open the exact origin in `PUBLIC_ORIGIN` (default `http://127.0.0.1:8080`). The sign-in page shows an **Operator passphrase** field, and once SSO is configured, a **Continue with** your provider link that starts `/sso/start`.
 
-The operator passphrase signs you in as the local operator, which always resolves to the `admin` role. There is no admin account to create by email. Under the hood, `POST /api/login` checks the passphrase against `ADMIN_HASH`, then issues an `sid` cookie.
+The operator passphrase signs you in as the local operator, which always resolves to the `admin` role. There is no admin account to create by email. Under the hood, `POST /api/login` checks the passphrase against the stored [operator recovery](EMAIL_SETUP.md#operator-recovery) verifier when present, otherwise `ADMIN_HASH`, then issues an `sid` cookie.
 
 Gotcha: the API refuses any non-GET request whose `Origin` header does not equal `PUBLIC_ORIGIN` exactly. If you open the app on `localhost` while `PUBLIC_ORIGIN` says `127.0.0.1`, the sign-in POST gets a 403 and it looks like a wrong passphrase. Use the configured origin, character for character.
 
@@ -193,11 +193,13 @@ A data key rotation ends every session, so plan rotations for a quiet hour.
 
 ### Break-glass: the local operator
 
-The operator passphrase is your break-glass account, and it works even when SSO is fully configured. `ADMIN_HASH` is required for every provider, and SSO can never produce a local operator session. That is deliberate: if your identity provider is down, misconfigured or compromised, you still have one way in that does not depend on it.
+The operator passphrase provides emergency access alongside SSO unless you set `LOCAL_PASSWORD_LOGIN=off`. `ADMIN_HASH` is required for every provider, and SSO can never produce a local operator session. That is deliberate: if your identity provider is down, misconfigured or compromised, you still have one way in that does not depend on it.
 
 Lockout protection on `POST /api/login`: 8 attempts per minute per client at the HTTP layer, and a database-backed counter that allows 5 failed attempts per source and 20 across the instance in a 15-minute window. A successful sign-in clears that source's counter. If you see "Too many attempts. Wait 15 minutes and try again.", that is the counter, and waiting really is the fix.
 
-To replace a lost or exposed operator passphrase:
+After an email reset the database verifier takes precedence. Follow [operator recovery](EMAIL_SETUP.md#operator-recovery) to clear the override before relying on a replacement environment verifier.
+
+To replace a lost or exposed operator passphrase without a database override:
 
 ```powershell
 Remove-Item Env:ADMIN_HASH
@@ -335,7 +337,7 @@ On **My open items**, the Weekly Owner Digest groups open work by Owner: control
 
 ![Trust Center access log and the Weekly Owner Digest](screenshots/trust-center-owner-digest.png)
 
-CISOKit does not send email. The digest is an export you share yourself, so there is no mail relay to configure. A Monday ritual that works: download the CSV, drop each owner's section into your team channel or ticket queue, and review the "Unassigned" bucket yourself, because unowned work is where audits go sideways.
+Share the digest manually and review the "Unassigned" bucket for work that needs an owner. For separate overdue notifications, [set up outbound email](EMAIL_SETUP.md) and choose **Email overdue item owners** on Overview.
 
 ## Archives, Exports & Backups
 

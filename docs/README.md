@@ -1,5 +1,7 @@
 # CISOKit documentation
 
+[Set up outbound email](EMAIL_SETUP.md) for optional notifications and local operator recovery. Email is off by default.
+
 ## Why CISOKit exists
 
 You can run a compliance program without buying an expensive suite or handing over your evidence. With Self-Hosted, you control Postgres, the object store and the keys. [Why we built it](../README.md#why-we-built-it) explains the tradeoffs.

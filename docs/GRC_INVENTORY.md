@@ -1,5 +1,7 @@
 # CISOKit GRC inventory
 
+[Set up outbound email](EMAIL_SETUP.md) for optional notifications and local operator recovery. Email is off by default.
+
 The table maps the original hosted components to this isolated source package. Only selected shared primitives, helpers and contracts are present here. The local route allowlist lives in selfhost/model.mjs and src/selfhost/main.tsx. The self-host interface has smaller record workflows. No hosted table, auth or edge endpoint is exposed. Existing framework-specific copy and production calibration require review before any further port.
 
 | Existing code | Local path | This build | Remaining port |

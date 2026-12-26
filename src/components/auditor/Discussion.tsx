@@ -1,14 +1,16 @@
+import { EmailChoice } from "@/selfhost/components/Email";
 import { useState } from "react";
 import type { AuditorRow } from "@/lib/auditor-portal/requests";
 
 export interface DiscussionProps {
   role?: string;
-  onReview?: (id:string, action:string, body:Record<string,string>) => Promise<void>;
+  onReview?: (id:string, action:string, body:Record<string,string|boolean>) => Promise<void>;
 }
 
 type Comment = {author:string; role:string; at:string; message:string; action:string};
 
 export function Discussion({row, role, onReview}: DiscussionProps & {row:AuditorRow}) {
+  const [sendEmail,setSendEmail] = useState(false);
   const [error, setError] = useState("");
   const [notice,setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,7 +27,8 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
     setBusy(true);
     setError("");
     try {
-      await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message});
+      await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message,...(action==="return" && sendEmail && {sendEmail})});
+      setSendEmail(false);
       setMessage("");
       setNotice(action === "comment" ? "Comment added." : action === "return" ? "Request returned for revision." : "Evidence accepted.");
     } catch (e) {
@@ -47,6 +50,7 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
     <label>{review ? "Comment or review reason" : "Comment"}
       <textarea disabled={busy} value={message} maxLength={4000} onChange={e => setMessage(e.target.value)}/>
     </label>
+    {review && role==="admin" && <EmailChoice label="Email the owner or requester on return" checked={sendEmail} onChange={setSendEmail}/>}
     <div className="flex flex-wrap gap-2">
       <button type="button" disabled={busy} onClick={() => void submit("comment")}>Add comment</button>
       {review && <>

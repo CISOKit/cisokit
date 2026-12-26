@@ -2,7 +2,8 @@
 import { redact } from "./instance-logs.mjs";
 import { validDate } from "./audit-period.mjs";
 import { vendorDue } from "./collectors.mjs";
-import { coverage, frameworkRows } from "./coverage.mjs";
+import { mailbox, isMailConfigured } from "./mailer.mjs";
+import { coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
 import { frameworkState } from "./framework-packs.mjs";
 import { requirements } from "./model.mjs";
 import { riskAssessment } from "./risk-register.mjs";
@@ -128,7 +129,46 @@ ${sections.map(s => "<h2>" + escape(s.heading) + "</h2><ul>" +
     s.lines.map(line => "<li>" + escape(line) + "</li>").join("") + "</ul>").join("")}</html>`;
 }
 
-export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, send = sendWebhook}) {
+export async function emailOwners(db,items,notify,template,link) {
+  const counts = {attempted:0,sent:0,unresolved:0};
+  const normalize = value => typeof value === "string" ? value.trim().toLowerCase() : "";
+  try {
+    const names = new Map(), addresses = new Map(), groups = new Map();
+    for (const person of await db.list("people")) {
+      for (const [index,value] of [[names,person.title],[addresses,person.Email]]) {
+        const key = normalize(value);
+        if (key) index.set(key,index.has(key) ? null : person);
+      }
+    }
+    for (const item of items) {
+      const owner = normalize(item.owner);
+      const match = (mailbox(owner) ? addresses : names).get(owner);
+      const recipient = match === undefined ? item.owner : match?.Email;
+      if (typeof item.owner !== "string" || /\p{Cc}/u.test(item.owner) || !mailbox(recipient) ||
+          (match && addresses.get(normalize(recipient)) !== match) ||
+          /^(left|inactive|departed|disabled|terminated)$/i.test(normalize(match?.Status))) {
+        counts.unresolved++;
+        continue;
+      }
+      const key = normalize(recipient);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(item);
+    }
+    const queue = groups.entries();
+    async function worker() {
+      for (const [to,rows] of queue) {
+        const detail = template === "reminders" ? rows.map(row=>row.kind+" due "+row.dueDate).join("\n") : "";
+        const result = await notify(template,to,link,detail);
+        if (result.attempted) counts.attempted++;
+        if (result.sent) counts.sent++;
+      }
+    }
+    await Promise.all(Array.from({length:4},worker));
+  } catch { counts.unresolved = items.length; }
+  return counts;
+}
+
+export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin, send = sendWebhook}) {
   async function load(extra = []) {
     const kinds = ["controls","control-tests","policies","vendors","risks","actions", ...extra];
     return Object.fromEntries(await Promise.all(kinds.map(async k => [k, await db.list(k)])));
@@ -137,6 +177,17 @@ export function mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, send 
     res.json(reminders(await load()));
   });
   app.post("/api/reminders/send", adminOnly, async (req,res) => {
+    if (Object.hasOwn(req.body ?? {},"sendEmail")) {
+      if (req.body.sendEmail !== true || !isMailConfigured(env)) return res.json({sent:false,configured:false});
+      const data = await load(["evidence-vault","evidence-mapping"]);
+      const items = reminders(data).filter(row=>row.state === "overdue");
+      for (const file of fileDeadlines(data["evidence-vault"],data.controls,data["evidence-mapping"])) {
+        if (!file.practice && !file.supersededBy && file.source !== "replay" && Date.parse(file.expiresAt) < Date.now())
+          items.push({kind:"evidence",owner:file.Owner,dueDate:file.expiresAt.slice(0,10)});
+      }
+      const email = await emailOwners(db,items,notify,"reminders",origin+"/my-items");
+      return res.json({sent:email.sent > 0,email});
+    }
     const url = env.REMINDER_WEBHOOK_URL?.trim();
     if (!url) return res.json({sent:false});
     const items = reminders(await load());

@@ -26,10 +26,28 @@ import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.m
 
 const tenant=randomUUID(), key=randomBytes(32), objects=new Map(), rows=new Map(), sessions=new Map();
 const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
+const mailFetch = vi.fn();
+let reset;
 const db={
+  reserveReset:async action=>{
+    const count=(sessions.get("reset-limit:"+action) || 0)+1;
+    sessions.set("reset-limit:"+action,count);
+    return count<=30;
+  },
+  lockOperator:async()=>{},
+  replaceReset:async (hash,scope)=>{reset={hash,scope,expires:Date.now()+900000};},
+  consumeReset:async (hash,scope)=>{
+    if (reset?.hash!==hash || reset.scope!==scope || reset.expires<=Date.now()) return false;
+    reset=undefined;
+    return true;
+  },
+  purgeSessions:async user=>{
+    if (user===null) for (const [id,value] of sessions) if (value.local) sessions.delete(id);
+  },
   reserveLogin:async()=>true,
   resetLogin:async()=>{},
   list:async kind=>[...bucket(kind).values()],
+  listRecent:async (kind,n)=>[...bucket(kind).values()].reverse().slice(0,n),
   lockRecord:async (kind,id)=>bucket(kind).get(id),
   put:async (kind,data,id=randomUUID())=>{
     bucket(kind).set(id,{...data,id,updated:new Date()});
@@ -75,7 +93,11 @@ beforeAll(async()=>{
 beforeEach(async()=>{
   for (const key of ["AI_PROVIDER","AI_API_KEY","AI_BASE_URL","AI_MODEL","QUESTIONNAIRE_LLM_MODEL","QUESTIONNAIRE_LLM_URL"]) vi.stubEnv(key,"");
   const {createApi}=await import("./api.mjs");
-  app=await createApi();
+  reset=undefined;
+  mailFetch.mockReset();
+  for (const key of ["EMAIL_PROVIDER","EMAIL_FROM","EMAIL_REPLY_TO","LOCAL_OPERATOR_EMAIL","LOCAL_PASSWORD_LOGIN",
+    "AWS_SESSION_TOKEN","AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AWS_SES_REGION"]) vi.stubEnv(key,"");
+  app=await createApi({fetch:mailFetch});
   vi.stubEnv("TRUST_WEBHOOK_URL","");
   sendWebhook.mockReset();
   rows.clear();
@@ -110,6 +132,247 @@ async function member(role) {
   await db.remember("session",sid,{email:testAddress(role),groups:[role]});
   return "sid="+sid;
 }
+
+function configureEmail() {
+  for (const [key,value] of Object.entries({EMAIL_PROVIDER:"ses",AWS_SES_REGION:"us-west-2",AWS_ACCESS_KEY_ID:"fixture",
+    AWS_SECRET_ACCESS_KEY:"fixture-secret",EMAIL_FROM:testAddress("sender"),LOCAL_OPERATOR_EMAIL:testAddress("operator")}))
+    vi.stubEnv(key,value);
+  mailFetch.mockResolvedValue({ok:true});
+}
+
+it("restricts status and test email to admins and limits attempts",async()=>{
+  for (const [cookie,status] of [["",401],[await member("viewer"),403]]) {
+    await call("email/status",undefined,cookie,status);
+    await call("email/test",{},cookie,status);
+  }
+  expect(await get("email/status")).toMatchObject({configured:false});
+  expect(await (await call("email/test",{})).json()).toMatchObject({configured:false,attempted:false});
+  expect(mailFetch).not.toHaveBeenCalled();
+  configureEmail();
+  expect(await get("email/status")).toEqual({provider:"ses",configured:true,missing:[],fromDomain:"example.test"});
+  for (let i=0;i<4;i++) expect(await (await call("email/test",{})).json()).toMatchObject({sent:true});
+  await call("email/test",{},admin,429);
+  expect(mailFetch).toHaveBeenCalledTimes(4);
+});
+
+it("keeps invitations, returns, owner digests, reviewer nudges and approvals successful when mail fails",async()=>{
+  configureEmail();
+  mailFetch.mockRejectedValue(Error("provider failure"));
+  const email=testAddress("account");
+  const control=await db.put("controls",{Owner:"Alex"});
+  await db.put("people",{title:"Alex",Email:email});
+  const audit=await db.put("audits",{Control:control,"Auditor email":testAddress("auditor")});
+  const request=await db.put("auditor",{Audit:audit,Status:"Responded",Response:"private contents"});
+  await call("invite",{audit,sendEmail:"true"});
+  await call("access/campaign",{System:"Accounts"});
+  expect(mailFetch).not.toHaveBeenCalled();
+  const invite=await (await call("invite",{audit,sendEmail:true})).json();
+  expect(invite.link).toContain(origin+"/invite#");
+  expect(invite.email).toMatchObject({attempted:true,sent:false});
+  await call("auditor/"+request+"/return",{reason:"private reason",sendEmail:true});
+  expect((await db.lockRecord("auditor",request)).Status).toBe("Returned");
+  expect(mailFetch.mock.calls[1][1].body).not.toMatch(/private contents|private reason/);
+  for (const Owner of ["Alex",email,"missing"]) await db.put("actions",{Owner,"Due date":"2020-01-01"});
+  await db.put("evidence-vault",{Owner:email,object:"private",uploadedAt:"2020-01-01"});
+  const digest=await (await call("reminders/send",{sendEmail:true})).json();
+  expect(digest.email).toEqual({attempted:1,sent:0,unresolved:1});
+  expect(mailFetch.mock.calls[2][1].body).toContain("evidence due");
+  await db.put("access",{Reviewer:email,Decision:"Pending"});
+  await call("access/nudge",{},await member("viewer"),403);
+  expect(await (await call("access/nudge",{})).json()).toMatchObject({email:{attempted:1,sent:0}});
+  await call("public/request",{title:"Customer",email},"");
+  const [trust]=await get("data/trust-requests");
+  const doc=await save("trust",{title:"Document",Audience:"NDA approved",Readers:"Every approved reader",Statement:"Review"});
+  const approval=await (await call("trust-requests/"+trust.id+"/approve",{documents:[doc],days:30,sendEmail:true})).json();
+  expect(approval.link).toContain(origin+"/invite#");
+  expect(approval.email.sent).toBe(false);
+  const events=(await db.list("events")).filter(e=>e.kind==="email");
+  expect(events.map(e=>e.template)).toEqual(["invite","returned","reminders","access","trust"]);
+  expect(events.every(e=>e.outcome==="failed")).toBe(true);
+  expect(JSON.stringify(events)).not.toContain(email);
+});
+
+const requestReset=async email=>(await call("password-reset/request",{email},"")).json();
+it("checks the scoped reset digest under lock and purges only encrypted local sessions",async()=>{
+  vi.stubEnv("TENANT_ID",tenant);
+  vi.stubEnv("DATABASE_URL","postgres://localhost/fixture");
+  vi.stubEnv("SIEM_WEBHOOK_URL","");
+  const {repository}=await vi.importActual("./db.mjs");
+  const hash=randomBytes(32).toString("hex"), scope=randomBytes(32).toString("hex");
+  const users=[{local:true},{email:testAddress("employee")},{invite:randomUUID()},{local:true}];
+  const rows=users.map((user,i)=>({lookup:String(i),ciphertext:seal(key,[tenant,"session",String(i)],JSON.stringify(user))}));
+  const query=vi.fn(async(sql,args)=>{
+    if (sql.startsWith("SELECT lookup FROM")) {
+      expect(sql).toContain("expires>clock_timestamp() FOR UPDATE");
+      expect(args).toEqual([tenant,scope]);
+      return {rows:[{lookup:hash}]};
+    }
+    if (sql.startsWith("SELECT lookup,ciphertext")) return {rows};
+    return {rowCount:1};
+  });
+  const store=repository({key},fn=>fn({query}));
+  expect(await store.consumeReset("0".repeat(64),scope)).toBe(false);
+  expect(query).toHaveBeenCalledOnce();
+  expect(await store.consumeReset(hash,scope)).toBe(true);
+  expect(query.mock.calls.at(-1)).toEqual([expect.stringContaining("expires>clock_timestamp()"),[tenant,hash]]);
+  query.mockClear();
+  await store.purgeSessions(null);
+  expect(query.mock.calls.slice(1).map(([,args])=>args)).toEqual([[tenant,"0"],[tenant,"3"]]);
+});
+
+it("keeps disabled email actions isolated from webhooks and credential lookup",async()=>{
+  const email=testAddress("operator");
+  const audit=await db.put("audits",{"Auditor email":email});
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",email);
+  vi.stubEnv("REMINDER_WEBHOOK_URL","https://example.invalid");
+  vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI","/fixture");
+  vi.stubEnv("AWS_REGION","");
+  vi.stubEnv("EMAIL_FROM",email);
+  try {
+    for (const provider of ["","unknown","ses"]) {
+      vi.stubEnv("EMAIL_PROVIDER",provider);
+      expect((await get("email/status")).configured).toBe(false);
+      await call("email/test",{to:email});
+      await call("invite",{audit,sendEmail:true});
+      await call("access/nudge",{});
+      await call("reminders/send",{sendEmail:true});
+      await requestReset(email);
+    }
+    await call("reminders/send",{sendEmail:"true"});
+    expect(sendWebhook).not.toHaveBeenCalled();
+    expect(mailFetch).not.toHaveBeenCalled();
+    expect((await db.list("events")).filter(row=>row.kind==="email")).toEqual([]);
+    expect(reset).toBeUndefined();
+  } finally {
+    vi.stubEnv("REMINDER_WEBHOOK_URL","");
+    vi.stubEnv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI","");
+  }
+});
+
+it("limits email digests and skips names that resolve to shared or disabled addresses",async()=>{
+  configureEmail();
+  for (const [title,Status] of [["Alex","Active"],["Other","Left"],["Taylor","Disabled"]]) {
+    await db.put("people",{title,Status,Email:testAddress(title==="Taylor"?"taylor":"shared")});
+    await db.put("actions",{Owner:title,"Due date":"2020-03-01"});
+  }
+  for (let i=0;i<5;i++) expect(await (await call("reminders/send",{sendEmail:true})).json())
+    .toMatchObject({email:{attempted:0,unresolved:3}});
+  await call("reminders/send",{sendEmail:true},admin,429);
+  expect(mailFetch).not.toHaveBeenCalled();
+});
+
+it("binds recovery to the current operator and blocks disabled local sessions and credential writes",async()=>{
+  configureEmail();
+  await call("data/operator-credential",{hash:"override"},admin,404);
+  expect(kinds).not.toContain("operator-credential");
+  const email=process.env.LOCAL_OPERATOR_EMAIL;
+  await requestReset(email);
+  await vi.waitFor(()=>expect(mailFetch).toHaveBeenCalledOnce());
+  const token=JSON.parse(mailFetch.mock.calls[0][1].body).Content.Simple.Body.Text.Data.split("#")[1];
+  const confirm=()=>call("password-reset/confirm",{token,newPassword:randomUUID()},"",400);
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",testAddress("replacement"));
+  await confirm();
+  vi.stubEnv("LOCAL_OPERATOR_EMAIL",email);
+  const original=process.env.ADMIN_HASH;
+  try {
+    vi.stubEnv("ADMIN_HASH",["s1",randomBytes(16).toString("hex"),randomBytes(32).toString("hex")].join(":"));
+    await confirm();
+  } finally { vi.stubEnv("ADMIN_HASH",original); }
+  vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+  await confirm();
+  await call("email/status",undefined,admin,401);
+  await call("config",undefined,admin);
+  expect(await db.list("operator-credential")).toEqual([]);
+});
+
+it("refuses link delivery without the configured public origin",async()=>{
+  configureEmail();
+  const audit=await db.put("audits",{"Auditor email":testAddress("auditor")});
+  try {
+    vi.stubEnv("PUBLIC_ORIGIN","");
+    expect(await get("email/status")).toMatchObject({configured:false,missing:["PUBLIC_ORIGIN"]});
+    expect((await get("config")).passwordReset).toBe(false);
+    expect(await (await call("invite",{audit,sendEmail:true})).json()).toMatchObject({email:{attempted:false}});
+    expect(mailFetch).not.toHaveBeenCalled();
+  } finally { vi.stubEnv("PUBLIC_ORIGIN",origin); }
+});
+it("returns a generic response, gates recovery on local login and rate limits requests",async()=>{
+  const email=testAddress("operator");
+  expect(await requestReset(email)).toEqual({ok:true});
+  configureEmail();
+  expect(await requestReset(testAddress("unknown"))).toEqual({ok:true});
+  vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+  expect(await requestReset(email)).toEqual({ok:true});
+  expect((await get("config")).passwordReset).toBe(false);
+  vi.stubEnv("LOCAL_PASSWORD_LOGIN","");
+  const prior=process.env.ADMIN_HASH;
+  vi.stubEnv("ADMIN_HASH","");
+  try {
+    expect(await requestReset(email)).toEqual({ok:true});
+    await requestReset(email);
+    await call("password-reset/request",{email},"",429);
+    expect(reset).toBeUndefined();
+    expect(mailFetch).not.toHaveBeenCalled();
+  } finally { vi.stubEnv("ADMIN_HASH",prior); }
+});
+
+it("applies the tenant reset limit across different client addresses",async()=>{
+  sessions.set("reset-limit:request",29);
+  for (const n of [1,2]) {
+    const response=await fetch(base+"password-reset/request",{method:"POST",
+      headers:{origin,"content-type":"application/json","x-forwarded-for":"192.0.2."+n},body:"{}"});
+    expect(response.status).toBe(n===1?200:429);
+  }
+});
+
+it("replaces and expires reset tokens, consumes once and rotates only local sessions",async()=>{
+  configureEmail();
+  const email=testAddress("operator"), newPassword=randomUUID();
+  const publicConfig=await (await call("config",undefined,"")).json();
+  expect(publicConfig.passwordReset).toBe(true);
+  expect(JSON.stringify(publicConfig)).not.toContain(email);
+  const issue=async()=>{
+    const count=mailFetch.mock.calls.length;
+    expect(await requestReset(email.toUpperCase())).toEqual({ok:true});
+    await vi.waitFor(()=>expect(mailFetch).toHaveBeenCalledTimes(count+1));
+    const body=JSON.parse(mailFetch.mock.calls.at(-1)[1].body).Content.Simple.Body.Text.Data;
+    expect(body).toContain(origin+"/reset-password#");
+    const token=body.split("#")[1];
+    expect(reset.hash).toBe(createHash("sha256").update(token).digest("hex"));
+    expect(JSON.stringify(await db.list("events"))).not.toContain(token);
+    return token;
+  };
+  const confirm=(token,status)=>call("password-reset/confirm",{token,newPassword},"",status);
+  const first=await issue(), second=await issue();
+  await confirm(first,400);
+  reset.expires-=900001;
+  await confirm(second,400);
+  const token=await issue();
+  const other=await member("editor");
+  const local=randomUUID();
+  await db.remember("session",local,{local:true});
+  const submit=()=>fetch(base+"password-reset/confirm",{method:"POST",headers:{origin,"content-type":"application/json"},
+    body:JSON.stringify({token,newPassword})});
+  expect((await Promise.all([submit(),submit()])).map(r=>r.status).sort()).toEqual([200,400]);
+  await confirm(token,400);
+  await confirm(token,429);
+  expect(await db.recall("session",local)).toBeUndefined();
+  expect(await db.recall("session",admin.slice(4))).toBeUndefined();
+  expect(await db.recall("session",other.slice(4))).toBeDefined();
+  const loggedIn=await call("login",{password:newPassword},"");
+  await call("data/operator-credential",undefined,loggedIn.headers.get("set-cookie").split(";")[0],404);
+  const original=process.env.ADMIN_HASH;
+  const {encode}=await import("./operator.mjs");
+  const replacement=randomUUID();
+  vi.stubEnv("ADMIN_HASH",await encode(replacement));
+  try {
+    await call("login",{password:replacement},"",403);
+    await call("login",{password:newPassword},"");
+    vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+    await call("login",{password:newPassword},"",403);
+  } finally { vi.stubEnv("ADMIN_HASH",original); vi.stubEnv("LOCAL_PASSWORD_LOGIN",""); }
+  expect((await db.list("operator-credential"))[0].hash).toMatch(/^s1:/);
+});
 
 const tickets = {mode:"tickets", csv:'id,title\r\n2,"Release, two"\r\n1,First', size:1, seed:"ab".repeat(16)};
 const packInput = {mode:"preview", format:"csv", title:"Internal", version:"1", source:"Team",
@@ -716,6 +979,54 @@ async function localStore(onTestFinished) {
   }
 }
 
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("uses a fragment reset link and shows admin delivery controls",async()=>{
+  configureEmail();
+  await serveWorkspace();
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch();
+  try {
+    const page=await browser.newPage({viewport:{width:360,height:800}});
+    const fits=async selector=>expect(await page.locator(selector).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    page.setDefaultTimeout(7000);
+    await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await page.goto(origin);
+    await page.getByText("Forgot password?").click();
+    await page.getByLabel("Operator email").fill(testAddress("operator"));
+    await fits("main");
+    await page.getByRole("button",{name:"Request reset link"}).click();
+    await page.getByText(/If the address matches/).waitFor();
+    const link=JSON.parse(mailFetch.mock.calls[0][1].body).Content.Simple.Body.Text.Data.split("\n").at(-1);
+    await page.goto(link);
+    const password=randomUUID();
+    await page.getByLabel(/New passphrase/).fill(password);
+    expect(page.url()).toBe(origin+"/reset-password");
+    await page.getByRole("button",{name:"Change passphrase"}).click();
+    await page.getByText(/Passphrase changed/).waitFor();
+    await page.goto(origin+"/setup");
+    await page.getByLabel("Operator passphrase").fill(password);
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByText(/Amazon SES from/).waitFor();
+    expect(await page.getByLabel(/Test recipient/).evaluate(input=>input.required)).toBe(false);
+    await page.getByRole("button",{name:"Send test email"}).click();
+    await page.getByText("Test email accepted for delivery.").waitFor();
+    await fits("[data-email-panel]");
+    vi.stubEnv("LOCAL_OPERATOR_EMAIL","");
+    await page.goto(origin+"/hosting");
+    expect(await page.getByLabel(/Test recipient/).evaluate(input=>input.required)).toBe(true);
+    vi.stubEnv("EMAIL_PROVIDER","");
+    await page.goto(origin+"/hosting");
+    await page.getByText("Email is not configured.",{exact:false}).first().waitFor();
+    await fits("[data-email-panel]");
+    expect(await page.getByRole("button",{name:"Send test email"}).count()).toBe(0);
+    await page.getByRole("link",{name:"Email setup guide"}).click();
+    await page.getByRole("heading",{name:"Outbound email setup"}).first().waitFor();
+    vi.stubEnv("LOCAL_PASSWORD_LOGIN","off");
+    await page.goto(origin);
+    await page.getByText(/Sign-in is unavailable/).waitFor();
+    expect(await page.getByText("Forgot password?").count()).toBe(0);
+  } finally { await browser.close(); }
+},60000);
+
 // Build the SPA in memory and sign in from an empty browser context.
 if (process.env.CISOKIT_BROWSER_TEST==="on") it("signs in and follows risk matrices, POAM, campaigns, questionnaires, sealed sampling and NDA access",async({onTestFinished})=>{
   if(process.env.CISOKIT_TEST_STORE_PORT) await localStore(onTestFinished);
@@ -932,6 +1243,7 @@ async function exerciseWorkspace() {
     await page.waitForURL(origin+"/setup");
     await page.goto(origin+"/risks");
     const field=name=>page.locator('[name="'+name+'"]');
+    await page.getByRole("button",{name:"New risk",exact:true}).first().click();
     await field("title").fill("Recovery exercise");
     await field("Owner").fill("Platform");
     await field("Treatment").fill("Run regional drill");
@@ -947,9 +1259,10 @@ async function exerciseWorkspace() {
     await page.locator('[data-heatmap="residual"] [data-score="6"] button').first().waitFor();
     await page.getByText("Overdue treatment actions (1)").waitFor();
     await page.getByText("Compare assessed risks (1)").click();
-    await page.getByText("1 decreased Ã‚Â· 0 unchanged Ã‚Â· 0 increased",{exact:true}).waitFor();
-    await page.locator("article").getByRole("link",{name:"Run regional drill"}).click();
-    await page.getByRole("link",{name:"View linked risk"}).click();
+    await page.getByText("1 decreased \u00b7 0 unchanged \u00b7 0 increased",{exact:true}).waitFor();
+    await page.getByText("Overdue treatment actions (1)").click();
+    await page.getByRole("link",{name:"Run regional drill"}).first().click();
+    await page.locator('a[data-linked-to="risk"]').click();
     const risk=page.locator("article").filter({hasText:"Recovery exercise"});
     await risk.waitFor();
     expect(new URL(page.url()).hash).toBe("#"+await risk.getAttribute("id"));
@@ -964,6 +1277,8 @@ async function exerciseWorkspace() {
     const [audit]=await page.evaluate(async()=> (await fetch("/api/data/audits")).json());
     await post("data/audits",{...audit,"Auditor email":testAddress("practice")});
     await page.goto(origin+"/audits");
+    const expand=()=>page.getByRole("button",{name:"Show details",exact:true}).first().click();
+    await expand();
     await page.getByRole("button",{name:"Draw a reproducible sample"}).click();
     await page.getByText("Recorded sample of 1 from 1 evidence item").waitFor();
     const pack=await page.evaluate(async id=>(await fetch("/api/pack/"+id)).json(),audit.id);
@@ -973,32 +1288,36 @@ async function exerciseWorkspace() {
 
     await post("data/people",{title:"Sample reviewer",Email:testAddress("reviewer"),Status:"Active"});
     await page.goto(origin+"/access");
+    await page.getByRole("button",{name:"Start a review campaign"}).click();
     await page.getByLabel("System to review").fill("Practice system");
     await page.getByRole("button",{name:"Start review"}).click();
-    await page.locator("article").filter({hasText:"Sample reviewer"}).getByRole("button",{name:"Edit"}).click();
+    await page.getByRole("row").filter({hasText:"Sample reviewer"}).getByRole("button",{name:"Edit",exact:true}).click();
     await field("Decision").selectOption("Rejected");
     await field("Reviewer").fill("Practice team");
     await page.getByRole("button",{name:"Save record"}).click();
-    await page.locator("article").getByText("Decision Rejected",{exact:true}).waitFor();
+    await page.getByRole("row").filter({hasText:"Sample reviewer"}).getByText("Rejected",{exact:true}).waitFor();
     await page.goto(origin+"/actions");
-    await page.getByRole("link",{name:"View access decision"}).click();
+    await page.locator('a[data-linked-to="access"]').click();
     const rejected=page.locator("article").filter({hasText:"Sample reviewer"});
-    await rejected.getByText("Decision Rejected",{exact:true}).waitFor();
+    await page.getByRole("row").filter({has:rejected}).getByText("Rejected",{exact:true}).waitFor();
     expect(new URL(page.url()).hash).toBe("#"+await rejected.getAttribute("id"));
 
     await post("data/vendors",{title:"Practice vendor",Decision:"Pending"});
     await page.goto(origin+"/vendors");
-    await page.getByRole("button",{name:"Start questionnaire"}).click();
-    const answers=page.locator("article fieldset textarea");
+    await expand();
+    await Promise.all([page.waitForEvent("load"),page.getByRole("button",{name:"Start questionnaire"}).click()]);
+    await expand();
+    const answers=page.locator(".record-detail fieldset textarea");
     await answers.first().waitFor();
     for (const answer of await answers.all()) await answer.fill("Confirmed for practice");
     for (const status of await page.getByLabel("Item status").all()) await status.selectOption("Accepted");
-    await page.getByRole("button",{name:"Save answers and review"}).click();
-    await page.getByText("Questionnaire status Responded",{exact:true}).waitFor();
-    await page.locator("article").getByRole("button",{name:"Edit",exact:true}).click();
+    await Promise.all([page.waitForEvent("load"),page.getByRole("button",{name:"Save answers and review"}).click()]);
+    const vendor=page.getByRole("row").filter({hasText:"Practice vendor"});
+    await vendor.getByText("Responded",{exact:true}).waitFor();
+    await vendor.getByRole("button",{name:"Edit",exact:true}).click();
     await field("Decision").selectOption("Approved");
     await page.getByRole("button",{name:"Save record"}).click();
-    await page.getByText("Questionnaire status Reviewed",{exact:true}).waitFor();
+    await vendor.getByText("Reviewed",{exact:true}).waitFor();
     expect((await get("data/vendors"))[0].reviewedAt).toBeTruthy();
 
     await page.goto(origin+"/system");
@@ -1037,24 +1356,27 @@ async function exerciseWorkspace() {
     guest.setDefaultTimeout(6000);
     await guest.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
     await guest.goto(origin+"/public");
+    await guest.getByRole("button",{name:"Request Access",exact:true}).click();
     await guest.getByLabel("Work email").fill(testAddress("reader"));
-    await guest.locator('[name="title"]').fill("Synthetic customer");
-    await guest.getByRole("button",{name:"Send request"}).click();
-    await guest.getByText(/Request sent/).waitFor();
+    await guest.getByLabel("Company",{exact:true}).fill("Synthetic customer");
+    await guest.getByRole("dialog").getByRole("button",{name:"Request access",exact:true}).click();
+    await guest.getByText(/Request received/).waitFor();
     await page.goto(origin+"/trust-requests");
-    await page.getByText("CRM check: Customer").waitFor();
-    await page.getByRole("button",{name:"Create preapproved invite"}).click();
+    await page.getByText("CRM: Customer").waitFor();
+    await page.getByText("Preapproved",{exact:true}).first().waitFor();
+    await page.getByRole("button",{name:"Approve for 30 days"}).click();
     const invite=await page.getByLabel("Invite link").inputValue();
     await guest.evaluate(url=>location.assign(url),invite);
     const agree=guest.getByRole("button",{name:"I agree to the confidentiality terms"});
     await agree.waitFor();
     expect(await guest.locator("article").count()).toBe(0);
     await agree.click();
+    await guest.getByRole("button",{name:"Show details",exact:true}).first().click();
     await guest.getByRole("link",{name:"Download statement"}).waitFor();
     const download=()=>guest.evaluate(async id=>(await fetch("/api/trust/"+id+"/download")).status,id);
     expect(await download()).toBe(200);
     await page.getByRole("button",{name:"Revoke approved request"}).click();
-    await page.locator("article").getByText("Status Revoked",{exact:true}).waitFor();
+    await page.getByRole("row").filter({hasText:"Synthetic customer"}).getByText("Revoked",{exact:true}).first().waitFor();
     expect(await download()).toBe(401);
     expect(errors).toEqual([]);
   } finally {

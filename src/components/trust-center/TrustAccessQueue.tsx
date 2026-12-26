@@ -1,3 +1,4 @@
+import { EmailChoice } from "@/selfhost/components/Email";
 import { useState, type MouseEvent } from "react";
 import { Inbox } from "lucide-react";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
@@ -17,6 +18,7 @@ import {
 } from "@/lib/trust-center/access";
 
 export interface ApproveOptions {
+  sendEmail?: boolean;
   days: AccessDuration;
   documents: string[];
 }
@@ -64,6 +66,7 @@ function RequestActions({
   const id = s(request.id);
   const eligible = eligibleStatements(statements, request.Email);
   const disabled = busy === id;
+  const [sendEmail,setSendEmail] = useState(false);
   const [excluded, setExcluded] = useState<string[]>([]);
   const count = eligible.filter(st => !excluded.includes(s(st.id))).length;
   const approve = (days: AccessDuration) => (event: MouseEvent<HTMLButtonElement>) => {
@@ -71,7 +74,7 @@ function RequestActions({
     const documents = form
       ? new FormData(form).getAll("documents").filter((d): d is string => typeof d === "string")
       : [];
-    onDecide(id, "approve", { days, documents });
+    onDecide(id, "approve", { days, documents, ...(sendEmail && {sendEmail}) });
   };
   return (
     <form data-trust-request={id} className="min-w-40 space-y-2" onSubmit={e => e.preventDefault()}>
@@ -94,6 +97,7 @@ function RequestActions({
           ))}
         </fieldset>
       </details>
+      <EmailChoice label="Email access link on approval" checked={sendEmail} onChange={setSendEmail}/>
       {/* Approve is the primary decision: the first duration is solid navy, Deny stays secondary. */}
       <div className="flex flex-wrap items-center justify-end gap-2 [&>button]:!w-auto [&>button]:whitespace-nowrap [&>button]:!rounded-md [&>button]:!border [&>button]:!px-3 [&>button]:!py-1.5 [&>button]:!text-xs [&>button]:!font-semibold [&>button]:!border-border-strong [&>button]:!bg-card [&>button]:!text-foreground [&>button:disabled]:cursor-not-allowed [&>button:first-child]:!border-primary [&>button:first-child]:!bg-primary [&>button:first-child]:!text-primary-foreground [&>button:first-child:disabled]:!opacity-100">
           {ACCESS_DURATIONS.map((days) => (

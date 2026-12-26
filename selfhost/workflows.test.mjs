@@ -207,6 +207,8 @@ describe("API route guards", () => {
     "/scim/v2/:kind{/:id}",
     "/sso/start",
     "/sso/callback",
+    "/api/password-reset/request",
+    "/api/password-reset/confirm",
     "/api/login",
     "/api/logout",
     "/api/public",
@@ -227,6 +229,9 @@ describe("API route guards", () => {
     "/api/invite/:id/revoke",
     "/api/trust-requests/:id/:decision",
     "/api/access/campaign",
+    "/api/access/nudge",
+    "/api/email/status",
+    "/api/email/test",
     "/api/setup",
   ];
   it("finds the session gate and the routes", () => {

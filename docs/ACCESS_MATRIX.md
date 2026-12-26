@@ -65,7 +65,8 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | GET, POST, PUT, PATCH, DELETE | `/scim/v2/:kind{/:id}` | N | N | N | N | Bearer token whose SHA-256 equals `SCIM_TOKEN_HASH`; source inside `SCIM_SOURCE_CIDRS` (else 403); 60 per minute per source and 600 per tenant (else 429); token in the query string is 400. Kinds: `Users`, `Groups`, `ServiceProviderConfig`, `Schemas`, `ResourceTypes` (discovery is GET only). No Origin check |
 | GET | `/sso/start` | Y | Y | Y | Y | Starts a five-minute flow, sets `flow` cookie (`SameSite=None`). `?test=1` requires an admin SSO session or the local operator, never an invite session |
 | ALL (GET for OIDC, POST for SAML) | `/sso/callback` | Y | Y | Y | Y | Requires a live `flow` cookie matching the current provider and protocol (else 403). Creates `sid` only when a role resolves; test flows never create a session |
-| POST | `/api/login` | Y | Y | Y | Y | Operator passphrase against `ADMIN_HASH`. 8 per minute, plus 5 per source and 20 per instance per 15 minutes (429). Origin checked |
+| POST | `/api/password-reset/request`, `/api/password-reset/confirm` | Y | Y | Y | Y | Origin checked. Per action, 5 per IP and 30 per tenant in ten minutes. [Operator recovery](EMAIL_SETUP.md#operator-recovery) requires local login and configured mail |
+| POST | `/api/login` | Y | Y | Y | Y | Local login checks the database verifier if present, otherwise `ADMIN_HASH`. 8 per minute, plus 5 per source and 20 per instance per 15 minutes (429). Origin checked |
 | POST | `/api/logout` | Y | Y | Y | Y | Deletes the server session, clears `sid`. Origin checked |
 | GET | `/api/public` | Y | Y | Y | Y | Public statements only, with linked control results |
 | GET | `/api/public/status` | Y | Y | Y | Y | Component health, published counts, public subprocessor names. No check details |
@@ -106,7 +107,7 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/auditor/:id/comment` | N | N | S | Y | Staff or assigned auditor |
 | POST | `/api/auditor/:id/return`, `/api/auditor/:id/accept` | N | N | S | Y | Assigned auditor or admin. Returns and admin acceptance require a reason. Uploaders cannot accept |
 | GET | `/api/reminders`, `/api/executive-summary` | N | N | N | Y | staffOnly |
-| POST | `/api/reminders/send` | N | N | N | Y | adminOnly, requires configured destination |
+| POST | `/api/reminders/send` | N | N | N | Y | Empty object for webhook. Email requires `sendEmail: true` and is limited to 5 batches per IP in ten minutes |
 | POST | `/api/access/:id/attest`, `/api/access/:id/verify` | N | N | N | Y | Admin or assigned editor, excluding self-review |
 | GET | `/api/file/:id` | N | N | N | Y | staffOnly. Evidence Vault file |
 | GET | `/api/ai/status` | N | N | N | Y | Admin or editor. Enabled flag, provider and model only |
@@ -117,6 +118,9 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | GET | `/api/questionnaires/:id/export/:format` | N | N | N | Y | Admin or editor. Only approved replies in CSV or Markdown |
 | POST | `/api/vendors/:id/questionnaire` | N | N | N | Y | staffOnly plus `write("vendors")`, so admin and editor. Must quote `updated` (409 on change) |
 | POST | `/api/risks/:id/accept` | N | N | N | Y | adminOnly. Must quote current `revision` |
+| GET | `/api/email/status` | N | N | N | Y | Provider, configuration status, sender domain and missing setting names |
+| POST | `/api/email/test` | N | N | N | Y | Test delivery, 5 per IP in ten minutes |
+| POST | `/api/access/nudge` | N | N | N | Y | Email assigned pending reviewers, 5 per IP in ten minutes |
 | POST | `/api/access/campaign` | N | N | N | Y | adminOnly |
 | POST | `/api/setup` | N | N | N | Y | adminOnly. 409 while configuration is incomplete |
 | POST | `/api/export` | N | N | N | Y | adminOnly. 3 per minute. Passphrase 24 to 512 characters |

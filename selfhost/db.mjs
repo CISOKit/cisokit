@@ -9,7 +9,7 @@ import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
 import pg from "pg";
 import { requireRestrictedRole } from "./database-role.mjs";
 import { readFileSync, readdirSync } from "node:fs";
-import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { randomBytes, randomUUID, createHash, timingSafeEqual } from "node:crypto";
 import { wrapper, seal, open, index, log } from "./crypto.mjs";
 import { contact, indexedKinds } from "./keyring.mjs";
 export { contact };
@@ -179,6 +179,35 @@ export function repository(ring, txFor = tx) {
         c.query("DELETE FROM transient WHERE tenant=$1 AND purpose=$2", [tenant, bucket(source)]),
       );
     },
+    async reserveReset(action) {
+      const {rows} = await txFor(c => c.query(
+        `INSERT INTO transient(tenant,purpose,lookup,ciphertext,expires)
+         VALUES ($1,'reset-limit',$2,'1',now()+interval '10 minutes')
+         ON CONFLICT (tenant,purpose,lookup) DO UPDATE SET
+           ciphertext=CASE WHEN transient.expires<=now() THEN '1' ELSE least(31,transient.ciphertext::int+1)::text END,
+           expires=CASE WHEN transient.expires<=now() THEN excluded.expires ELSE transient.expires END
+         RETURNING ciphertext::int AS attempts`, [tenant,action]));
+      return rows[0].attempts <= 30;
+    },
+    async lockOperator() {
+      await txFor(c => c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [tenant + ":operator"]));
+    },
+    async replaceReset(hash,scope) {
+      await txFor(async c => {
+        await c.query("DELETE FROM transient WHERE tenant=$1 AND purpose='password-reset'", [tenant]);
+        await c.query("INSERT INTO transient(tenant,purpose,lookup,ciphertext,expires) VALUES ($1,'password-reset',$2,$3,clock_timestamp()+interval '15 minutes')", [tenant,hash,scope]);
+      });
+    },
+    async consumeReset(hash,scope) {
+      return txFor(async c => {
+        const {rows:[row]} = await c.query(
+          "SELECT lookup FROM transient WHERE tenant=$1 AND purpose='password-reset' AND ciphertext=$2 AND expires>clock_timestamp() FOR UPDATE", [tenant,scope]);
+        if (!row || !timingSafeEqual(Buffer.from(row.lookup),Buffer.from(hash))) return false;
+        const result = await c.query(
+          "DELETE FROM transient WHERE tenant=$1 AND purpose='password-reset' AND lookup=$2 AND expires>clock_timestamp()", [tenant,hash]);
+        return result.rowCount === 1;
+      });
+    },
     async remember(purpose, token, value, seconds) {
       const hash = index(key, token);
       await txFor(async (c) => {
@@ -221,7 +250,7 @@ export function repository(ring, txFor = tx) {
         const { rows } = await c.query("SELECT lookup,ciphertext FROM transient WHERE tenant=$1 AND purpose='session' AND expires>now() FOR UPDATE", [tenant]);
         for (const row of rows) {
           const user = JSON.parse(open(key, [tenant, "session", row.lookup], row.ciphertext));
-          if (!user.local && !user.invite && user.email?.toLowerCase() === userName.toLowerCase())
+          if (userName === null ? user.local : !user.local && !user.invite && user.email?.toLowerCase() === userName.toLowerCase())
             await c.query("DELETE FROM transient WHERE tenant=$1 AND purpose='session' AND lookup=$2", [tenant, row.lookup]);
         }
       });
