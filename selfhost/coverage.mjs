@@ -32,6 +32,11 @@ export function freshness(updated, days, now = Date.now()) {
   return age > days * 0.75 ? "Due soon" : "Fresh";
 }
 
+function evidenceCadence(file, controlDays) {
+  if (!file["Cadence days"]) return controlDays ?? DEFAULT_CADENCE_DAYS;
+  return Math.min(cadenceDays(file), controlDays ?? Infinity);
+}
+
 export function fileDeadlines(evidence, controls, mapping, now = Date.now()) {
   const cadence = new Map(controls.map(c => [c.id, cadenceDays(c)]));
   const days = new Map();
@@ -42,7 +47,7 @@ export function fileDeadlines(evidence, controls, mapping, now = Date.now()) {
   for (const row of mapping) link(row.Evidence, row.Control);
   return evidence.map(file => {
     const start = file.uploadedAt || file.updated;
-    const interval = days.get(file.id) ?? DEFAULT_CADENCE_DAYS;
+    const interval = evidenceCadence(file, days.get(file.id));
     const expiry = Date.parse(start) + interval * DAY;
     return {
       ...file,
@@ -80,7 +85,7 @@ export function coverage({
   const controlState = new Map();
   for (const control of controls) {
     const linked = [...(evidenceFor.get(control.id) ?? [])];
-    const fresh = linked.some((f) => f.object && freshness(f.uploadedAt || f.updated, cadenceDays(control), now) !== "Stale");
+    const fresh = linked.some((f) => f.object && freshness(f.uploadedAt || f.updated, evidenceCadence(f, cadenceDays(control)), now) !== "Stale");
     const accepted = exceptions.some(e=>e.Control===control.id && e.State==="Approved" && Date.parse(e.Expires)+DAY>now);
     const passed = !platform.has(control.check) && control["Test result"] === "Passed";
     controlState.set(control.id, {

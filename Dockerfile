@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 FROM dependencies AS build
-COPY selfhost/index.html selfhost/model.mjs selfhost/public-paths.mjs selfhost/sso-presets.mjs selfhost/catalog.mjs selfhost/coverage.mjs selfhost/libraries.mjs selfhost/guest-agreement.mjs selfhost/vite.config.mjs selfhost/
+COPY selfhost/index.html selfhost/attachment.mjs selfhost/model.mjs selfhost/public-paths.mjs selfhost/sso-presets.mjs selfhost/catalog.mjs selfhost/coverage.mjs selfhost/libraries.mjs selfhost/guest-agreement.mjs selfhost/vite.config.mjs selfhost/
 COPY selfhost/frameworks/ selfhost/frameworks/
 COPY tailwind.config.ts postcss.config.js ./
 COPY src/ src/

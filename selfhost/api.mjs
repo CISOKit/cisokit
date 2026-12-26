@@ -93,6 +93,16 @@ import {
   campaignEntries,
   revocationAction,
 } from "./workflows.mjs";
+import { attachmentProblem, supportedContent } from "./attachment.mjs";
+
+function attachment(body) {
+  if (typeof body.file !== "string" || body.file.length > 5333336) return null;
+  const bytes = Buffer.from(body.file, "base64");
+  const name = body.filename === undefined ? body.title ?? "attachment" : body.filename;
+  if (attachmentProblem(name, bytes.length, body.mimeType) || bytes.toString("base64") !== body.file ||
+      !supportedContent(bytes)) return null;
+  return bytes;
+}
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
   row.uploadedAt = new Date().toISOString();
@@ -102,13 +112,14 @@ async function sealFile(ring, row, bytes) {
 }
 
 // Only explicitly submitted statements can leave the workspace in a draw.
+const statementFields = ["title","Owner","Description","Control"];
+const sameStatement = (previous, row) => previous?.form === "attestation" && statementFields.every(k => (previous[k] ?? "") === row[k]);
 async function sealStatement(ring, row, previous, editor) {
-  const fields = ["title","Owner","Description","Control"];
-  if (previous?.form === "attestation" && fields.every(k=>previous[k]===row[k])) return;
+  if (sameStatement(previous, row)) return;
   row.uploadedAt = new Date().toISOString();
   row.form = "attestation";
   row.object = randomUUID();
-  const statement = Object.fromEntries(fields.map(k=>[k,row[k]]));
+  const statement = Object.fromEntries(statementFields.map(k=>[k,row[k]]));
   const bytes = Buffer.from(JSON.stringify({...statement,editedBy:editor,savedAt:row.uploadedAt}));
   row.digest = digest(bytes).toString("hex");
   await upload(ring, row.object, bytes);
@@ -638,17 +649,31 @@ export async function createApi(mailDeps = {}) {
     await event(req.user,"download","trust",row.id);
     res.attachment("statement.txt").type("text/plain").send(row.title+"\n\n"+row.Statement);
   });
-  const lockedResponse = res => res.status(409).json({error:"evidence_locked", message:"Accepted evidence is locked. Create a new linked version instead."});
+  const lockedResponse = res => res.status(409).json({error:"evidence_locked", message:"This item is locked for audit. Create a new version in Evidence Vault."});
+  const accepted = row => /^(approved|accepted)$/i.test(String(row.Status || "").trim());
+  const auditLocked = row => !!(row.locked || row.lockedAt || row.auditLocked ||
+    /^(approved|accepted|locked)$/i.test(String(row["Review state"] || "").trim()) ||
+    /^(locked|audit-locked)$/i.test(String(row.Status || "").trim()) || accepted(row));
+  async function lockedEvidenceIds(store, closingId) {
+    const closed = closingId ? new Set([closingId]) : new Set((await store.list("audits")).filter(a => a.closedAt).map(a => a.id));
+    const ids = new Set((await store.list("auditor")).filter(r => r.evidenceId &&
+      ((!closingId && auditLocked(r)) || closed.has(r.Audit))).map(r => r.evidenceId));
+    for (const sample of await store.list("audit-samples")) {
+      if (sample.mode === "tickets" || !(closed.has(sample.audit) || (!closingId && auditLocked(sample)))) continue;
+      for (const id of sample.selected ?? []) if (typeof id === "string") ids.add(id);
+    }
+    return ids;
+  }
+  const directlyLocked = row => !!row.acceptedAt || auditLocked(row);
   async function evidenceLocked(store, kind, row) {
     if (!row || !["evidence-vault", "auditor", "audit-samples"].includes(kind)) return false;
+    if (kind === "evidence-vault") return directlyLocked(row) || (await lockedEvidenceIds(store)).has(row.id);
     const requests = await store.list("auditor");
     const audits = await store.list("audits");
-    const accepted = r => /^(approved|accepted)$/i.test(r.Status || "");
     const closed = id => audits.some(a => a.id === id && a.closedAt);
-    if (accepted(row) || /^(approved|accepted)$/i.test(row["Review state"] || "")) return true;
+    if (auditLocked(row)) return true;
     if (kind === "auditor") return closed(row.Audit);
-    if (kind === "audit-samples") return closed(row.audit) || requests.some(r => r.sample === row.id && accepted(r));
-    return requests.some(r => r.evidenceId === row.id && (accepted(r) || closed(r.Audit)));
+    return closed(row.audit) || requests.some(r => r.sample === row.id && auditLocked(r));
   }
   const isReceipt = row => ["requests","receipt"].includes(String(row.mode).trim().toLowerCase()) ||
     String(row.form).trim().toLowerCase() === "receipt";
@@ -701,14 +726,19 @@ export async function createApi(mailDeps = {}) {
       }
       return res.json(result);
     }
+    if (kind === "evidence-mapping") {
+      const current = new Set((await db.list("evidence-vault")).filter(file => !file.supersededBy).map(file => file.id));
+      rows = rows.filter(mapping => current.has(mapping.Evidence));
+    }
     if (kind === "access") return res.json(accessRows(rows, req.user, actorOf(req.user)));
     if (kind === "risks") return res.json(rows.map(row=>({...row, ...riskAssessment(row)})));
     if (kind === "evidence-vault") {
       const files = fileDeadlines(rows.filter(row => !row.supersededBy), await db.list("controls"), await db.list("evidence-mapping"));
-      const requests = await db.list("auditor"), audits = await db.list("audits");
-      const closed = new Set(audits.filter(a => a.closedAt).map(a => a.id));
-      const locked = new Set(requests.filter(r => /^(approved|accepted)$/i.test(r.Status || "") || closed.has(r.Audit)).map(r => r.evidenceId));
-      return res.json(files.map(row => { const accepted = requests.some(r => r.evidenceId === row.id && /^(approved|accepted)$/i.test(r.Status || "")) || /^(approved|accepted)$/i.test(row["Review state"] || ""); return {...row, locked:locked.has(row.id) || accepted, lockReason:accepted ? "Locked because an auditor accepted it" : locked.has(row.id) ? "Locked because the audit closed" : ""}; }));
+      const locked = await lockedEvidenceIds(db);
+      return res.json(files.map(row => {
+        const sealed = directlyLocked(row) || locked.has(row.id);
+        return {...row, locked:sealed, lockReason:sealed ? "Locked for audit. Edits create a new version." : ""};
+      }));
     }
     if (kind === "audits" && rows.length) {
       const population = await populationReader(db);
@@ -854,6 +884,9 @@ export async function createApi(mailDeps = {}) {
       const audit = await store.lockRecord("audits", req.params.id);
       if (!audit) return 404;
       if (audit.closedAt) return 409;
+      // Serialize closure with evidence writes, in the same audit-first order as acceptance.
+      const evidenceIds = await lockedEvidenceIds(store, audit.id);
+      for (const id of [...evidenceIds].sort()) await store.lockRecord("evidence-vault", id);
       const {id, updated, ...data} = audit;
       await store.put("history", {kind:"audits", previous:audit});
       await store.put("audits", {...data, closedAt:new Date().toISOString(), closedBy:actorOf(req.user)}, id);
@@ -1414,8 +1447,10 @@ export async function createApi(mailDeps = {}) {
           evidence.Description="Synthetic exercise only. A reviewer compared two sample accounts with a test roster. No live access was checked.";
           await sealStatement(ring, evidence, null, "Practice exercise");
         }
-        await db.transaction(async store=>{
+        await db.withCollectionLock(async store=>{
+          if (await store.lockRecord("evidence-vault", Evidence) || await store.lockRecord("audits", stableId("practice-audit"))) return;
           await store.put("evidence-vault",evidence,Evidence);
+          await logEvidence(store, actorOf(req.user), Evidence, "create");
           await store.put("evidence-mapping",{title:"Practice mapping",Control,Evidence,Rationale:"Synthetic exercise only"},stableId("practice-mapping"));
           await store.put("audits",{title:"Starter audit (practice only)",Control,practice:true,Frequency:"Quarterly","Auditor email":""},stableId("practice-audit"));
         });
@@ -1459,37 +1494,169 @@ export async function createApi(mailDeps = {}) {
     "evidence-vault": ["uploadedBy","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy"],
   };
+  const evidenceKind = "evidence-vault";
+  const validCadence = row => !row["Cadence days"] || (/^[1-9]\d{0,3}$/.test(row["Cadence days"]) && Number(row["Cadence days"]) <= 3660);
+  const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+  const logEvidence = (store, actor, record, action, details = {}) =>
+    store.put("events", {title:action+" evidence-vault", action, kind:evidenceKind, record, actor, ...details});
+
+  async function addLink(store, file, Control, Rationale = "") {
+    const mapping = {title:file.title, Evidence:file.id, Control, Rationale};
+    if (!file.object) await sealReceipt(mapping, file);
+    await store.put("evidence-mapping", mapping);
+  }
+  async function sealReceipt(mapping, file) {
+    mapping.recordedAt = new Date().toISOString();
+    mapping.evidenceTitle = file.title;
+    mapping.object = randomUUID();
+    const receipt = mappingReceipt(mapping, file, mapping.recordedAt);
+    await upload(ring, mapping.object, Buffer.from(JSON.stringify(receipt)));
+  }
+  async function removeWithHistory(store, kind, previous) {
+    await store.put("history", {kind, previous});
+    await store.removeRecord(kind, previous.id);
+  }
+  async function validLinks(body) {
+    if (body.links === undefined) return true;
+    const controls = new Set((await db.list("controls")).map(row => row.id));
+    return Array.isArray(body.links) && new Set(body.links).size === body.links.length && body.links.length <= controls.size && body.links.every(id => controls.has(id));
+  }
+  // A stale or incomplete mapping list must never silently remove a newer link.
+  async function matchesSnapshot(store, file, body) {
+    if (body.expectedRevision !== undefined && body.expectedRevision !== (file.revision ?? "")) return false;
+    if (body.expectedUpdated !== undefined && Date.parse(body.expectedUpdated) !== new Date(file.updated).getTime()) return false;
+    if (body.expectedLinks === undefined) return true;
+    const actual = (await store.list("evidence-mapping")).filter(m => m.Evidence === file.id).map(m => m.Control);
+    if (!Array.isArray(body.expectedLinks) || actual.length !== body.expectedLinks.length) return false;
+    const expected = body.expectedLinks.slice().sort();
+    return actual.sort().every((value,index) => value === expected[index]);
+  }
+  async function syncLinks(store, file, links, sourceId = file.id) {
+    const existing = (await store.list("evidence-mapping")).filter(m => m.Evidence === sourceId);
+    const wanted = new Set(links ?? existing.map(m => m.Control));
+    for (const mapping of existing) {
+      if (!wanted.has(mapping.Control)) {
+        if (sourceId === file.id) await removeWithHistory(store, "evidence-mapping", mapping);
+      } else if (sourceId !== file.id) {
+        await addLink(store, file, mapping.Control, mapping.Rationale);
+      }
+    }
+    for (const control of wanted)
+      if (control !== file.Control && !existing.some(m => m.Control === control)) await addLink(store, file, control);
+  }
+
+  app.post("/api/evidence/bulk", staffOnly, async (req, res) => {
+    if (!can(req.user.role, "write", evidenceKind)) return res.sendStatus(403);
+    const {ids, action, Owner, Control, expected} = req.body ?? {};
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !["delete","reassign","link"].includes(action)) return res.sendStatus(400);
+    if (action === "reassign" && (typeof Owner !== "string" || !Owner.trim() || Owner.length > 16000)) return res.sendStatus(400);
+    if (action === "link" && !(await db.list("controls")).some(c => c.id === Control)) return res.sendStatus(400);
+    const actor = actorOf(req.user);
+    const results = [];
+    const seen = new Set();
+    for (const id of ids) {
+      if (!validId(id) || seen.has(id)) {
+        results.push({id:validId(id) ? id : null, status:"invalid"});
+        continue;
+      }
+      seen.add(id);
+      try {
+        // Each decision and its audit event commit together, independently of other items.
+        const status = await db.transaction(async store => {
+          const file = await store.lockRecord(evidenceKind, id, true);
+          if (!file) return "missing";
+          if (file.supersededBy || await evidenceLocked(store, evidenceKind, file)) {
+            await logEvidence(store, actor, id, action+"-skipped", {reason:"locked",outcome:"skipped"});
+            return "locked";
+          }
+          if (expected !== undefined) {
+            const snapshot = expected?.[id];
+            if (!snapshot || snapshot.locked || snapshot.revision !== (file.revision ?? "") ||
+                Date.parse(snapshot.updated) !== new Date(file.updated).getTime()) return "changed";
+          }
+          if (action === "reassign") {
+            if (file.Owner === Owner.trim()) return "unchanged";
+            const {id:record, updated, ...data} = file;
+            data.Owner = Owner.trim();
+            data.revision = randomUUID();
+            if (file.object) data.uploadedAt ??= file.updated;
+            if (file.form === "attestation") {
+              await sealStatement(ring, data, file, actor);
+              data.uploadedBy = actor;
+              await logEvidence(store, actor, id, "version");
+            }
+            await store.put("history", {kind:evidenceKind, previous:file});
+            await store.put(evidenceKind, data, record);
+          } else {
+            const mappings = (await store.list("evidence-mapping")).filter(m => m.Evidence === id);
+            if (action === "link") {
+              if (file.Control === Control || mappings.some(m => m.Control === Control)) return "unchanged";
+              await addLink(store, file, Control);
+            } else {
+              for (const mapping of mappings) await removeWithHistory(store, "evidence-mapping", mapping);
+              await removeWithHistory(store, evidenceKind, file);
+            }
+          }
+          await logEvidence(store, actor, id, action, action === "link" ? {Control} : {});
+          return "saved";
+        });
+        results.push({id, status});
+      } catch {
+        results.push({id, status:"failed"});
+      }
+    }
+    res.json({results});
+  });
+
   app.post("/api/evidence/:id/version", staffOnly, async (req, res) => {
     if (!can(req.user.role, "write", "evidence-vault")) return res.sendStatus(403);
-    const file = req.body?.file;
-    if (typeof file !== "string") return res.sendStatus(400);
-    const bytes = Buffer.from(file, "base64");
-    if (!bytes.length || bytes.toString("base64") !== file) return res.sendStatus(400);
+    const body = req.body ?? {};
+    const bytes = body.file === undefined ? undefined : attachment(body);
+    if (!validId(req.params.id) || bytes === null || !await validLinks(body)) return res.sendStatus(400);
+    if (!bytes && !["title","links",...sections[evidenceKind].slice(1)].some(field => Object.hasOwn(body,field))) return res.sendStatus(400);
+    if (body.Control && !(await db.list("controls")).some(c => c.id === body.Control)) return res.sendStatus(400);
     const result = await db.transaction(async store => {
-      const original = await store.lockRecord("evidence-vault", req.params.id);
+      const original = await store.lockRecord("evidence-vault", req.params.id, true);
       if (!original) return {status:404};
+      if (!await matchesSnapshot(store, original, body)) return {status:409};
       const all = await store.list("evidence-vault");
       if (original.supersededBy || all.some(row => row.supersedesId === original.id)) return {status:409};
       const history = await store.list("history");
-      const version = Math.max(Number(original.version) || 1, ...versionsFor(original, history).map(v => v.Version)) + 1;
-      const data = {title:typeof req.body.title === "string" ? req.body.title.trim() : original.title,
-        Owner:original.Owner, Description:typeof req.body.Description === "string" ? req.body.Description.trim() : original.Description,
-        Control:original.Control, practice:original.practice, source:original.source,
+      const version = Math.max(Number(original.version) || 1, versionsFor(original, history).length) + 1;
+      const data = {revision:randomUUID(), practice:original.practice, source:original.source,
         supersedesId:original.id, version, previousDigest:original.digest || null, versionedAt:new Date().toISOString()};
-      if (!data.title || data.title.length > 16000 || data.Description?.length > 16000) return {status:400};
-      await sealFile(ring, data, bytes);
-      data.uploadedBy = actorOf(req.user);
-      const id = await store.put("evidence-vault", data);
-      for (const mapping of (await store.list("evidence-mapping")).filter(m => m.Evidence === original.id)) {
-        const {id: oldId, updated, ...copy} = mapping;
-        await store.put("evidence-mapping", {...copy, Evidence:id});
+      for (const field of ["title", ...sections[evidenceKind].slice(1)]) {
+        const value = body[field] ?? original[field] ?? "";
+        if (typeof value !== "string" || value.length > 16000) return {status:400};
+        data[field] = value.trim();
       }
+      if (!data.title || !validCadence(data)) return {status:400};
+      const actor = actorOf(req.user);
+      if (bytes) {
+        await sealFile(ring, data, bytes);
+        data.uploadedBy = actor;
+      } else if ((original.form === "attestation" || body.form === "attestation") && !sameStatement(original, data)) {
+        if (!data.Description || (original.object && original.form !== "attestation")) return {status:400};
+        await sealStatement(ring, data, null, actor);
+        data.uploadedBy = actor;
+      } else if (original.object) {
+        // A metadata revision must not reset freshness or change who supplied the bytes.
+        const content = await download(ring, original.object);
+        if (original.digest && digest(content).toString("hex") !== original.digest) return {status:409};
+        await sealFile(ring, data, content);
+        data.form = original.form || "file";
+        data.uploadedAt = original.uploadedAt || original.updated;
+        data.uploadedBy = original.uploadedBy;
+      }
+      const id = await store.put("evidence-vault", data);
+      await syncLinks(store, {...data,id}, body.links, original.id);
       await store.put("history", {kind:"evidence-vault", previous:original});
       for (const prior of [original, ...history.filter(h => h.kind === "evidence-vault" && h.previous?.id === original.id).map(h => h.previous)])
         await store.put("history", {kind:"evidence-vault", previous:{...prior, id}});
       const {id: oldId, updated, ...oldData} = original;
       await store.put("evidence-vault", {...oldData, supersededBy:id}, oldId);
-      await store.put("events", {title:"version evidence-vault", action:"version", kind:"evidence-vault", record:id, actor:actorOf(req.user)});
+      await logEvidence(store, actor, id, "version", {supersedesId:original.id, version});
+      await logEvidence(store, actor, id, bytes ? "replace" : "update");
       return {status:200, id, version, digest:data.digest, supersedesId:original.id};
     });
     const {status, ...payload} = result;
@@ -1762,14 +1929,17 @@ export async function createApi(mailDeps = {}) {
       }
     }
     if (kind === "evidence-vault") {
+      data.revision = randomUUID();
+      for (const key of ["Tags","Cadence days"])
+        if (previous && !(key in req.body)) data[key] = previous[key] || "";
+      if (!validCadence(data) || !await validLinks(req.body)) return res.sendStatus(400);
       data.object = previous?.object;
       data.digest = previous?.digest;
       if (data.object) data.form = previous.form || "file";
       if (data.object) data.uploadedAt = previous.uploadedAt || previous.updated;
-      if (req.body.file) {
-        if (typeof req.body.file !== "string") return res.sendStatus(400);
-        const bytes = Buffer.from(req.body.file, "base64");
-        if (!bytes.length || bytes.toString("base64")!==req.body.file) return res.sendStatus(400);
+      if (req.body.file !== undefined) {
+        const bytes = attachment(req.body);
+        if (!bytes) return res.sendStatus(400);
         await sealFile(ring,data,bytes);
         data.uploadedBy = actorOf(req.user);
       } else if (req.body.form === "attestation" || previous?.form === "attestation") {
@@ -1780,15 +1950,10 @@ export async function createApi(mailDeps = {}) {
       }
     }
     if (kind === "evidence-mapping") {
+      data.revision = randomUUID();
       const evidence = (await db.list("evidence-vault")).find(row=>row.id===data.Evidence);
       if (!evidence) return res.sendStatus(400);
-      if (!evidence.object) {
-        data.recordedAt = new Date().toISOString();
-        data.evidenceTitle = evidence.title;
-        data.object = randomUUID();
-        const receipt = mappingReceipt(data, evidence, data.recordedAt);
-        await upload(ring, data.object, Buffer.from(JSON.stringify(receipt)));
-      }
+      if (!evidence.object) await sealReceipt(data, evidence);
     }
     const saved = await tx(async c => {
       const scoped = repository(ring, fn => fn(c));
@@ -1812,13 +1977,17 @@ export async function createApi(mailDeps = {}) {
         await scoped.lockRecord("evidence-vault", previous?.evidenceId || data.evidenceId);
       }
       if (kind === "evidence-mapping") {
-        for (const evidenceId of new Set([data.Evidence, previous?.Evidence].filter(Boolean))) {
+        for (const evidenceId of [...new Set([data.Evidence, previous?.Evidence].filter(Boolean))].sort()) {
           const evidence = await scoped.lockRecord("evidence-vault", evidenceId);
-          if (await evidenceLocked(scoped, "evidence-vault", evidence)) return false;
+          if (!evidence || evidence.supersededBy || await evidenceLocked(scoped, "evidence-vault", evidence)) return false;
+          if (evidenceId === data.Evidence && !evidence.object && !data.object) return false;
         }
       }
       if (previous) {
-        if (kind==="risks") {
+        if (kind === "evidence-mapping") {
+          const current = await scoped.lockRecord(kind,id);
+          if (!current || current.Evidence !== previous.Evidence || current.revision !== previous.revision) return false;
+        } else if (kind==="risks") {
           // Database timestamps can collapse to the same millisecond in JS.
           // Compare the form and the read snapshot with the locked revision.
           const current = await scoped.lockRecord(kind,id);
@@ -1832,13 +2001,24 @@ export async function createApi(mailDeps = {}) {
         // Compare the locked scope even when the initial read looked unchanged.
         const audit = kind === "audits" && await scoped.lockRecord(kind,id);
         const changingScope = audit && ["Control","Auditor email","Period end","Period start"].some(key => (audit[key] || "") !== (data[key] || ""));
-        if (audit?.closedAt || (kind === "evidence-vault" && (await scoped.lockRecord(kind,id))?.supersededBy) || await evidenceLocked(scoped, kind, previous)) return false;
+        if (kind === evidenceKind) {
+          const current = await scoped.lockRecord(kind,id,true);
+          if (!current || current.revision !== previous.revision || current.supersededBy || !await matchesSnapshot(scoped, current, req.body) ||
+              await evidenceLocked(scoped, kind, current)) return false;
+        } else if (audit?.closedAt || await evidenceLocked(scoped, kind, previous)) return false;
         if (changingScope && ((await scoped.list("auditor")).some(r => r.Audit === id) ||
             (await scoped.list("audit-samples")).some(s => s.audit === id))) return false;
         await scoped.put("history", { kind, previous });
       }
       if (kind==="risks") await syncTreatment(scoped,id,data,previous,actorOf(req.user));
       await scoped.put(kind, data, id);
+      if (kind === evidenceKind) {
+        if (req.body.links !== undefined) await syncLinks(scoped, {...data,id}, req.body.links);
+        if (previous && data.object && previous.object !== data.object) {
+          await logEvidence(scoped, actorOf(req.user), id, "version");
+          if (previous.object && req.body.file) await logEvidence(scoped, actorOf(req.user), id, "replace");
+        }
+      }
       if (kind === "access" && (!previous || previous.revision !== data.revision))
         await invalidateReviews(scoped, previous ? [previous, data] : [data], actorOf(req.user));
       const revocation = kind === "access" && revocationAction(data, previous);

@@ -24,6 +24,7 @@ const db={
     bucket(kind).set(id,{...data,id,updated:new Date()});
     return id;
   },
+  removeRecord:async (kind,id)=>bucket(kind).delete(id),
   transaction:async work=>work(db),
   withCollectionLock:async work=>work(db),
   remember:async (kind,id,value)=>sessions.set(kind+id,value),
@@ -87,6 +88,152 @@ async function call(path,{body,method=body===undefined?"GET":"POST",cookie=as("a
 }
 const save=async (kind,row)=>(await call("data/"+kind,{body:row})).id;
 const control=()=>save("controls",{title:"Synthetic control",Owner:"Team","Test result":"Not run",Status:"Open","Cadence days":"30"});
+
+describe("Evidence Vault", () => {
+  const file = Buffer.from("report").toString("base64");
+  const vault = "evidence-vault";
+  const bulk = body => call("evidence/bulk", {cookie:as("editor"),body});
+  it("checks content, declared type and size on create, direct update and version routes", async () => {
+    const id = await save(vault,{title:"Original",file});
+    const before = await db.lockRecord(vault,id);
+    for (const payload of [
+      {file,filename:"launch.cmd. "}, {file,mimeType:"application/x-executable"},
+      {file:Buffer.from("#!/bin/sh\nexit").toString("base64"),filename:"report.txt"},
+      {file:Buffer.from([0x4d,0x5a,0,1]).toString("base64")},
+      {file:Buffer.from([0xff,0,0,1]).toString("base64")}, {file:file+"="},
+    ]) {
+      for (const record of [{},{id}])
+        await call("data/"+vault,{body:{...record,title:"Bad",...payload},status:400});
+      await call("evidence/"+id+"/version",{body:payload,status:400});
+    }
+    await call("evidence/"+id+"/version",{body:{file:Buffer.alloc(4000001,65).toString("base64")},status:400});
+    expect(await db.list(vault)).toEqual([before]);
+    expect(objects.size).toBe(1);
+  });
+  it("protects closed sample pins and both ends of a mapping change", async () => {
+    const Control = await control();
+    const id = await save(vault,{title:"Pinned",file,links:[Control]});
+    const draft = await save(vault,{title:"Draft",file});
+    const audit = await db.put("audits",{title:"Audit"});
+    await db.put("audit-samples",{audit,mode:"files",selected:[id]});
+    await call("audits/"+audit+"/close",{body:{}});
+    const [mapping] = await db.list("evidence-mapping");
+    await call("data/evidence-mapping",{body:{...mapping,Evidence:draft},status:409});
+    await call("data/"+vault,{body:{id,title:"Changed",links:[]},status:409});
+    expect((await bulk({action:"delete",ids:[id]})).results).toEqual([{id,status:"locked"}]);
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({record:id,action:"delete-skipped",reason:"locked"}));
+    expect(await db.list("evidence-mapping")).toEqual([mapping]);
+    expect((await call("data/"+vault)).find(row=>row.id===id).locked).toBe(true);
+  });
+  it("rejects stale edits, unavailable controls and duplicate links without changing the record", async () => {
+    const id = await save(vault,{title:"Report",file});
+    const {revision,updated} = await db.lockRecord(vault,id);
+    await bulk({action:"reassign",ids:[id],Owner:"New owner"});
+    const stale = await bulk({action:"delete",ids:[id],expected:{[id]:{revision,updated}}});
+    expect(stale.results).toEqual([{id,status:"changed"}]);
+    const Control = await control();
+    for (const path of ["data/"+vault,"evidence/"+id+"/version"]) {
+      await call(path,{body:{id,title:"Stale",expectedRevision:revision},status:409});
+      await call(path,{body:{id,title:"Bad link",links:[randomUUID()]},status:400});
+      await call(path,{body:{id,title:"Duplicate",links:[Control,Control]},status:400});
+    }
+    await call("evidence/bulk",{body:{ids:[id],action:"link",Control:randomUUID()},status:400});
+    expect(await db.list(vault)).toMatchObject([{id,title:"Report",Owner:"New owner"}]);
+    expect(await db.list("evidence-mapping")).toEqual([]);
+  });
+  it("queues files independently and continues after validation and upload failures", async () => {
+    const {queueFiles,saveQueue} = await import("../src/lib/evidence-upload.ts");
+    const items = queueFiles([new File(["a"],"one.txt"),new File([new Uint8Array(4000001)],"large"),
+      new File(["bad"],"run.exe"),new File(["b"],"broken"),new File(["c"],"last.csv")]);
+    const Control = await control();
+    const states = [];
+    const summary = await saveQueue(items, async attachment => {
+      if (attachment.name === "broken") throw Error("Read failed");
+      await save(vault,{title:attachment.name, Owner:"Team", Control, file:Buffer.from(await attachment.arrayBuffer()).toString("base64")});
+    }, items => states.push(items.map(i => i.status)));
+    expect(states[0]).toEqual(["uploading","failed","failed","queued","queued"]);
+    expect(states.at(-1)).toEqual(["saved","failed","failed","failed","saved"]);
+    expect(summary).toMatch(/2 files saved, 3 failed: Too large.*Executable.*Read failed/);
+    expect((await db.list(vault)).map(f => f.Control)).toEqual([Control,Control]);
+    await call("data/"+vault,{body:{title:"Too big",file:Buffer.alloc(4000001).toString("base64")},status:400});
+    await call("data/"+vault,{body:{title:"Binary",file,filename:"run.EXE"},status:400});
+  });
+  it("edits fields, updates deadlines and removes only deselected links", async () => {
+    const Control = await control(), other = await control();
+    const id = await save(vault,{title:"Draft",file,Control,links:[other]});
+    const original = await db.lockRecord(vault,id);
+    await call("data/"+vault,{body:{id,title:"Stale",links:[],expectedLinks:[]},status:409});
+    expect(await db.list("evidence-mapping")).toHaveLength(1);
+    await save(vault,{id,title:"Edited",Description:"Details",Owner:"Team",Tags:"review","Cadence days":"7",Control:other,links:[Control],
+      expectedUpdated:original.updated,expectedLinks:[other]});
+    const [edited] = await call("data/"+vault);
+    expect(edited).toMatchObject({title:"Edited",Owner:"Team",Description:"Details",Tags:"review",Control:other,object:original.object});
+    expect(Date.parse(edited.expiresAt)-Date.parse(original.uploadedAt)).toBe(7*86400000);
+    expect((await db.list("evidence-mapping")).map(m => m.Control)).toEqual([Control]);
+    expect(await db.list("events")).toContainEqual(expect.objectContaining({record:id,action:"update"}));
+  });
+  it("protects accepted records, preserves sealed history and versions edits and replacements", async () => {
+    const Control = await control();
+    const id = await save(vault,{title:"Accepted",Owner:"Original",file,links:[Control]});
+    const original = await db.lockRecord(vault,id);
+    await db.put("auditor",{Status:"Accepted",evidenceId:id,objectId:original.object});
+    await call("data/"+vault,{body:{id,title:"Overwrite",file},status:409});
+    await call("data/evidence-mapping",{body:{title:"Changed",Evidence:id,Control},status:409});
+    const edit = await call("evidence/"+id+"/version",{body:{Owner:"New",Tags:"review"}});
+    expect(edit.version).toBe(2);
+    expect(await db.lockRecord(vault,id)).toMatchObject({Owner:"Original",object:original.object,digest:original.digest});
+    const current = await db.lockRecord(vault,edit.id);
+    expect(current).toMatchObject({Owner:"New",uploadedAt:original.uploadedAt,digest:original.digest});
+    expect(current.object).not.toBe(original.object);
+    expect(await db.list("evidence-mapping")).toHaveLength(2);
+    await db.put(vault,{...current,"Review state":"Approved"},edit.id);
+    const replacement = await call("evidence/"+edit.id+"/version",{body:{file:Buffer.from("next").toString("base64")}});
+    expect(replacement.version).toBe(3);
+    expect((await call("data/evidence-versions")).filter(v => v.Evidence === replacement.id)).toHaveLength(3);
+    expect((await db.list("events")).filter(e => e.kind === vault).map(e => e.action)).toEqual(["create","version","update","version","replace"]);
+  });
+  it("honors the stored lock flag and reseals changed written evidence", async () => {
+    const id = await save(vault,{title:"Statement",Description:"Observed",form:"attestation"});
+    const first = await db.lockRecord(vault,id);
+    await bulk({action:"reassign",ids:[id],Owner:"Operations"});
+    const updated = await db.lockRecord(vault,id);
+    expect(updated.digest).not.toBe(first.digest);
+    await db.put(vault,{...updated,locked:true},id);
+    await call("data/"+vault,{body:{id,title:"Changed",file},status:409});
+    expect((await bulk({action:"delete",ids:[id]})).results[0].status).toBe("locked");
+    const next = await call("evidence/"+id+"/version",{body:{Description:"Corrected",form:"attestation"}});
+    expect((await db.lockRecord(vault,id)).digest).toBe(updated.digest);
+    expect(await db.lockRecord(vault,next.id)).toMatchObject({Description:"Corrected",form:"attestation",Owner:"Operations"});
+  });
+  it("skips audit locks and returns individual bulk outcomes with audit events", async () => {
+    const Control = await control();
+    const id = await save(vault,{title:"Draft",file});
+    const locked = await save(vault,{title:"Audit",file});
+    const Audit = await db.put("audits",{closedAt:new Date().toISOString()});
+    await db.put("auditor",{Audit,evidenceId:locked});
+    const ids = [locked,id,"bad",randomUUID(),id];
+    for (const action of ["reassign","link","delete"]) {
+      const {results} = await bulk({action,Owner:"Team",Control,ids});
+      expect(results.map(r => r.status)).toEqual(["locked","saved","invalid","missing","invalid"]);
+      if (action === "reassign") expect((await db.lockRecord(vault,id)).Owner).toBe("Team");
+      if (action === "link") expect(await db.list("evidence-mapping")).toMatchObject([{Control,Evidence:id}]);
+    }
+    expect(await db.list("evidence-mapping")).toEqual([]);
+    expect(await db.lockRecord(vault,id)).toBeNull();
+    expect(await db.lockRecord(vault,locked)).toMatchObject({title:"Audit",Owner:""});
+    expect((await db.list("events")).map(e => e.action)).toEqual(expect.arrayContaining(["delete-skipped","delete","reassign","link"]));
+    expect((await bulk({action:"delete",ids:[locked]})).results[0].status).toBe("locked");
+  });
+  it.each(["viewer","auditor","guest"])("denies evidence mutations for %s", async role => {
+    const id = await save(vault,{title:"Draft",file});
+    const cookie = as(role);
+    for (const action of ["delete","link","reassign"])
+      await call("evidence/bulk",{cookie,body:{ids:[id],action},status:403});
+    for (const path of ["data/"+vault,"data/evidence-mapping","evidence/"+id+"/version"])
+      await call(path,{cookie,body:{title:"Changed",file,id},status:403});
+    expect((await db.lockRecord(vault,id)).title).toBe("Draft");
+  });
+});
 
 describe("route guards", ()=>{
   it("mounts after the session gate and names a role check on every route", ()=>{

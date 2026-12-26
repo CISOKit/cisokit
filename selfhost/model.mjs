@@ -8,7 +8,7 @@ import { questionnaireTemplate, requirementTitles } from "./catalog.mjs";
 // Field keys are part of the CSK1 export format. Add new keys; never rename existing ones.
 export const sections = {
   controls: ["Controls", "Owner", "Test procedure", "Test result", "Status", "Cadence days"],
-  "evidence-vault": ["Evidence Vault", "Owner", "Description", "Control"],
+  "evidence-vault": ["Evidence Vault", "Owner", "Description", "Control", "Tags", "Cadence days"],
   "evidence-mapping": ["Evidence Mapping", "Evidence", "Control", "Rationale"],
   "control-crosswalk": ["Control Crosswalk", "Control", "Requirement", "Rationale"],
   policies: ["Policies", "Owner", "Policy text", "Review state", "Review date"],

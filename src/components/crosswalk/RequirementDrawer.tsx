@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { checkFile, encodeFile } from "@/lib/evidence-upload";
 import { Drawer } from "@/components/ui/drawer";
 import { READINESS_DISCLAIMER } from "@/lib/hosting-copy";
 import { frameworkExamples, type CoverageRow } from "../../../selfhost/coverage.mjs";
@@ -8,17 +9,12 @@ type Panel = "Create control" | "Link control" | "Upload evidence";
 
 export async function uploadEvidence(data: FormData) {
   const file = data.get("file");
-  if (!(file instanceof File) || !file.size || file.size > 4000000) throw new Error("Invalid file");
-  const encoded = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+  if (!(file instanceof File) || checkFile(file)) throw new Error("Invalid file");
+  const encoded = await encodeFile(file);
   const { api } = await import("@/selfhost/api");
   const title = String(data.get("title") || "").trim() || file.name;
   const { id } = await api<{ id: string }>("data/evidence-vault", {
-    title, Control: data.get("Control"), Owner: data.get("Owner"), file: encoded,
+    title, Control: data.get("Control"), Owner: data.get("Owner"), file: encoded, filename:file.name, mimeType:file.type,
   });
   return { id, title };
 }
@@ -33,7 +29,7 @@ export function UploadFields({ controls, required = true }: { controls: Choice[]
     <label>Owner<input name="Owner"/></label>
     <label>Evidence file (up to 4 MB)<input type="file" required name="file" onChange={event => {
       const file = event.target.files?.[0];
-      event.target.setCustomValidity(file && (!file.size || file.size > 4000000) ? "Choose a nonempty file up to 4 MB." : "");
+      event.target.setCustomValidity(file ? checkFile(file) : "");
     }}/></label>
   </>;
 }

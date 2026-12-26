@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-export interface BulkAction { label: string; run: (ids: string[]) => unknown }
+export interface BulkAction { label: string; run: (ids: string[], clear: () => void) => unknown }
 
 export function BulkBar({ ids, actions, onClear }: {
   ids: string[]; actions: BulkAction[]; onClear: () => void;
@@ -11,8 +11,7 @@ export function BulkBar({ ids, actions, onClear }: {
     setBusy(true);
     setError(false);
     try {
-      await action.run(ids);
-      onClear();
+      if (await action.run(ids, onClear) !== false) onClear();
     } catch {
       setError(true);
     } finally {
