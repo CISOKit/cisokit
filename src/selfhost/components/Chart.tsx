@@ -229,7 +229,7 @@ export function ChartBody({ title, counts, fills, note, heading: Heading = "h2",
             textAnchor="middle"
             fontSize="12"
             fontWeight="600"
-            className="tabular-nums"
+            className="pointer-events-none tabular-nums"
             fill={fills?.[s.name] ? "rgb(var(--card))" : TONE_ON[s.tone]}
             visibility={s.width / BAR_UNITS >= LABEL_MIN_SHARE ? "visible" : "hidden"}
             aria-hidden="true"
@@ -240,7 +240,7 @@ export function ChartBody({ title, counts, fills, note, heading: Heading = "h2",
       </svg>
       {active && (
         <span role="tooltip" className="chart-tooltip" data-chart-tooltip=""
-          style={{ left: active.left + "px", top: active.top + "px" }}>
+          style={{ left: "clamp(min(50%, 8rem), " + active.left + "px, max(50%, 100% - 8rem))", top: active.top + "px" }}>
           {active.text}
         </span>
       )}

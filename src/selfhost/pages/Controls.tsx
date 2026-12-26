@@ -266,7 +266,7 @@ export function ControlPlaybookHost({ rowClicks = true, frameworkNames, packs }:
       {loadFailed && <button type="button" onClick={() => setVersion(v => v + 1)}>Retry</button>}
     </Drawer>}
     <ControlPlaybookDrawer open={open && !!control && !loadFailed} onClose={close} control={control} client={client}
-      canWrite={canWriteRole(role)} initialPanel={panel}
+      canWrite={canWriteRole(role)} initialPanel={panel} recordBase={sample ? "/sample" : ""}
       readOnlyReason={sample ? "This is the sample workspace. Open your own workspace to record tests, upload evidence and raise tasks." : undefined}
       onChanged={() => { setDirty(true); setVersion(v => v + 1); }}
       data={{

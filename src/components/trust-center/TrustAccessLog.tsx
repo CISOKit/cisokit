@@ -89,8 +89,8 @@ export function TrustAccessLog({
         Most read: {top.map(t => t.record + " (" + t.views + (t.views === 1 ? " view" : " views") +
           (t.downloads ? ", " + t.downloads + (t.downloads === 1 ? " download" : " downloads") : "") + ")").join("; ")}.
       </p>}
-      <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table data-trust-log="" className="record-table w-full border-separate border-spacing-0 text-left text-sm">
+      <div role="region" aria-label="Trust Center access log" tabIndex={0} className="relative overflow-x-auto rounded-xl border border-border bg-card">
+        <table data-slot="table" data-trust-log="" className="record-table w-full border-separate border-spacing-0 text-left text-sm">
           <caption className="sr-only">Trust Center access log</caption>
           <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground">
             <tr className="[&>th]:border-b [&>th]:border-border [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">

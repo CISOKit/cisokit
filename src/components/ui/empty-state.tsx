@@ -236,8 +236,8 @@ export function RecordTable<T extends Row>({
     </div>
     {!shown.length ?
       <EmptyState icon={Search} message="No records match your search or filter." action="Clear filters" onAction={() => update(readTableState())}/> :
-      <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm" role="region" aria-label={label} tabIndex={0}>
-        <table ref={table} aria-label={label} className="record-table w-full border-separate border-spacing-0 text-left text-sm">
+      <div className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm" role="region" aria-label={label} tabIndex={0}>
+        <table data-slot="table" ref={table} aria-label={label} className="record-table w-full border-separate border-spacing-0 text-left text-sm">
           <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground"><tr className="[&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
             {selectable && <th scope="col"><input type="checkbox" aria-label="Select all visible records"
               ref={input => { if (input) input.indeterminate = selection.length > 0 && selection.length < visibleIds.length; }}
@@ -271,7 +271,7 @@ export function RecordTable<T extends Row>({
                 {owner && <td className="whitespace-nowrap">{text(row.Owner) || text(row.owner) || <span className="text-muted-foreground">Unassigned</span>}</td>}
                 {dueLabel !== null && <td className="whitespace-nowrap tabular-nums">{formatDay(dueOf(row) as string, "Not set")}</td>}
                 <td className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDay(updatedOf(row), "Not set")}</td>
-                {actions && <td data-skip="" className="text-right"><div className="flex flex-wrap justify-end gap-2">{actions(row)}</div></td>}
+                {actions && <td data-skip="" className="min-w-48 text-right"><div className="flex flex-wrap justify-end gap-2">{actions(row)}</div></td>}
               </tr>
               {open && <tr><td colSpan={span} className="bg-surface/50 !px-6 !py-4"><div className="record-detail grid gap-2">{detail?.(row)}</div></td></tr>}
             </tbody>;

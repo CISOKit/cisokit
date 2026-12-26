@@ -422,7 +422,7 @@ export function Overview(props: OverviewProps) {
           <ul className="max-h-72 divide-y overflow-auto">
             {program.items.map(i => <li key={i.kind+":"+i.id} className="flex flex-wrap items-baseline gap-3 py-2 text-sm">
               <span className={i.state === "overdue" ? "font-semibold text-destructive" : "text-muted-foreground"}>{i.dueDate} - {i.dueDate === today ? "Due today" : i.state === "overdue" ? "Overdue" : "Upcoming"}</span>
-              <a className="min-w-0 flex-1 break-words font-medium underline" href={i.href}>{i.title}</a>
+              <a className="min-w-0 basis-full break-words font-medium underline sm:flex-1" href={i.href}>{i.title}</a>
               <span>{i.kind === "control-tests" ? "Assigned test" : i.kind} - {i.owner || "Unassigned"}</span>
             </li>)}
           </ul>}

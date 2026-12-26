@@ -238,8 +238,8 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
         })}
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex-1">Search {framework.shortName}
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Code, requirement or control" />
+        <label className="min-w-0 basis-full sm:flex-1">Search {framework.shortName}
+          <input className="w-full min-w-0" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Code, requirement or control" />
         </label>
         <label>Domain
           <select value={domain} onChange={(e) => setDomain(e.target.value)}>

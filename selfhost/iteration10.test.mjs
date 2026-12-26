@@ -1561,6 +1561,13 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it.each([320,390,1366])("fits works
     await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
     await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
     await call("setup",{title:"Workspace",provider:"local",starter:true});
+    const invitePosts = [];
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === "/api/invite/accept") invitePosts.push(request.method());
+    });
+    await page.goto(origin+"/invite#workspace-content");
+    await page.getByTestId("page-ready").waitFor();
+    expect(invitePosts).toEqual([]);
     await page.goto(origin+"/overview");
     await page.getByTestId("page-ready").waitFor();
     const paths=await page.locator("#workspace-nav a").evaluateAll(links=>links.map(link=>link.pathname));
@@ -1630,7 +1637,7 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it.each([320,390,1366])("fits works
         const unnamed=fields.filter(el=>el.getClientRects().length && !el.labels?.length &&
           !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby") && !el.title &&
           !(el.tagName==="BUTTON" && el.textContent.trim()));
-        return {width:document.body.scrollWidth,unnamed:unnamed.map(el=>el.outerHTML.slice(0,100))};
+        return {width:Math.max(document.body.scrollWidth, document.documentElement.scrollWidth),unnamed:unnamed.map(el=>el.outerHTML.slice(0,100))};
       });
       expect(layout.width,path).toBeLessThanOrEqual(width);
       expect(layout.unnamed,path).toEqual([]);

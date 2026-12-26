@@ -146,7 +146,7 @@ export function TrustAccessQueue({
   const activeOnly = typeof location !== "undefined" && new URLSearchParams(location.search).get("grants") === "active";
   const active = grants.filter((g) => grantState(g, now) === "Active");
   return (
-    <section aria-label="Trust Center access" data-trust-queue="">
+    <section id="access-requests" aria-label="Trust Center access" data-trust-queue="">
       <header className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
         <h2 className="!m-0">Access requests</h2>
         <p role="status" className="!m-0 flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground" aria-label={queue.length + " waiting, " + active.length + " active, " + decided.length + " decided"}>
@@ -179,7 +179,7 @@ export function TrustAccessQueue({
       {(grants.length > 0 || activeOnly) && (
         <>
           <h3 id="grants">Granted access</h3>
-          {activeOnly && <p>{active.length} active grants. <a href="?#grants">Show all grants</a></p>}
+          {activeOnly && <p>{active.length} active grants. <a href={grants.length ? "?#grants" : "?#access-requests"}>Show all grants</a></p>}
           <ul>
             {(activeOnly ? active : grants).map((g) => {
               const state = grantState(g, now);

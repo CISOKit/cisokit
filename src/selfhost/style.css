@@ -974,19 +974,19 @@ html body {
 }
 
 /* Interactive charts: segment and legend links, and the hover tooltip. */
-.review .chart-segment-link {
+:is(.review, .guest-layout) .chart-segment-link {
   cursor: pointer;
   outline: none;
 }
-.review .chart-segment-link:focus-visible rect[data-segment] {
+:is(.review, .guest-layout) .chart-segment-link:focus-visible rect[data-segment] {
   stroke: rgb(var(--ring));
   stroke-width: 2px;
   vector-effect: non-scaling-stroke;
 }
-.review [data-chart-interactive] g {
+:is(.review, .guest-layout) [data-chart-interactive] g {
   transition: opacity 150ms ease;
 }
-.review main a.chart-legend-link {
+:is(.review, .guest-layout) main a.chart-legend-link {
   margin: 0 -0.375rem;
   padding: 0.2rem 0.375rem;
   border-radius: 0.375rem;
@@ -995,15 +995,16 @@ html body {
   text-decoration: none;
   transition: background-color 150ms ease;
 }
-.review main a.chart-legend-link:hover,
-.review [data-chart-legend] li[data-active] a.chart-legend-link {
+:is(.review, .guest-layout) main a.chart-legend-link:hover,
+:is(.review, .guest-layout) [data-chart-legend] li[data-active] a.chart-legend-link {
   background: rgb(var(--muted) / 0.6);
   color: rgb(var(--foreground));
 }
-.review .chart-tooltip {
+:is(.review, .guest-layout) .chart-tooltip {
   position: absolute;
   z-index: 5;
-  max-width: 16rem;
+  width: max-content;
+  max-width: min(16rem, 100%);
   padding: 0.4rem 0.6rem;
   border-radius: 0.5rem;
   background: rgb(var(--foreground));
@@ -1011,12 +1012,12 @@ html body {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.35;
-  white-space: nowrap;
+  white-space: normal;
   pointer-events: none;
   transform: translate(-50%, calc(-100% - 0.5rem));
   box-shadow: var(--ov-lift);
 }
-.review .chart-tooltip::after {
+:is(.review, .guest-layout) .chart-tooltip::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -1119,6 +1120,17 @@ html body {
   font-weight: 600;
   white-space: nowrap;
 }
+@media (max-width: 36rem) {
+  .review main a.attention-row,
+  .review main a.fix-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0.35rem;
+  }
+  .review :is(.attention-action, .fix-action) {
+    grid-column: 2;
+  }
+}
+
 .review main .fix-empty,
 .review main .visit-empty {
   display: flex;
@@ -1963,7 +1975,7 @@ html body {
 :is(.review, .auditor-layout) :is([role="note"], code, strong)[tabindex="0"][title] {
   cursor: help;
 }
-:is(.review, .auditor-layout) :is([role="note"], code, strong)[tabindex="0"][title]:focus-visible::after {
+:is(.review, .auditor-layout) :is([role="note"], code, strong)[tabindex="0"][title]:is(:hover, :focus-visible)::after {
   content: attr(title);
   position: fixed;
   inset: auto 1rem 1rem auto;

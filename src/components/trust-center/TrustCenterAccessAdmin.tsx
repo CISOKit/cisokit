@@ -58,7 +58,7 @@ export function TrustCenterAccessAdmin({
   }
   const logged = accessLog(events, titles).length;
   return (
-    <div data-trust-admin="" className="grid gap-6">
+    <div data-trust-admin="" className="grid min-w-0 grid-cols-1 gap-6">
       {/* Page tabs above this panel are the only Trust Center navigation. */}
       <TrustAccessQueue
         onCreate={onCreate}
@@ -84,10 +84,10 @@ export function TrustCenterAccessAdmin({
       </Surface>
       {/* Reader rules are configuration, so they sit in a compact collapsible section under the inbox. */}
       <details className="trust-rules group rounded-xl border border-border bg-card" open={activeRules(rules).length > 0 || undefined}>
-        <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
+        <summary className="flex flex-wrap cursor-pointer list-none items-center gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
           <ChevronRight size={16} aria-hidden="true" className="text-muted-foreground transition-transform group-open:rotate-90" />
-          <span className="font-semibold">Customer and prospect allowlist</span>
-          <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+          <span className="min-w-0 flex-1 basis-40 font-semibold">Customer and prospect allowlist</span>
+          <span className="shrink-0 whitespace-nowrap rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
             {activeRules(rules).length} {activeRules(rules).length === 1 ? "rule" : "rules"}
           </span>
           <span className="ml-auto text-xs text-muted-foreground">Preapprove known customers by domain or email</span>

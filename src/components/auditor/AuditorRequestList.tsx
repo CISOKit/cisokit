@@ -149,7 +149,7 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
       empty={onCreate ? <EmptyState icon={ClipboardList} message="Request evidence for an audit to start the review." action="New request" onAction={create}/> :
         <EmptyState icon={ClipboardList} message="No evidence requests in this view."/>}
       defaultExpanded={row => waiting.length <= 5 && waiting.includes(row)}
-      renderTitle={row => <div data-auditor-request={s(row.id)} data-draw={drawKind(row)} className="record-title grid gap-1">
+      renderTitle={row => <div id={s(row.id)} data-auditor-request={s(row.id)} data-draw={drawKind(row)} className="record-title grid gap-1">
         <button type="button" aria-haspopup="dialog" className="!m-0 !w-auto !bg-transparent !p-0 !border-0 !text-sm !font-semibold !text-foreground text-left hover:underline"
           onClick={() => setSelected(s(row.id))}>{s(row.title) || s(row["Evidence request"]) || "Evidence request"}</button>
         {dueStatus(row) === "Overdue" && <span className="w-fit rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">Overdue</span>}

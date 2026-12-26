@@ -120,7 +120,7 @@ function Fact({ label, value, muted }: { label: string; value: ReactNode; muted?
 /* -------------------------------------------------------------------------- */
 
 export function ControlPlaybookDrawer({
-  open, onClose, control, data, client, canWrite, readOnlyReason, reviewer, onChanged, initialPanel = null, syncProgress, now,
+  open, onClose, control, data, client, canWrite, recordBase = "", readOnlyReason, reviewer, onChanged, initialPanel = null, syncProgress, now,
 }: {
   open: boolean;
   onClose: () => void;
@@ -131,6 +131,7 @@ export function ControlPlaybookDrawer({
   canWrite: boolean;
   /** Shown instead of the write actions, for example in the sample workspace. */
   readOnlyReason?: string;
+  recordBase?: string;
   reviewer?: string;
   /** Called after a change so the page can reload its records. */
   onChanged?: () => void;
@@ -381,7 +382,7 @@ export function ControlPlaybookDrawer({
                     <span className="text-sm text-muted-foreground">{gap.detail}</span>
                   </div>
                   {gap.href
-                    ? <a href={gap.href} className={ui.secondary + " !no-underline"}>{gap.action}</a>
+                    ? <a href={recordBase + gap.href} className={ui.secondary + " !no-underline"}>{gap.action}</a>
                     : canWrite && <button type="button" disabled={!!busy} onClick={() => fix(gap)}
                         className={gap.severity === "high" ? ui.primary : ui.secondary}>{gap.action}</button>}
                 </div>

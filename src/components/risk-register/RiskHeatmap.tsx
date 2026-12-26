@@ -248,7 +248,7 @@ export default function RiskHeatmap({ risks, mode, riskHref, onOpenRisk, onShowC
   };
 
   return (
-    <div className="overflow-x-auto" data-heatmap={mode}>
+    <div className="relative overflow-x-auto" data-heatmap={mode}>
       <table className="w-full min-w-[26rem] border-collapse text-center">
         <caption className="text-xs text-muted-foreground text-left pb-2">
           {label}: likelihood by impact. Each number is the count of risks in that cell.

@@ -613,7 +613,7 @@ export function App() {
     window.addEventListener("offline", update);
     if (route === "invite") {
       const token = location.hash.slice(1);
-      if (!token) {
+      if (!token || token === "workspace-content") {
         setConfig({ hosting: "/hosting" });
         setReady(true);
         return;
