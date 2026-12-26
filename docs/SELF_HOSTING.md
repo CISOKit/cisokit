@@ -1,5 +1,7 @@
 # Self-hosting CISOKit
 
+[Set up outbound email](EMAIL_SETUP.md) for optional notifications and local operator recovery. Email is off by default.
+
 This is the deployment and configuration handbook for CISOKit Self-Hosted: what you need, how to stand it up on a workstation or a VPS, how to put TLS in front of it, every setting it reads, and how big a box to give it. For a quick look, run `docker compose up` from the repository root and open the [sample workspace](http://127.0.0.1:8080/sample). To save changes, stop the tour with Ctrl+C and follow [the three setup steps](../DEPLOY_WITH_CLAUDE.md#set-up-your-own-workspace). If you are about to put real staff on it, read this whole page once. Most of the gotchas below cost someone an afternoon.
 
 For a guided overview, watch the [2:32 walkthrough video](https://cisokit.com/#why-we-did-it) or follow the online [how-to guides](https://cisokit.com/how-to). See [cisokit.com](https://cisokit.com) for more info.

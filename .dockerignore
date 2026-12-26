@@ -98,6 +98,7 @@
 !docs/SSO_SETUP.md
 !docs/BACKUP_AND_DR.md
 !docs/SELF_HOSTING.md
+!docs/EMAIL_SETUP.md
 !docs/UPGRADE.md
 !src/selfhost/**
 !public/fonts/**

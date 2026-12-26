@@ -16,6 +16,11 @@
   },
   {
     "group": "Start here",
+    "slug": "email-setup",
+    "file": "EMAIL_SETUP.md"
+  },
+  {
+    "group": "Start here",
     "slug": "self-hosting",
     "file": "SELF_HOSTING.md"
   },

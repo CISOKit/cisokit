@@ -1,3 +1,4 @@
+import { EmailBatch } from "../components/Email";
 import { LoadedFrameworkReadiness } from "../components/FrameworkViews";
 import type { LoadedFramework } from "../components/framework-state";
 import { useEffect, useState, type ReactNode } from "react";
@@ -369,6 +370,7 @@ export function Overview(props: OverviewProps) {
       </div>
       {!sample && staff && <Surface className="grid gap-3">
         <h2>Due &amp; Overdue Reminders</h2>
+        {admin && program && <EmailBatch/>}
         {admin && program && <div className="flex flex-wrap items-center gap-2 text-sm">
           <button type="button" className="ov-button" disabled={!program.digestEnabled || sending} onClick={sendDigest}>
             {sending ? "Sending..." : "Send reminder digest"}

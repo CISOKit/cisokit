@@ -78,7 +78,7 @@ async function save(store, kind, row, patch, action, actor) {
   await store.put("events", {title:action + " " + kind, action, kind, record:id, actor});
 }
 
-export function mountReviews(app, {db, actorOf, evidenceLocked}) {
+export function mountReviews(app, {db, actorOf, evidenceLocked, returned}) {
   for (const action of ["attest","verify"]) {
     app.post("/api/access/:id/" + action, async (req,res) => {
       if (!["admin","editor"].includes(req.user.role)) return res.sendStatus(403);
@@ -113,6 +113,7 @@ export function mountReviews(app, {db, actorOf, evidenceLocked}) {
     app.post("/api/auditor/:id/" + action, async (req,res) => {
       const {role} = req.user;
       if (role !== "auditor" && !(action === "comment" ? staff(role) : role === "admin")) return res.sendStatus(403);
+      let control, requester;
       const author = actorOf(req.user);
       const status = await db.transaction(async store => {
         const row = await store.lockRecord("auditor",req.params.id);
@@ -126,13 +127,17 @@ export function mountReviews(app, {db, actorOf, evidenceLocked}) {
         const patch = {comments:[...(row.comments || []), {author,role,at:new Date().toISOString(),message:message.trim(),action}]};
         if (action === "return") {
           if (row.Status !== "Responded" || await evidenceLocked(store,"auditor",row)) return 409;
+          control = audit?.Control;
+          requester = row["Auditor email"];
           patch.Status = "Returned";
         }
         await save(store,"auditor",row,patch,action,author);
         return 200;
       });
       if (status !== 200) return res.sendStatus(status);
-      res.json({ok:true});
+      const email = role === "admin" && action === "return" && req.body?.sendEmail === true
+        ? await returned(control,requester).catch(()=>({attempted:0,sent:0})) : undefined;
+      res.json({ok:true,email});
     });
   }
 }

@@ -74,6 +74,9 @@ type Config = {
   email?: string;
   sampleWorkspace?: boolean;
   tourOnly?: boolean;
+  emailConfigured?: boolean;
+  localLogin?: boolean;
+  passwordReset?: boolean;
   publicGuides?: boolean;
   keyVersion?: number | null;
   keyCreated?: string | null;
@@ -171,6 +174,7 @@ function Checks({ checks }: { checks: Check[] }) {
     </table></div>
   );
 }
+import { EmailBatch, EmailEnabled, EmailPanel, ResetPassword } from "./components/Email";
 import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
 
 // Sidebar groups. Keys are routes; a group renders only when one of its routes is visible.
@@ -933,7 +937,7 @@ export function App() {
       frameworks: frameworks?.loadedFrameworks.filter(f => f.mappedRequirements > 0).length,
     };
   }
-  async function reviewRequest(id:string, operation:string, body:Record<string,string>) {
+  async function reviewRequest(id:string, operation:string, body:Record<string,string|boolean>) {
     const response = await fetch("/api/auditor/" + encodeURIComponent(id) + "/" + operation, {
       method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
     });
@@ -951,14 +955,14 @@ export function App() {
   async function action(path: string, body: unknown, done: string, reload = false) {
     try {
       setProblem(undefined);
-      const result = await api<{ link?: string; created?: number }>(path, body);
+      const result = await api<{ link?: string; created?: number; email?: {sent:boolean} }>(path, body);
       if (result.link) {
         setLink(result.link);
         setInvites(await api<Row[]>("data/invites"));
       }
       if (path.endsWith("/sample")) window.dispatchEvent(new Event(RECORDS_CHANGED_EVENT));
       if (path.startsWith("trust-requests/")) setRows(await api<Row[]>("data/trust-requests"));
-      setNotice(done.replace("{n}", String(result.created ?? "")));
+      setNotice(done.replace("{n}", String(result.created ?? "")) + (result.email ? result.email.sent ? " Email sent." : " Email was not sent." : ""));
       if (reload) location.reload();
     } catch (e) {
       if (e instanceof RequestError && e.problem) { setProblem(e.problem); return; }
@@ -1371,6 +1375,7 @@ export function App() {
     </div>
   );
   return (
+    <EmailEnabled.Provider value={config?.emailConfigured}>
     <div className="review">
       <a className="skip-link" href="#workspace-content">Skip to main content</a>
       <aside className="sidebar" onKeyDown={event => {
@@ -1483,7 +1488,7 @@ export function App() {
                 {config?.tourOnly ? <p>To save your own work, stop the tour and run cisokit-setup from the repository root.
                   {config.publicGuides && <> <a href="/help/self-hosting">Read the setup guide</a>.</>}</p> :
                 <form onSubmit={submit}>
-                  <label>
+                  {config?.localLogin !== false && <><label>
                     Operator passphrase
                     <input
                       required
@@ -1493,6 +1498,7 @@ export function App() {
                     />
                   </label>
                   <button>Sign in</button>
+                  {config?.passwordReset && <a href="/reset-password">Forgot password?</a>}</>}
                   {config?.provider && (
                     <a href="/sso/start">Continue with {providers[config.provider]}</a>
                   )}
@@ -1514,6 +1520,7 @@ export function App() {
                   <div className="sample-grid">{Object.values(sampleRoutes).map(k=><a key={k} href={pageHref(k)}>{pages[k]}</a>)}</div>
                 </>}
                 {sample && route==="audits" && config?.publicGuides && <a href="/help/audits-and-auditors">How auditors see a workspace</a>}
+                {admin && !sample && (route === "setup" || route === "hosting") && <EmailPanel/>}
                 {route === "setup" && (
                   <OnboardingStepper className="setup-stepper" finishLabel="Check and finish" onFinish={finishSetup}
                     next={[{ label: "Review controls", href: "/controls" }, { label: "Open policies", href: "/policies" }]}
@@ -1824,6 +1831,7 @@ export function App() {
                   <RiskRegister rows={rows} actions={references.actions} controls={references.controls}
                     controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}>{records}</RiskRegister>
                 )}
+                {route === "access" && admin && !sample && <EmailBatch access/>}
                 {route === "access" && !sample && <AccessReview rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
                 {route === "access" && admin && campaign && <Access onSave={async data => {
                   const system = String(data.get("System") || "").trim();
@@ -1923,6 +1931,7 @@ export function App() {
         {footer}
       </div>
     </div>
+    </EmailEnabled.Provider>
   );
 }
 const reportedErrors = new Map<string, number>();
@@ -1934,4 +1943,14 @@ function reportClientError(message: string, stack = "") {
   void fetch("/api/client-errors", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: message.slice(0, 500), stack: stack.slice(0, 1000), route: location.pathname, requestId: lastRequestId }) }).catch(() => {});
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+if (route === "reset-password") {
+  let revision = 0;
+  const openReset = () => {
+    const token = location.hash.slice(1);
+    history.replaceState(null,"","/reset-password");
+    root.render(<ResetPassword key={++revision} token={token}/>);
+  };
+  window.addEventListener("hashchange",openReset);
+  openReset();
+} else root.render(<App />);

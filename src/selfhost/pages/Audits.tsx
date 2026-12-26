@@ -1,4 +1,5 @@
 /** Scoped audit readiness, samples and pack actions. */
+import { EmailChoice } from "../components/Email";
 import { TicketDraw } from "./Inventory";
 import { auditPeriodCoverage } from "@/lib/audit-period-coverage";
 import { AuditorPacketButton } from "@/components/audit/AuditorPacketButton";
@@ -102,6 +103,7 @@ function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]
 }
 
 export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<string,Row[]>;action?:(path:string,body:unknown,done:string,reload?:boolean)=>void;downloadPack:React.MouseEventHandler<HTMLAnchorElement>}) {
+  const [sendEmail,setSendEmail] = useState(false);
   const [acceptError, setAcceptError] = useState("");
   const [acceptNotice, setAcceptNotice] = useState("");
   const preview = audit.preview as unknown as (Problem & {ready:boolean; population:{id:string;title:string;version:number;form:string}[]; excluded?:{id:string;reason:string}[]; requestPopulation?:{id:string;title:string}[]}) | undefined;
@@ -148,17 +150,18 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
         </button>
         <a href={"/api/pack/" + audit.id + "?format=zip"} onClick={downloadPack}>Download audit pack</a>
         {!audit.closedAt && audit["Auditor email"] && (
+          <><EmailChoice label="Email the invite link" checked={sendEmail} onChange={setSendEmail}/>
           <button type="button"
             onClick={() =>
               action(
                 "invite",
-                { audit: audit.id, days: 45 },
+                { audit: audit.id, days: 45, sendEmail },
                 "Auditor invite created.",
               )
             }
           >
             Invite the auditor
-          </button>
+          </button></>
         )}
       </>
     )}
