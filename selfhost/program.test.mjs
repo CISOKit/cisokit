@@ -34,6 +34,12 @@ it("shows untested controls today and uses only valid completed test dates", () 
   expect(items.map(r => [r.id,r.dueDate])).toEqual([["new","2026-03-01"],["skipped","2026-03-01"],["latest","2026-03-15"]]);
 });
 
+it("links each pending assignment to its own run even with a shared deadline", () => {
+  const tests = ["a","b"].map(id => ({id,control:"c",source:"assigned",status:"Scheduled",dueDate:"2026-01-11"}));
+  const items = reminders({"control-tests":tests},Date.parse("2026-01-11"));
+  expect(items.map(i => i.href).sort()).toEqual(["/controls#run-a","/controls#run-b"]);
+});
+
 it("escapes both headings and lines as plain HTML text", () => {
   const html = printable([{heading:"</h2><script>",lines:["<img onerror='x'>&\""]}]);
   expect(html).toContain("<h2>&lt;/h2&gt;&lt;script&gt;</h2>");

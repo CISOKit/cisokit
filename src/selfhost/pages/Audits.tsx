@@ -56,7 +56,7 @@ type Comparison = { summary: Record<string, number>; priorAudit: Row; rows: {con
 type CollectionPlaybook = {id:string; auditId:string; controlId:string; title:string; sourceSystem:string; owner:string; cadence:string; steps:string[]; cliSnippet:string; expectedFormat:string; revision:number; author?:string};
 function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]; writable:boolean}) {
   const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [playbooks, setPlaybooks] = useState<CollectionPlaybook[]>([]);
+  const [playbooks, setPlaybooks] = useState<CollectionPlaybook[]>();
   const [message, setMessage] = useState("");
   const [version, setVersion] = useState(0);
   useEffect(() => {
@@ -79,16 +79,17 @@ function ComparisonPanel({audit, controls, writable}: {audit:Row; controls:Row[]
       </article>)}
     </>}
     <h4>Collection playbooks</h4>
-    {playbooks.map(p => <article key={p.id} className="rounded border p-3"><strong>{p.title}</strong> (revision {p.revision})
+    {playbooks?.length === 0 && <p>No collection playbooks for this audit.{writable && " Add one to document who collects evidence, how often and in what format."}</p>}
+    {playbooks?.map(p => <article key={p.id} className="rounded border p-3"><strong>{p.title}</strong> (revision {p.revision})
       <p>{p.sourceSystem} | {p.owner} | {p.cadence} | {p.expectedFormat}</p><ol>{p.steps.map((step,i) => <li key={i}>{step}</li>)}</ol>
       {p.cliSnippet && <><p>Review before running. Author: {p.author || "Unknown"}. Revision: {p.revision}.</p><pre className="overflow-x-auto rounded bg-muted p-3 font-mono">{p.cliSnippet}</pre><button type="button" aria-label={"Copy CLI snippet for " + p.title} onClick={() => navigator.clipboard.writeText(p.cliSnippet).then(() => setMessage("Snippet copied."), () => setMessage("Could not copy snippet."))}>Copy CLI snippet</button></>}
     </article>)}
     {writable && audit.prior_audit_id && <button type="button" onClick={() => api<{created:number;skipped:number}>("audits/" + encodeURIComponent(audit.id) + "/carry-forward-playbooks", {}).then(r => {setMessage(`Carried forward ${r.created}; skipped ${r.skipped}.`); setVersion(v => v + 1);}, () => setMessage("Could not carry forward playbooks."))}>{`Copy playbooks from ${comparison?.priorAudit.title || "prior audit"}`}</button>}
-    {writable && <details><summary>Add collection playbook</summary><form onSubmit={e => {e.preventDefault(); const form = new FormData(e.currentTarget); const value = (key:string) => String(form.get(key) || ""); api("collection-playbooks", {auditId:audit.id, controlId:value("controlId"), title:value("title"), sourceSystem:value("sourceSystem"), owner:value("owner"), cadence:value("cadence"), expectedFormat:value("expectedFormat"), cliSnippet:value("cliSnippet"), steps:value("steps").split("\n").map(s => s.trim()).filter(Boolean)}).then(() => {setMessage("Playbook saved."); setVersion(v => v + 1);}, () => setMessage("Could not save playbook."));}}>
+    {writable && <details><summary>Add collection playbook</summary><form onSubmit={e => {e.preventDefault(); const form = new FormData(e.currentTarget); const value = (key:string) => String(form.get(key) || ""); api("collection-playbooks", {auditId:audit.id, controlId:value("controlId"), title:value("title"), sourceSystem:value("sourceSystem"), owner:value("owner"), cadence:value("cadence"), expectedFormat:value("expectedFormat"), cliSnippet:value("cliSnippet"), steps:value("steps").split("\n").map(s => s.trim()).filter(Boolean)}).then(() => {setMessage("Playbook saved."); setVersion(v => v + 1);}, () => setMessage("Could not save playbook. Check the title, control and step count, then confirm the audit is open."));}}>
       <label>Title<input name="title" required/></label><label>Control<select name="controlId" defaultValue={audit.Control} required>{controls.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
       {[["sourceSystem","Source system"],["owner","Owner"],["expectedFormat","Expected format"]].map(([name,label]) => <label key={name}>{label}<input name={name}/></label>)}
       <label>Cadence<select name="cadence"><option value="">Select cadence</option>{choices.Frequency.map(f => <option key={f}>{f}</option>)}</select></label>
-      <label>Steps, one per line<textarea name="steps"/></label><label>CLI snippet<textarea name="cliSnippet"/></label><button type="submit">Save playbook</button>
+      <label>Steps, one per line (up to 100)<textarea name="steps"/></label><label>CLI snippet<textarea name="cliSnippet"/></label><button type="submit">Save playbook</button>
     </form></details>}
     {message && <p role={/^(Could not|Comparison unavailable|Collection playbooks unavailable)/.test(message) ? "alert" : "status"}>{message}</p>}
   </section>;
@@ -107,7 +108,7 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
   const control = (data.controls||[]).find(c=>c.id===audit.Control);
   const exceptions = (data.exceptions||[]).filter(e=>scope(e)&&e.State==="Approved"&&Date.parse(e.Expires)+86400000>Date.now());
   return <Surface><h3>Audit readiness</h3>
-    {action && !audit.closedAt && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded").map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
+    {action && !audit.closedAt && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded" && r.mode !== "requests" && r.form !== "receipt" && (r.file || r.objectId)).map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
     {acceptError && <p role="alert">{acceptError}</p>}{acceptNotice && <p role="status">{acceptNotice}</p>}
     <ComparisonPanel audit={audit} controls={data.controls || []} writable={!!action && !audit.closedAt}/>
     <PeriodReport audit={audit} data={data} eligible={preview?.population ?? []}/>

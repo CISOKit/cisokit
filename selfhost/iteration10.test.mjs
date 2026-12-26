@@ -759,9 +759,17 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
     await page.getByRole("button",{name:"Assign test"}).click();
     await page.locator('select[name="control"]').selectOption(Control);
     await page.getByLabel("Tester",{exact:true}).fill("Reviewer");
-    await page.locator('[name="dueDate"]').fill("2027-01-15");
+    await page.locator('[name="dueDate"]').fill(new Date().toISOString().slice(0,10));
     await page.getByText("Save run",{exact:true}).click();
     await page.getByText("Edit run",{exact:true}).waitFor();
+    const assigned = (await db.list("control-tests")).find(t => t.source === "assigned");
+    await page.locator("#run-"+assigned.id).getByRole("link",{name:"Inventory check test"}).waitFor();
+    await page.goto(origin+"/overview");
+    const [summary] = await Promise.all([page.waitForEvent("download"), page.locator("[data-exec-download]").click()]);
+    expect(summary.suggestedFilename()).toMatch(/\.md$/);
+    await page.getByText(/Download started for .*\.md/).waitFor();
+    await page.locator('a[href="/controls#run-'+assigned.id+'"]').click();
+    await page.locator("#run-"+assigned.id).getByText("Due today").waitFor();
     await page.goto(origin+"/auditor");
     await page.getByRole("combobox",{name:"Engagement",exact:true}).selectOption(audits[1]);
     await page.getByText("Fall request",{exact:true}).first().waitFor();
@@ -769,6 +777,14 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
     await page.goto(origin+"/audits");
     await page.getByRole("combobox",{name:"Engagement",exact:true}).selectOption(audits[1]);
     await page.getByRole("button",{name:"Show details"}).first().click();
+    await page.getByText("No collection playbooks",{exact:false}).waitFor();
+    expect(await page.getByRole("link",{name:"Open requests in Auditor Portal"}).getAttribute("href")).toBe("/auditor?engagement="+audits[1]);
+    await page.getByRole("button",{name:"Edit",exact:true}).click();
+    await page.getByRole("combobox",{name:"Prior audit",exact:true}).selectOption(audits[0]);
+    await page.getByLabel("Period start",{exact:true}).fill("2026-01-01");
+    await page.getByRole("button",{name:"Save record"}).click();
+    await page.getByText("Enter both period dates in order or leave both blank.").waitFor();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
     await page.getByText("Sample tickets from CSV").click();
     const csv = text => ({name:"data.csv",mimeType:"text/csv",buffer:Buffer.from(text)});
     await page.getByLabel("Ticket population").setInputFiles(csv(tickets.csv));
@@ -807,6 +823,16 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
     await page.getByRole("combobox",{name:"Vault file",exact:true}).selectOption(evidenceId);
     await page.getByRole("button",{name:"Link signed NDA"}).click();
     await page.locator('a[href="/api/file/'+evidenceId+'"]').waitFor();
+    await page.goto(origin+"/access");
+    await page.getByRole("button",{name:"Start a review campaign"}).click();
+    await page.getByLabel("System to review").fill("  ");
+    await page.getByRole("button",{name:"Start review"}).click();
+    await page.getByText("Enter the system to review.").waitFor();
+    await page.getByLabel("System to review").fill("Practice");
+    await page.getByRole("button",{name:"Start review"}).click();
+    await page.getByText(/No new entries/).waitFor();
+    await page.goto(origin+"/system#cloud-migration");
+    await page.getByRole("button",{name:"Export for CISOKit Cloud"}).waitFor();
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 },120000);
@@ -826,12 +852,18 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("separates customer drafts from 
     await page.getByRole("link",{name:"Security Questionnaires"}).click();
     await page.getByRole("button",{name:"Generate templated drafts"}).click();
     await page.getByText("0 of 20 approved",{exact:true}).waitFor();
+    await page.getByText("Approve a reply to enable export.").waitFor();
     await page.getByRole("button",{name:"Approve reply"}).click();
+    await page.getByText(/Reply approved\. It is now included/).waitFor();
     await page.getByRole("link",{name:"Export approved CSV"}).waitFor();
     await page.getByRole("textbox",{name:"Reply"}).fill("Revised customer reply");
     await page.getByRole("button",{name:"Save draft",exact:true}).click();
     await page.getByText("0 of 20 approved",{exact:true}).waitFor();
     expect(await page.getByRole("link",{name:"Export approved CSV"}).count()).toBe(0);
+    await page.getByText(/Draft saved\. Review and approve/).waitFor();
+    await page.getByLabel("Review question").selectOption("19");
+    await page.getByRole("button",{name:"Next unapproved reply"}).click();
+    expect(await page.getByRole("textbox",{name:"Reply"}).inputValue()).toBe("Revised customer reply");
     await page.getByRole("button",{name:"Show details"}).first().click();
     await Promise.all([
       page.waitForEvent("load"),

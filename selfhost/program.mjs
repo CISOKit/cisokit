@@ -55,7 +55,7 @@ export function reminders(records, now = Date.now(), days = 14) {
       if (typeof dueDate !== "string" || !validDate(dueDate) || dueDate > end) continue;
       if (kind === "controls" && dates.has(row.id + ":" + dueDate)) continue;
       items.push({kind, id:row.id, title:row.title, dueDate, owner:row.Owner || "",
-        state:dueDate < today ? "overdue" : "upcoming", href:kind === "control-tests" ? "/controls#" + encodeURIComponent(row.control) : "/" + kind + "#" + encodeURIComponent(row.id)});
+        state:dueDate < today ? "overdue" : "upcoming", href:kind === "control-tests" ? "/controls#run-" + encodeURIComponent(row.id) : "/" + kind + "#" + encodeURIComponent(row.id)});
     }
   }
   return items.sort((a,b) => a.dueDate.localeCompare(b.dueDate));

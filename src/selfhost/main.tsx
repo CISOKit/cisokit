@@ -20,7 +20,7 @@ import { MyItems } from "./pages/MyItems";
 import { actionSort, linkedTo } from "@/lib/remediation";
 import { OVERVIEW_ACTIONS } from "./pages/Overview";
 import { EmptyState, RecordTable, RowButton, type RecordColumn } from "@/components/ui/empty-state";
-import { RecordSheet } from "@/components/ui/sheet";
+import { FormValidationError, RecordSheet } from "@/components/ui/sheet";
 import type { BulkAction } from "@/components/ui/BulkBar";
 import { OnboardingStepper } from "@/components/onboarding/OnboardingStepper";
 import { reviewPeriod } from "@/components/auditor-portal/AuditorShell";
@@ -458,6 +458,9 @@ export function App() {
       selectEngagement(e.target.value);
       history.replaceState(null,"","?engagement="+encodeURIComponent(e.target.value));
     }}>{choicesForAudit.map(a => <option key={a.id} value={a.id}>{a.title}</option>)}</select></label>
+    {["admin","editor","viewer"].includes(config?.role || "") && <a href={(route === "audits" ? "/auditor?engagement=" : "/audits#")+encodeURIComponent(engagement.id)}>
+      {route === "audits" ? "Open requests in Auditor Portal" : "Open engagement in Audit Manager"}
+    </a>}
     {!!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
       {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
         <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code>{s.populationSha256}</code></p>
@@ -491,6 +494,8 @@ export function App() {
   const [invites, setInvites] = useState<Row[]>([]);
   const [link, setLink] = useState("");
   const [notice, setNotice] = useState("");
+  const [cloudStatus,setCloudStatus] = useState("");
+  const [exportingCloud,setExportingCloud] = useState(false);
   // Generic record sheet: null is closed, {} is a new record, a row is an edit.
   const [sheet, setSheet] = useState<Row | null>(null);
   // Create sheets owned by the list-first modules, opened from the page header.
@@ -755,8 +760,9 @@ export function App() {
     }
   }
   async function exportCloud() {
-    setError("");
-    setNotice("");
+    if (exportingCloud) return;
+    setExportingCloud(true);
+    setCloudStatus("Preparing migration ZIP...");
     try {
       const response = await fetch("/api/export-cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!response.ok) throw Error();
@@ -765,9 +771,11 @@ export function App() {
       const checksum = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
       const name = "cisokit-migration-" + new Date().toISOString().slice(0, 10).replaceAll("-", "") + ".zip";
       saveFile(file, name);
-      setNotice(name + ", " + file.size + " bytes. SHA-256 " + checksum);
+      setCloudStatus("Download started for " + name + ", " + file.size + " bytes. SHA-256 " + checksum);
     } catch {
-      setError("Cloud export failed. Check the 32 MiB limit and try again in a minute.");
+      setCloudStatus("Cloud export failed. Check your session and the limits of 32 MiB and 4,096 entries before retrying.");
+    } finally {
+      setExportingCloud(false);
     }
   }
   async function exportInstance(event: React.FormEvent<HTMLFormElement>) {
@@ -859,6 +867,10 @@ export function App() {
   /** Saves the generic record sheet. Throws so the sheet stays open with its error. */
   async function saveSheet(data: FormData) {
     const body: Record<string, unknown> = Object.fromEntries(data);
+    if (route === "audits") {
+      const start = String(body["Period start"] || ""), end = String(body["Period end"] || "");
+      if (!!start !== !!end || start > end) throw new FormValidationError("Enter both period dates in order or leave both blank.");
+    }
     if (route === "risks" && sheet?.id) body.expectedRevision = sheet.revision ?? null;
     try {
       setProblem(undefined);
@@ -913,7 +925,6 @@ export function App() {
         setInvites(await api<Row[]>("data/invites"));
       }
       if (path.endsWith("/sample")) window.dispatchEvent(new Event(RECORDS_CHANGED_EVENT));
-      if (path==="access/campaign") setRows(await api<Row[]>("data/access"));
       if (path.startsWith("trust-requests/")) setRows(await api<Row[]>("data/trust-requests"));
       setNotice(done.replace("{n}", String(result.created ?? "")));
       if (reload) location.reload();
@@ -1229,7 +1240,7 @@ export function App() {
         actions={route === "risks" ? r => <>
           <RowButton onClick={() => openRiskDrawer(r.id)}>Details</RowButton>
           {writable && <RowButton onClick={() => setSheet(r)}>Edit</RowButton>}
-        </> : writable ? r => <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
+        </> : writable ? r => route === "audits" && r.closedAt ? null : <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
     </Surface>
   ) : null;
   // The status breakdown sits under the list, and only once a chart has enough data to mean something.
@@ -1244,9 +1255,16 @@ export function App() {
   })() : null;
   const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
     : route === "evidence-mapping" ? <p>Add a file or written attestation in <a href="/evidence-vault">Evidence Vault</a> before sampling. Mapping a record without either seals a receipt for follow-up requests only.</p>
+    : route === "audits" ? <p>Choose a control. Enter both period dates or leave both blank. Select a prior audit to compare results and reuse collection playbooks.</p>
     : route === "vendors" ? <p>Save a vendor to start a questionnaire. Review each answer and choose a decision to finish.</p>
     : undefined;
   const recordFields = (edit: Row) => ["title", ...fields].map((f) => {
+    if (route === "audits" && f === "prior_audit_id") return <label key={f}>Prior audit
+      <select name={f} defaultValue={edit[f] || ""}>
+        <option value="">No prior audit</option>
+        {allRows.filter(a => a.id !== edit.id).map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
+      </select>
+    </label>;
     if (route === "access" && edit.id && !admin && ["Reviewer","Account","System"].includes(f))
       return <label key={f}>{f} (admin only)<input name={f} readOnly value={edit[f] || ""}/></label>;
     if (route === "vendors" && (f.startsWith("Answer ") || f === "Questionnaire status")) return null;
@@ -1682,10 +1700,20 @@ export function App() {
                         instance.
                       </p>
                       {admin && <><p>Before a backup, key rotation or upgrade, keep an encrypted copy for recovery or transfer.</p>
-                      <a href="/system#export" data-migrate="">Migrate this instance</a>
+                      <a href="/system#export" data-migrate="">Encrypted backup</a>
+                      <a href="#cloud-migration">Move to CISOKit Cloud</a>
                       <ExportForm onSubmit={exportInstance} />
-                      <p>For import into CISOKit Cloud. This ZIP contains confidential, unencrypted evidence. Store it securely.</p>
-                      <button type="button" onClick={exportCloud}>Export for CISOKit Cloud</button></>}
+                      <h3 id="cloud-migration">Move to CISOKit Cloud</h3>
+                      <ol className="grid list-decimal gap-3 pl-5">
+                        <li>Pause changes and keep a verified backup. Export the ZIP and save its SHA-256 separately.
+                          <p><strong>This ZIP contains confidential, unencrypted evidence.</strong> Store and transfer it securely.</p>
+                          <button type="button" disabled={exportingCloud} onClick={exportCloud}>Export for CISOKit Cloud</button>
+                          {cloudStatus && <p className="break-all" role="status">{cloudStatus}</p>}
+                        </li>
+                        <li>Sign in to the destination as an owner or administrator. Under Team &amp; Seats, choose Import from Self-Hosted.</li>
+                        <li>Preview the ZIP. Check the workspace, checksum and record counts before selecting Confirm import. Review conflicts and permissions before switching over.</li>
+                      </ol>
+                      <p>Keep the source for recovery. Delete the ZIP after verification.</p></>}
                     </Surface>
                   </>
                 )}
@@ -1743,6 +1771,7 @@ export function App() {
                     </table>
                     </div>
                     <ul className="link-row text-sm" aria-label="Migration guides">
+                      {admin && <li><a href="/system#cloud-migration">Move to CISOKit Cloud in three steps</a></li>}
                       <li><a href="/help/managed-hosting">Review the archive format and migration checks</a></li>
                       <li><a href="/help/archive-format">Archive format CSK1</a></li>
                     </ul>
@@ -1759,7 +1788,15 @@ export function App() {
                     controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}>{records}</RiskRegister>
                 )}
                 {route === "access" && !sample && <AccessReview rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
-                {route === "access" && admin && campaign && <Access action={action} onClose={() => setCampaign(false)}/>}
+                {route === "access" && admin && campaign && <Access onSave={async data => {
+                  const system = String(data.get("System") || "").trim();
+                  if (!system) throw new FormValidationError("Enter the system to review.");
+                  const {created} = await api<{created:number}>("access/campaign", {System:system});
+                  setNotice(created ? `${created} review entries created. Assign reviewers and record each decision.` :
+                    "No new entries. Check active email addresses in People and pending reviews for this system.");
+                  try { setRows(await api<Row[]>("data/access")); }
+                  catch { setNotice("Campaign saved. Reload to see the review entries."); }
+                }} onClose={() => setCampaign(false)}/>}
                 {route==="trust" && config?.ndaRequired && <Surface>
                   <GuestAgreement company={config.company} />
                   <button onClick={()=>action("trust/acknowledge",{version:GUEST_AGREEMENT_VERSION},"Agreement recorded.",true)}>I agree to the confidentiality terms</button>
@@ -1774,6 +1811,7 @@ export function App() {
                     mappings={references["evidence-mapping"] || []} onSave={writable ? data => saveRecord(route, data) : undefined}
                     createOpen={creating} onCreateOpenChange={setCreating} />
                 )}
+                {route === "trust-requests" && admin && <a href="/trust#signed-documents">Review signed NDA documents</a>}
                 {route === "trust-requests" && (admin ? (
                   <TrustInbox action={action} onCreate={data => saveRecord(route, data)} requests={rows}
                     createOpen={creating} onCreateOpenChange={setCreating}

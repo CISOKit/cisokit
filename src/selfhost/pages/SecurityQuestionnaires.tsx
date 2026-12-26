@@ -32,6 +32,15 @@ export function SecurityQuestionnaires() {
   const dirty = edit !== undefined && edit !== row?.reply;
   const approved = run?.rows.filter(r => r.state === "Approved").length || 0;
 
+  const pending = run?.rows.findIndex((r,i) => i > index && r.state === "Drafted") ?? -1;
+  const nextDraft = pending >= 0 ? pending : run?.rows.findIndex(r => r.state === "Drafted") ?? -1;
+  function selectQuestion(i:number) {
+    setIndex(i);
+    setEdit(undefined);
+    setError("");
+    setNotice("");
+  }
+
   useEffect(() => {
     api<Catalog>("questionnaires").then(setCatalog).catch(() => setError("Could not load questionnaires. Reload to retry."));
   }, []);
@@ -59,6 +68,7 @@ export function SecurityQuestionnaires() {
       if (!pack && (!file || file.size > 1048576)) throw Error("Choose a CSV file up to 1 MiB.");
       const next = await api<Run>("questionnaires",pack ? {packId:pack} : {csv:await file!.text()});
       setCatalog({...catalog,runs:[{id:next.id,title:next.title,createdAt:next.createdAt},...catalog.runs]});
+      setNotice(`${next.rows.length} suggestions generated. Review the first reply below.`);
       return next;
     });
   }
@@ -69,6 +79,8 @@ export function SecurityQuestionnaires() {
       const next = await api<Run>("questionnaires/"+run.id+"/"+action,
         {index, revision:run.revision, reply:action === "edit" ? edit : undefined});
       if (action === "polish" && next.rows[index].reply === row.reply) setNotice("No changes returned. The draft is unchanged.");
+      else setNotice(action === "approve" ? "Reply approved. It is now included in both exports." :
+        action === "edit" ? "Draft saved. Review and approve it before export." : "Draft updated. Review the changes before approval.");
       return next;
     });
   }
@@ -76,10 +88,16 @@ export function SecurityQuestionnaires() {
   return <Surface as="section" className="grid min-w-0 gap-4">
     <div id="security-questionnaires">
       <h2>Security Questionnaires</h2>
-      <p>Draft answers for a customer using your controls and evidence. Review each source and approve replies individually. Only approved replies can be exported.</p>
+      <p>Prepare replies for a customer. For a supplier review, open the vendor's details below.</p>
+      <ol className="list-decimal pl-5 text-sm">
+        <li>Pick a standard pack or customer CSV and generate templated drafts.</li>
+        <li>Review each suggestion against current controls, policies and evidence. Save any edits.</li>
+        <li>Choose Approve reply to sign off personally. Drafts remain suggestions until you approve them.</li>
+        <li>Export approved replies as CSV or Markdown.</li>
+      </ol>
     </div>
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+
+    {!catalog && !error && <p role="status">Loading question packs...</p>}
     {catalog && <fieldset disabled={busy || dirty} className="grid min-w-0 gap-3">
       <p>Choose from {catalog.packs.length} standard sets with {catalog.packs.reduce((total, p) => total + p.count, 0)} questions in all, or import a customer CSV. Generating drafts starts a new set and keeps earlier approvals in their saved set.</p>
       <div className="flex flex-wrap items-end gap-3">
@@ -92,6 +110,7 @@ export function SecurityQuestionnaires() {
         <button type="button" disabled={!pack && !file} onClick={generate}>Generate templated drafts</button>
       </div>
       {pack && <p className="text-sm text-muted-foreground">{catalog.packs.find(p => p.id === pack)?.description}</p>}
+      {!catalog.runs.length && <p>No saved questionnaires yet. Your first set of drafts will appear here.</p>}
       {!!catalog.runs.length && <label>Saved questionnaires<select value={run?.id || ""} onChange={e => {
         const path = "questionnaires/"+e.target.value;
         void perform(() => api<Run>(path));
@@ -100,16 +119,20 @@ export function SecurityQuestionnaires() {
         {catalog.runs.map(r => <option key={r.id} value={r.id}>{r.title} / {new Date(r.createdAt).toLocaleString()}</option>)}
       </select></label>}
     </fieldset>}
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {run && row && <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-border pt-4">
       <div className="flex flex-wrap items-center gap-4">
         <strong>{approved} of {run.rows.length} approved</strong>
+        {dirty ? <span>Save or discard your edit to continue.</span> : !approved ? <span>Approve a reply to enable export.</span> :
+          approved === run.rows.length ? <span>All replies approved.</span> : <span>{run.rows.length-approved} still need review.</span>}
         {approved > 0 && !dirty && !busy && <>
           <a href={"/api/questionnaires/"+run.id+"/export/csv"}>Export approved CSV</a>
           <a href={"/api/questionnaires/"+run.id+"/export/md"}>Export approved Markdown</a>
         </>}
       </div>
       <label>Review question<select className="w-full" disabled={dirty} value={index} onChange={e => {
-        setIndex(Number(e.target.value)); setEdit(undefined); setNotice("");
+        selectQuestion(Number(e.target.value));
       }}>
         {run.rows.map((r,i) => <option key={i} value={i}>{r.code} / {r.state} / {r.question.slice(0,100)}</option>)}
       </select></label>
@@ -121,14 +144,17 @@ export function SecurityQuestionnaires() {
       </div>
       <h3 className="whitespace-pre-wrap break-words">{row.question}</h3>
       <div className="grid gap-1 break-words text-sm">
+        {row.gap && <p>No control or evidence matched when this draft was generated. Check the gap and describe any limitations before signing off.</p>}
         {row.expectedEvidence && <p>Expected evidence: {row.expectedEvidence}</p>}
-        {row.controls.map(c => <p key={c.id}>Control: <a href={"/controls?control="+c.id}>{c.title}</a> ({c.status})</p>)}
-        {row.policies.map(p => <p key={p.id}>Policy: <a href={"/policies#"+p.id}>{p.title}</a></p>)}
-        {row.evidence.map(e => <p key={e.id}>Evidence: <a href={"/evidence-vault#"+e.id}>{e.title}</a></p>)}
+        {!!(row.controls.length || row.policies.length || row.evidence.length) && <p>Sources open in a new tab so you can keep your place.</p>}
+        {row.controls.map(c => <p key={c.id}>Control: <a target="_blank" rel="noreferrer" href={"/controls?control="+c.id}>{c.title}</a> ({c.status})</p>)}
+        {row.policies.map(p => <p key={p.id}>Policy: <a target="_blank" rel="noreferrer" href={"/policies#"+p.id}>{p.title}</a></p>)}
+        {row.evidence.map(e => <p key={e.id}>Evidence: <a target="_blank" rel="noreferrer" href={"/evidence-vault#"+e.id}>{e.title}</a></p>)}
       </div>
-      <label>Reply<textarea rows={5} maxLength={16000} value={edit ?? row.reply} onChange={e => setEdit(e.target.value)}/></label>
+      <label>Reply<textarea rows={5} maxLength={16000} value={edit ?? row.reply} onChange={e => { setEdit(e.target.value); setNotice(""); setError(""); }}/></label>
       {catalog?.modelConfigured && !row.edited && !!row.controls.length && !dirty && row.state === "Drafted" &&
         <p>Polishing sends topic words and control statuses to the configured model. If it fails, the original template replaces any earlier polish.</p>}
+      {dirty && !edit?.trim() && <p role="alert">Enter a reply or discard the edit.</p>}
       {dirty && row.state === "Approved" && <p>Saving this edit removes the previous approval.</p>}
       <div className="flex flex-wrap gap-2">
         {dirty ? <>
@@ -138,9 +164,9 @@ export function SecurityQuestionnaires() {
           <button onClick={() => change("approve")}>Approve reply</button>
           {catalog?.modelConfigured && !row.edited && !!row.controls.length && <button className="btn-secondary" onClick={() => change("polish")}>Polish draft with configured model</button>}
         </>}
-        {index + 1 < run.rows.length && <button className="btn-secondary" disabled={dirty} onClick={() => {
-          setIndex(index+1); setEdit(undefined); setNotice("");
-        }}>Next question</button>}
+        {index + 1 < run.rows.length && <button className="btn-secondary" disabled={dirty} onClick={() => selectQuestion(index+1)}>Next question</button>}
+        {nextDraft >= 0 && nextDraft !== index && nextDraft !== index+1 &&
+          <button className="btn-secondary" disabled={dirty} onClick={() => selectQuestion(nextDraft)}>Next unapproved reply</button>}
       </div>
     </fieldset>}
   </Surface>;

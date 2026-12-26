@@ -59,6 +59,8 @@ export function Questionnaire({rounds, evidence, writable, save}: {
     catch { setMessage("Could not save. Refresh to check for a newer round or missing evidence."); }
   }
   return <section>
+    <h3>Supplier questionnaire</h3>
+    {!current && <p>{writable ? "Start a round, download the questions and share them with the supplier. Import or enter their answers here." : "No supplier questionnaire rounds yet."}</p>}
     {writable && <button onClick={() => submit("open")}>{current ? "Start another round" : "Start questionnaire"}</button>}
     {current && <details open>
       <summary>Round {current.number}</summary>

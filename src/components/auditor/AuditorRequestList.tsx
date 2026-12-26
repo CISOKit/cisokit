@@ -163,11 +163,12 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
     </ul>}
     {open && onCreate && <RecordSheet title="New request" onSave={onCreate} onClose={() => setOpen(false)}>
       <label>Title<input name="title" required/></label>
-      <label>Audit<select name="Audit" required defaultValue="">
+      <label>Audit<select name="Audit" required defaultValue={Object.keys(auditTitles).length === 1 ? Object.keys(auditTitles)[0] : ""}>
         <option value="">Select an audit</option>
         {Object.entries(auditTitles).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
       </select></label>
       <label>Auditor email<input type="email" name="Auditor email" required/></label>
+      <p>Use the auditor email assigned to this engagement in Audit Manager.</p>
       <label>Evidence request<textarea name="Evidence request" required/></label>
       <label>Due date<input type="date" name="Due date"/></label>
       <label>Sample<input name="Sample"/></label>

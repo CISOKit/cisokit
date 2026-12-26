@@ -46,6 +46,7 @@ export function ExecutiveSummaryPrint({ summary }: { summary: Summary }) {
 
 /** One click exports: a Markdown file, or the browser print dialog with a clean one page view. */
 export function ExecutiveSummary({ build }: ExecutiveSummaryProps) {
+  const [downloaded, setDownloaded] = useState("");
   const [printing, setPrinting] = useState<Summary | null>(null);
   useEffect(() => {
     if (!printing) return;
@@ -63,16 +64,19 @@ export function ExecutiveSummary({ build }: ExecutiveSummaryProps) {
   }, [printing]);
   const download = () => {
     const input = build();
-    saveText(executiveSummaryFilename(input.generatedAt), executiveSummaryMarkdown(buildExecutiveSummary(input)));
+    const name = executiveSummaryFilename(input.generatedAt);
+    saveText(name, executiveSummaryMarkdown(buildExecutiveSummary(input)));
+    setDownloaded(name);
   };
   return (
     <div className="exec-actions" role="group" aria-label="Executive summary">
       <button type="button" className="ov-button" onClick={download} data-exec-download="">
-        <Download size={15} aria-hidden="true" />Download summary
+        <Download size={15} aria-hidden="true" />Download summary (Markdown)
       </button>
       <button type="button" className="ov-button" onClick={() => setPrinting(buildExecutiveSummary(build()))} data-exec-printview="">
         <Printer size={15} aria-hidden="true" />Print summary
       </button>
+      {downloaded && <span role="status">Download started for {downloaded}</span>}
       {printing && createPortal(<ExecutiveSummaryPrint summary={printing} />, document.body)}
     </div>
   );

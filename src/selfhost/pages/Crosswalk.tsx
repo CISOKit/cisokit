@@ -268,7 +268,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
             </tr>
           </thead>
           <tbody>
-            {!shown.length && <tr><td colSpan={library ? 4 : 3} className="p-4" data-empty-state="">No requirements match this view.</td></tr>}
+            {!shown.length && <tr><td colSpan={library ? 4 : 3} className="p-4" data-empty-state="">No requirements match this view. Clear the search and status filter or choose another framework.</td></tr>}
             {shown.map((r) => (
               <tr key={(r.ref ? r.ref + " " : "") + r.requirement} className="cursor-pointer hover:bg-muted/40" onClick={() => show(r.requirement)}>
                 <th scope="row" className={CELL + " sticky left-0 z-[1] bg-card text-left font-medium"}>

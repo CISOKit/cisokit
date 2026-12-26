@@ -82,10 +82,13 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
     </div>
     <details open className="grid gap-2"><summary className="cursor-pointer text-sm font-semibold">Control details</summary><Surface>
     <h4>Recent tests</h4>
-    {!tests.length && <p>No automated results yet.</p>}
-    {tests.map(t=><p key={t.id}>{[t.recordedAt ? "Recorded "+formatDateTime(t.recordedAt) : formatDateTime(t.at, t.at), t.result, t.detail].filter(Boolean).join(" · ")}</p>)}
+    {!tests.length && <p>No test history yet.</p>}
+    {tests.map(t=>!sample && t.source === "assigned" ?
+      <p key={t.id}><a href={"#run-"+encodeURIComponent(t.id)}>{t.status} | {t.Owner} | Due {t.dueDate}</a></p> :
+      <p key={t.id}>{[t.recordedAt ? "Recorded "+formatDateTime(t.recordedAt) : formatDateTime(t.at, t.at), t.result, t.detail].filter(Boolean).join(" · ")}</p>)}
     <h4>Evidence and requirements</h4>
-    {files.map(f=><p key={f.id}>{[f.title, f.freshness].filter(Boolean).join(" · ")}</p>)}
+    {!files.length && <p>No evidence linked to this control.</p>}
+    {files.map(f=><p key={f.id}><a href={(sample ? "/sample/evidence#" : "/evidence-vault#")+encodeURIComponent(f.id)}>{f.title}</a> {f.freshness}</p>)}
     {linked("control-crosswalk").map(m=><p key={m.id}>{m.Requirement}</p>)}
     {examples.length>0 && <details><summary>Illustrative library links</summary>
       {examples.map((e,i)=><p key={i}>{[e.library, e.ref, e.requirement].join(" · ")}</p>)}

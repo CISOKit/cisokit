@@ -10,12 +10,14 @@ type Comment = {author:string; role:string; at:string; message:string; action:st
 
 export function Discussion({row, role, onReview}: DiscussionProps & {row:AuditorRow}) {
   const [error, setError] = useState("");
+  const [notice,setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   if (!onReview) return null;
   const review = !row.auditClosed && row.Status === "Responded" && (role === "admin" || role === "auditor");
   const submit = async (action:string) => {
     if (busy) return;
+    setNotice("");
     if (!message.trim() && !(action === "accept" && role === "auditor")) {
       setError(action === "comment" ? "Enter a comment." : "Enter a review reason.");
       return;
@@ -25,6 +27,7 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
     try {
       await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message});
       setMessage("");
+      setNotice(action === "comment" ? "Comment added." : action === "return" ? "Request returned for revision." : "Evidence accepted.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save. Reload the request.");
     } finally { setBusy(false); }
@@ -37,8 +40,12 @@ export function Discussion({row, role, onReview}: DiscussionProps & {row:Auditor
       <strong>{c.action === "return" && "Returned by "}{c.author}</strong> ({c.role}) - {new Date(c.at).toLocaleString()}
       <p className="whitespace-pre-wrap">{c.message}</p>
     </article>)}
-    {!row.auditClosed && <><label>{review ? "Comment or review reason" : "Comment"}
-      <textarea value={message} maxLength={4000} onChange={e => setMessage(e.target.value)}/>
+    {notice && <p role="status">{notice}</p>}
+    {!row.auditClosed && <>
+    <p>Comments are visible to everyone with access to this request. Adding a comment leaves the status unchanged.</p>
+    {review && <p>To return the response, explain what needs to change.{role === "admin" && " Include a reason when accepting evidence."}</p>}
+    <label>{review ? "Comment or review reason" : "Comment"}
+      <textarea disabled={busy} value={message} maxLength={4000} onChange={e => setMessage(e.target.value)}/>
     </label>
     <div className="flex flex-wrap gap-2">
       <button type="button" disabled={busy} onClick={() => void submit("comment")}>Add comment</button>

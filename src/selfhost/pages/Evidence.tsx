@@ -15,7 +15,7 @@ export function Evidence({file,versions,audits}:{file:Row;versions:Row[];audits:
     </p>
     {audits.map(a=>{
       const preview = a.preview as unknown as {population:{id:string;version:number}[]};
-      const selected = preview?.population.find(v=>v.id===file.id);
+      const selected = preview?.population?.find(v=>v.id===file.id);
       return selected && <p className="!m-0" key={a.id}><a href={"/audits#"+a.id}>{a.title}</a> uses sealed version {selected.version}.</p>;
     })}
     {own.length > 0 && <section aria-label="File versions" className="grid gap-1">
@@ -104,6 +104,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
     return [...new Set(frameworkExamples.filter(e => requirements.has(e.requirement)).map(e => e.library))];
   };
   return <section className="min-w-0 space-y-4" data-evidence-vault="">
+    {onSave && <p>For repeat collections, open an engagement in <a href="/audits">Audit Manager</a> and choose Show details to find collection playbooks.</p>}
     {onSave && <div role="group" aria-label="Upload evidence"
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)} onDrop={drop}
@@ -137,7 +138,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
       columns={[
         { label: "Linked control", render: row => controlsOf(row).length ? <div className="flex flex-wrap gap-1">{[...new Set(controlsOf(row))].map(id => <ControlChip key={id} control={byId.get(id)}/>)}</div> : <ControlChip/> },
         { label: "Form", className: "whitespace-nowrap", render: row => <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          {row.object ? <><FileLock2 size={14} aria-hidden="true"/>Sealed file</> : row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : "Description only"}
+          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : row.object ? <><FileLock2 size={14} aria-hidden="true"/>Sealed file</> : "Description only"}
         </span> },
       ]}
       empty={<EmptyState icon={UploadCloud} message={onSave ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}
@@ -208,7 +209,7 @@ export function EvidenceVault({ rows, controls, versions, audits, crosswalk = []
         <input type="checkbox" name="form" value="attestation" defaultChecked={current.form === "attestation"}/>
         Seal the description as a written attestation. Auditors may see the title, owner, description, control and editor if sampled.
       </label>}
-      {!version && <p className="text-sm text-muted-foreground">A file takes precedence over the attestation. <a href="/help/written-evidence">When to use written evidence</a></p>}
+      {!version && <p className="text-sm text-muted-foreground">For a written attestation, enter a description and select the checkbox. A file takes precedence. Without either, a new record cannot be sampled as evidence. <a href="/help/written-evidence">When to use written evidence</a></p>}
     </RecordSheet>}
   </section>;
 }

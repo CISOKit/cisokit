@@ -117,7 +117,7 @@ const collectorName = (collector: string) =>
 
 export function Overview(props: OverviewProps) {
   const { sample, admin, staff, company, setupDone, summary, lists, checks, available, snapshot, trend, steps, href, today } = props;
-  type Program = {digestEnabled:boolean; sections: ExecutiveSummarySection[]; items: {kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
+  type Program = {digestEnabled:boolean; sections: ExecutiveSummarySection[]; items: {id:string; kind:string; title:string; owner:string; state:string; dueDate:string; href:string}[]};
   const [program, setProgram] = useState<Program | null>();
   const [sending, setSending] = useState(false);
   const [delivery, setDelivery] = useState("");
@@ -380,10 +380,10 @@ export function Overview(props: OverviewProps) {
         {!program ? <p>{program === null ? "Could not load reminders. Reload to retry." : "Loading reminders..."}</p> :
           !program.items.length ? <p>No outstanding dates through the next 14 days.</p> :
           <ul className="max-h-72 divide-y overflow-auto">
-            {program.items.map(i => <li key={i.href} className="flex flex-wrap items-baseline gap-3 py-2 text-sm">
-              <span className={i.state === "overdue" ? "font-semibold text-destructive" : "text-muted-foreground"}>{i.dueDate} - {i.state}</span>
+            {program.items.map(i => <li key={i.kind+":"+i.id} className="flex flex-wrap items-baseline gap-3 py-2 text-sm">
+              <span className={i.state === "overdue" ? "font-semibold text-destructive" : "text-muted-foreground"}>{i.dueDate} - {i.dueDate === today ? "Due today" : i.state === "overdue" ? "Overdue" : "Upcoming"}</span>
               <a className="min-w-0 flex-1 break-words font-medium underline" href={i.href}>{i.title}</a>
-              <span>{i.kind}{i.owner && " - " + i.owner}</span>
+              <span>{i.kind === "control-tests" ? "Assigned test" : i.kind} - {i.owner || "Unassigned"}</span>
             </li>)}
           </ul>}
       </Surface>}

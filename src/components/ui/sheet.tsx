@@ -55,6 +55,9 @@ export function Sheet({ open, title, onClose, variant = "sheet", children, foote
   );
 }
 
+/** Only display validation text authored by the form. */
+export class FormValidationError extends Error {}
+
 export type SaveRecord = (data: FormData) => Promise<void> | void;
 
 export function RecordSheet({ title, onClose, onSave, children, description, submitLabel = "Save record" }: {
@@ -67,7 +70,7 @@ export function RecordSheet({ title, onClose, onSave, children, description, sub
     return () => { mounted.current = false; };
   }, []);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   return <Sheet open title={title} onClose={onClose} footer={<>
     <button type="button" onClick={onClose} disabled={saving}
       className="!w-auto !rounded-lg !border !border-border-strong !bg-card !px-4 !py-2 !font-semibold !text-foreground hover:!bg-surface">Cancel</button>
@@ -81,17 +84,17 @@ export function RecordSheet({ title, onClose, onSave, children, description, sub
         event.preventDefault();
         if (saving) return;
         setSaving(true);
-        setError(false);
+        setError("");
         try {
           await onSave(new FormData(event.currentTarget));
           if (mounted.current) onClose();
-        } catch {
-          setError(true);
+        } catch (cause) {
+          setError(cause instanceof FormValidationError ? cause.message : "Could not save the record. Check the fields and try again.");
           setSaving(false);
         }
       }}>
       {children}
-      {error && <p role="alert">Could not save the record. Check the fields and try again.</p>}
+      {error && <p role="alert">{error}</p>}
     </form>
   </Sheet>;
 }
