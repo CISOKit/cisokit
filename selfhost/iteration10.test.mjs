@@ -18,7 +18,7 @@ import { levels } from "./model.mjs";
 import { riskAssessment } from "./risk-register.mjs";
 import { riskScore } from "../src/lib/risk-register/scoring";
 import { drawSample } from "./sampling.mjs";
-import { unpack, archiveNotice, kinds } from "./archive.mjs";
+import { unpack, archiveNotice, kinds, restoreRecord } from "./archive.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 
 // Exercise the actual Express middleware and routes on loopback. Only the
@@ -84,6 +84,7 @@ beforeEach(async()=>{
 afterEach(async()=>{
   storage=undefined;
   vi.unstubAllGlobals();
+  vi.stubEnv("QUESTIONNAIRE_LLM_URL","");
   vi.stubEnv("TRUST_CRM_URL","");
 });
 afterAll(async()=>{
@@ -285,6 +286,33 @@ it("requires vendor write permission for questionnaire runs, sign-off and downlo
   await call("questionnaires",undefined,"",401);
 });
 
+it("keeps model routing in server configuration and requires sign-off after polishing",async()=>{
+  const localFetch = globalThis.fetch;
+  const outbound = vi.fn(async () => Response.json({choices:[{message:{content:"We record {0} as Active."}}]}));
+  vi.stubGlobal("fetch",(url,options)=>String(url).startsWith(base) ? localFetch(url,options) : outbound(url,options));
+  await db.put("controls",{title:"MFA",Status:"Active"});
+  const input = {csv:"Question\nMFA?",url:"https://client.invalid",QUESTIONNAIRE_LLM_URL:"https://client.invalid"};
+  for (const value of [undefined,""]) {
+    vi.stubEnv("QUESTIONNAIRE_LLM_URL",value);
+    const run = await (await call("questionnaires",input)).json();
+    await call("questionnaires/"+run.id+"/polish",{...input,index:0,revision:1},admin,404);
+  }
+  expect(outbound).not.toHaveBeenCalled();
+  vi.stubEnv("QUESTIONNAIRE_LLM_URL","https://configured.invalid/chat");
+  const run = await (await call("questionnaires",input)).json();
+  const path = "questionnaires/"+run.id+"/polish";
+  const body = {...input,index:0,revision:1,reviewer:"spoof",state:"Approved"};
+  const polished = await (await call(path,body)).json();
+  expect(outbound).toHaveBeenCalledTimes(1);
+  expect(outbound.mock.calls[0][0].href).toBe("https://configured.invalid/chat");
+  expect(outbound.mock.calls[0][1].redirect).toBe("error");
+  expect(polished.rows[0]).toMatchObject({reply:'We record "MFA" as Active.',state:"Drafted"});
+  expect(polished.rows[0].reviewer).toBeUndefined();
+  outbound.mockRejectedValueOnce(Error("timeout"));
+  const fallback = await (await call(path,{...body,revision:2})).json();
+  expect(fallback.rows[0]).toEqual(run.rows[0]);
+});
+
 it("binds approval to the reviewed revision and session and reopens edited replies",async()=>{
   const editor = await member("editor");
   const run = await (await call("questionnaires",{csv:"Question\nFirst\nSecond"},editor)).json();
@@ -295,6 +323,12 @@ it("binds approval to the reviewed revision and session and reopens edited repli
   expect(approved.rows[0]).toMatchObject({state:"Approved",reviewer:testAddress("editor")});
   expect(Date.parse(approved.rows[0].approvedAt)).toBeGreaterThan(Date.now()-60000);
   await call(path+"/approve",body,editor,409);
+  await call("questionnaires",{csv:"Question,State,Reviewer\nFirst,Approved,spoof"},editor);
+  expect((await get(path)).rows[0]).toEqual(approved.rows[0]);
+  await call("data/questionnaire-runs",approved,editor,404);
+  await call("questionnaires/bad-id",undefined,editor,400);
+  await call(path+"/edit",{...body,revision:2,reply:"x".repeat(16001)},editor,400);
+  await call(path+"/edit",{...body,revision:2,reply:"bad\u0000text"},editor,400);
   for (const format of ["csv","md"]) {
     const output = await (await call(path+"/export/"+format,undefined,editor)).text();
     expect(output).toContain("First");
@@ -335,10 +369,13 @@ it("round trips inventory fields through encrypted backups and the migration ZIP
   // Rehydrate an empty fixture using the restore kind list and original record IDs.
   rows.clear();
   for (const kind of kinds) {
-    for (const {id,updated,...data} of records[kind] ?? []) await db.put(kind,data,id);
+    for (const {id,updated,...data} of records[kind] ?? []) await db.put(kind,restoreRecord(kind,data),id);
   }
   const restored = await get("questionnaires/"+run.id);
-  expect(restored.rows).toEqual(records["questionnaire-runs"][0].rows);
+  expect(restored.rows.map(r=>r.reply)).toEqual(run.rows.map(r=>r.reply));
+  expect(restored.rows.every(r=>r.state==="Drafted" && !r.reviewer && !r.approvedAt)).toBe(true);
+  expect(await (await call("questionnaires/"+run.id+"/export/csv")).text()).not.toContain("CS-01");
+  await call("questionnaires/"+run.id+"/approve",{revision:restored.revision,index:0});
   expect(await (await call("questionnaires/"+run.id+"/export/csv")).text()).toContain("CS-01");
 });
 
@@ -544,6 +581,10 @@ it("preapproves a domain, limits the NDA scope and revokes active guest sessions
   await call("trust/acknowledge",{version:1},guest,403);
   const nda=await call("trust/acknowledge",{version:GUEST_AGREEMENT_VERSION},guest);
   const signed=nda.headers.get("set-cookie").split(";")[0];
+  const runPath = "questionnaires/"+randomUUID();
+  for (const path of ["questionnaires",runPath+"/edit",runPath+"/approve",runPath+"/polish"])
+    await call(path,{},signed,403);
+  await call(runPath+"/export/csv",undefined,signed,403);
   await call("trust/rules",undefined,signed,403);
   expect(await (await call("data/trust",undefined,signed)).json()).toMatchObject([{title:"Permitted"}]);
   await call("trust/"+other+"/download",undefined,signed,404);
@@ -770,6 +811,38 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("operates inventory forms and sw
   } finally { await browser.close(); }
 },120000);
 
+if (process.env.CISOKIT_BROWSER_TEST==="on") it("separates customer drafts from vendor rounds in the browser",async()=>{
+  await serveWorkspace();
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch({channel:process.env.CISOKIT_BROWSER_CHANNEL || undefined});
+  try {
+    const page=await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.route("**/*",route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await page.context().addCookies([{name:"sid",value:admin.slice(4),url:origin}]);
+    await db.put("setup",{title:"Workspace"});
+    await save("vendors",{title:"Practice vendor",Decision:"Pending"});
+    await page.goto(origin+"/trust");
+    await page.getByRole("link",{name:"Security Questionnaires"}).click();
+    await page.getByRole("button",{name:"Generate templated drafts"}).click();
+    await page.getByText("0 of 20 approved",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Approve reply"}).click();
+    await page.getByRole("link",{name:"Export approved CSV"}).waitFor();
+    await page.getByRole("textbox",{name:"Reply"}).fill("Revised customer reply");
+    await page.getByRole("button",{name:"Save draft",exact:true}).click();
+    await page.getByText("0 of 20 approved",{exact:true}).waitFor();
+    expect(await page.getByRole("link",{name:"Export approved CSV"}).count()).toBe(0);
+    await page.getByRole("button",{name:"Show details"}).first().click();
+    await Promise.all([
+      page.waitForEvent("load"),
+      page.getByRole("button",{name:"Start questionnaire"}).click(),
+    ]);
+    await page.getByRole("button",{name:"Show details"}).first().click();
+    await page.getByText("Download questionnaire",{exact:true}).waitFor();
+    expect((await db.list("questionnaire-runs"))[0].rows[0].reply).toBe("Revised customer reply");
+  } finally { await browser.close(); }
+},60000);
+
 async function exerciseWorkspace() {
   const {encode}=await import("./operator.mjs");
   const password=randomUUID();
@@ -804,7 +877,7 @@ async function exerciseWorkspace() {
     await page.locator('[data-heatmap="residual"] [data-score="6"] button').first().waitFor();
     await page.getByText("Overdue treatment actions (1)").waitFor();
     await page.getByText("Compare assessed risks (1)").click();
-    await page.getByText("1 decreased Â· 0 unchanged Â· 0 increased",{exact:true}).waitFor();
+    await page.getByText("1 decreased Ã‚Â· 0 unchanged Ã‚Â· 0 increased",{exact:true}).waitFor();
     await page.locator("article").getByRole("link",{name:"Run regional drill"}).click();
     await page.getByRole("link",{name:"View linked risk"}).click();
     const risk=page.locator("article").filter({hasText:"Recovery exercise"});

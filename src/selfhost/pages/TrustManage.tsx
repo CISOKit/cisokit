@@ -1,3 +1,4 @@
+/** Staff navigation and Trust Center access decisions. The API checks permissions. */
 import { TrustCenterAccessAdmin } from "@/components/trust-center/TrustCenterAccessAdmin";
 import { TrustAllowlist } from "@/components/trust-center/TrustAllowlist";
 import { TrustDecision, type TrustAccessQueue } from "@/components/trust-center/TrustAccessQueue";

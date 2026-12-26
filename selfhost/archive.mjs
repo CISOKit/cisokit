@@ -27,6 +27,25 @@ export const kinds = [
   "framework-requirements",
   "events",
 ];
+
+// An archive passphrase authenticates the bundle, not the identity of a reviewer.
+// Keep the original sign-off in the source archive and audit events only.
+export function restoreRecord(kind, data) {
+  if (kind !== "questionnaire-runs") return data;
+  if (!Array.isArray(data.rows) || !data.rows.length || data.rows.length > 5000 ||
+      !Number.isSafeInteger(data.revision) || data.revision < 1 || data.revision >= Number.MAX_SAFE_INTEGER)
+    throw Error("Invalid questionnaire run");
+  const rows = data.rows.map(({reviewer, approvedAt, ...row}) => {
+    if (typeof row.reply !== "string" || !row.reply.trim() || row.reply.length > 16000 ||
+        ![row.code,row.domain,row.question].every(s => typeof s === "string" && s.length <= 4097) ||
+        ![row.controls,row.policies,row.evidence].every(refs => Array.isArray(refs) && refs.length <= 2 &&
+          refs.every(r => typeof r.id === "string" && typeof r.title === "string")))
+      throw Error("Invalid questionnaire row");
+    return {...row, state:"Drafted"};
+  });
+  return {...data, rows, revision:data.revision + 1};
+}
+
 function derive(passphrase, salt) {
   if (typeof passphrase !== "string" || passphrase.length < 24 || passphrase.length > 512)
     throw Error("Invalid passphrase");

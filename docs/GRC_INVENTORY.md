@@ -38,7 +38,7 @@ The population SHA-256 covers sorted identifiers joined with line breaks. It doe
 
 Administrators and editors can open Security Questionnaires on /vendors or follow the link from /trust. Choose Core SaaS (20 questions), Access and identity (12), Data and cloud security (12), Incident response and continuity (10) or a customer CSV. Each run captures references to matching workspace records at generation time. Check the current records again before sharing an older reply.
 
-Only approved replies appear in CSV and Markdown downloads. Encrypted CSK1 backups and Cloud migration ZIPs include saved runs, draft text and approval details in questionnaire-runs. Protect these exports as confidential.
+Only approved replies appear in CSV and Markdown downloads. Encrypted CSK1 backups and Cloud migration ZIPs include saved runs, draft text and approval details in questionnaire-runs. Protect these exports as confidential. A local CSK1 restore reopens all replies as drafts. Review and approve them again before sharing.
 
 ## Custom libraries and Trust Center
 

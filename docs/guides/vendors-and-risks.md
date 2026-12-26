@@ -9,10 +9,10 @@ Identify the supplier owner and review date. For example, ask a storage provider
 ## Answer a customer questionnaire
 
 1. As an administrator or editor, open **Security Questionnaires** in **Vendor risk** or follow the link from the Trust Center. Choose a question set or upload a UTF-8 CSV up to 1 MiB with a **Question** column. **Code** and **Domain** are optional. Use up to 5,000 questions, 32 columns and 4,096 characters per cell.
-2. Select **Generate templated drafts**. Each run is saved separately. Compare each reply with the linked control status, approved policies and current Evidence Vault records. A gap means the workspace lacks matching control or evidence records. Investigate before answering.
+2. Select **Generate templated drafts**. Each run starts with drafts and leaves earlier approvals in their saved run. Compare each reply with the linked control status, approved policies and current Evidence Vault records. A gap means the search found no matching current control or evidence. A policy alone cannot fill a gap. Investigate before answering.
 3. Edit the text, select **Save draft**, then **Approve reply**. Approval records your session identity and the time. Saving another edit clears that approval. **Export approved CSV** and **Export approved Markdown** include only signed-off replies.
 
-Optional polishing is off by default. Set QUESTIONNAIRE_LLM_URL to a trusted HTTP or HTTPS chat completions endpoint and optionally set QUESTIONNAIRE_LLM_MODEL. For drafts with matched controls, use **Polish draft with local model** before manual edits. It sends only recognized question and control topics plus control statuses. Check the result before approval. If the request fails, the saved text stays unchanged.
+Optional polishing is off by default. Set QUESTIONNAIRE_LLM_URL to a trusted HTTP or HTTPS chat completions endpoint and optionally set QUESTIONNAIRE_LLM_MODEL. For drafts with matched controls, use **Polish draft with configured model** before manual edits. It sends only recognized question and control topics plus control statuses. Check the result before approval. If the request fails or takes more than 20 seconds, the reply returns to the original template and stays in draft.
 
 ## Review a vendor
 

@@ -40,7 +40,7 @@ it("breaks ties by id and cites only current records including mapped evidence",
 it("does not infer implementation from plans, practice files or unrelated records", () => {
   const result = draft({controls:[{...control,Status:"Open"},{...control,title:"Backups"}],
     evidence:[{...file,title:"MFA",practice:true}]});
-  expect(result).toMatchObject({gap:true,reply:"Gap: no matching control or evidence found.",state:"Drafted"});
+  expect(result).toMatchObject({gap:true,reply:"Gap: no matching control or evidence found",state:"Drafted"});
 });
 
 it("uses domains to rank topic matches without mistaking unrelated controls for support", () => {
@@ -96,4 +96,63 @@ it("sends only redacted topics and status, keeps drafts on errors and skips gaps
   await polishDraft(draft({}),env);
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(row.state).toBe("Drafted");
+});
+
+const gap = "Gap: no matching control or evidence found";
+it("keeps policy-only and expired matches out of gap text", () => {
+  expect(draft({policies:[{id:"p",title:"MFA","Review state":"Approved"}]}).reply).toBe(gap);
+  for (const Status of ["Retired","Not implemented","Planned","Inactive"])
+    expect(draft({controls:[{...control,Status}]}).reply).toBe(gap);
+  expect(draft({evidence:[{...file,title:"MFA",updated:"2025-04-20"}]}).reply).toBe(gap);
+});
+
+it("does not substitute broad or partial matches for a specific topic", () => {
+  const questions = importQuestions("qUeStIoN\nIs MFA required for admin access?!\nIs encryption required at rest?");
+  const controls = [{...control,title:"Admin access required"},{...control,id:"b",title:"Encryption in transit"}];
+  for (const row of draftQuestions(questions,{controls},now)) expect(row.reply).toBe(gap);
+  expect(draftQuestions([packs[0].questions[7]],{controls:[{...control,title:"HTTP"}]},now)[0].reply).toBe(gap);
+  const unrelated = [{...control,title:"Storage inventory"},{...control,id:"b",title:"Encryption in transit"}];
+  expect(draftQuestions([packs[0].questions[6]],{controls:unrelated},now)[0].reply).toBe(gap);
+  expect(draftQuestions([packs[0].questions[2]],{controls:[{...control,title:"Password authentication"}]},now)[0].reply).toBe(gap);
+  expect(draftQuestions(importQuestions("Question\nIs MuLtI.FaCtOr required?!"),{controls:[control]},now)[0].controls).toHaveLength(1);
+});
+
+it("escapes whitespace triggers before trimming and quotes multiline text", () => {
+  for (const prefix of ["=","+","-","@","\t","\r","\n"]) {
+    const reply = "  "+prefix+'odd, "quote"\nline';
+    const [q] = importQuestions('Question\n"'+reply.replaceAll('"','""')+'"');
+    expect(q.question.startsWith("'")).toBe(true);
+    const csv = exportApproved([{...q,reply,state:"Approved",reviewer:"a",approvedAt:"now"}],"csv");
+    expect(csv).toContain('"\'  '+prefix.replace("\r","\n")+'odd, ""quote""\nline"');
+  }
+});
+it("bounds CSV by bytes, columns and records and ignores untrusted property names", () => {
+  expect(() => importQuestions(" ".repeat(1048577))).toThrow("1 MiB");
+  expect(() => importQuestions("Question\n"+"a\n".repeat(5001))).toThrow();
+  expect(() => importQuestions("Question,"+Array.from({length:32},(_,i)=>i).join(",")+"\na"+",a".repeat(32))).toThrow();
+  const [q] = importQuestions("Question,__proto__,constructor,state,reviewer\nMFA?,x,y,Approved,spoof");
+  expect(Object.keys(q)).toEqual(["code","domain","question","keywords","expectedEvidence"]);
+  expect(draftQuestions([{...q,state:"Approved",reviewer:"spoof",approvedAt:"now"}],{},now)[0].reviewer).toBeUndefined();
+});
+it("never sends credentials composed of recognized topic words", async () => {
+  const fetch = vi.fn().mockRejectedValue(Error("offline"));
+  vi.stubGlobal("fetch",fetch);
+  const row = draft({controls:[{...control,title:"MFA api_key = 'backup restore'"}]});
+  row.question = "MFA Authorization: Bearer logging monitoring password: \"tenant isolation\"";
+  await polishDraft(row,{QUESTIONNAIRE_LLM_URL:"https://example.invalid"});
+  expect(fetch.mock.calls[0][1].body).not.toMatch(/backup|restore|logging|monitoring|tenant|isolation/);
+});
+
+it("bounds the model response before parsing and sets a strict deadline",async()=>{
+  const row = draft({controls:[control]});
+  const timeout = vi.spyOn(AbortSignal,"timeout");
+  const fetch = vi.fn(async()=>Response.json({extra:"x".repeat(70000),
+    choices:[{message:{content:"We record {0} as Active."}}]}));
+  vi.stubGlobal("fetch",fetch);
+  try {
+    expect(await polishDraft(row,{QUESTIONNAIRE_LLM_URL:"https://example.invalid"})).toBe(row.reply);
+    expect(timeout).toHaveBeenCalledWith(20000);
+  } finally {
+    timeout.mockRestore();
+  }
 });

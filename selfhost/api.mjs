@@ -1412,7 +1412,7 @@ export async function createApi() {
     res.json({...run,id});
   });
   app.use("/api/questionnaires/:id", (req,res,next) =>
-    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(req.params.id) ? next() : res.sendStatus(400));
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(req.params.id) ? next() : res.sendStatus(400));
   app.get("/api/questionnaires/:id", staffOnly, vendorWriter, async (req,res) => {
     const run = await db.lockRecord(runKind,req.params.id);
     if (!run) return res.sendStatus(404);
@@ -1421,8 +1421,10 @@ export async function createApi() {
   app.post("/api/questionnaires/:id/:action", staffOnly, vendorWriter, async (req,res) => {
     const {id,action} = req.params;
     const {index,revision,reply} = req.body || {};
-    if (!Number.isSafeInteger(index) || index < 0 || !["edit","approve","polish"].includes(action)) return res.sendStatus(400);
-    if (action === "edit" && (typeof reply !== "string" || !reply.trim() || reply.length > 16000)) return res.sendStatus(400);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= 5000 ||
+        !Number.isSafeInteger(revision) || revision < 1 || !["edit","approve","polish"].includes(action)) return res.sendStatus(400);
+    if (action === "edit" && (typeof reply !== "string" || !reply.trim() ||
+        reply.length > 16000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]/u.test(reply))) return res.sendStatus(400);
     let polished;
     if (action === "polish") {
       if (!modelUrl(env)) return res.sendStatus(404);

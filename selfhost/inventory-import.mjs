@@ -7,7 +7,7 @@ function check(ok) {
 }
 // Apply the same spreadsheet guard to CSV cells, JSON strings and pack metadata.
 export function formulaPrefix(value) {
-  return /^[=+@-]/.test(value.trimStart().normalize("NFKC"));
+  return /^\s*[=+@\t\r\n-]/.test(value.normalize("NFKC"));
 }
 function safeCell(value) {
   return !formulaPrefix(value) && !/[\ud800-\udfff]/u.test(value);
@@ -35,9 +35,10 @@ export function parseInventoryCsv(input, {neutralize = false} = {}) {
     } else if (c === undefined || c === "," || c === "\n" || c === "\r") {
       if (c === undefined && !row.length && !cell && !closed) break;
       if (neutralize) {
-        cell = cell.replace(/\r\n/g, "\n").trim();
-        // Customer questions may begin with a formula prefix. Store those as literal text.
-        if (formulaPrefix(cell)) cell = "'" + cell;
+        // Inspect the original prefix before whitespace normalization can hide it.
+        const escape = formulaPrefix(cell);
+        cell = cell.replace(/\r\n?/g, "\n").trim();
+        if (escape && cell) cell = "'" + cell;
       }
       check(row.length < 32 && !/[\x00-\x09\x0b-\x0d\x0e-\x1f]/.test(cell));
       check(safeCell(cell));

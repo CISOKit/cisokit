@@ -1,6 +1,7 @@
+/** Restore a local CSK1 archive into an empty workspace under the destination tenant. */
 import { recordTerms } from "./search.mjs";
 import { initialize, tx, tenant, contact } from "./db.mjs";
-import { kinds, unpack } from "./archive.mjs";
+import { kinds, unpack, restoreRecord } from "./archive.mjs";
 import { seal, log, index } from "./crypto.mjs";
 import { upload } from "./storage.mjs";
 import { readFileSync } from "node:fs";
@@ -27,7 +28,8 @@ async function restore() {
     }
     for (const kind of kinds)
       for (const row of records[kind] ?? []) {
-        const { id, updated, ...data } = row;
+        const { id, updated, ...saved } = row;
+        const data = restoreRecord(kind, saved);
         const box = seal(key, [tenant, kind, id, version], JSON.stringify(data));
         await c.query(
           "INSERT INTO records(tenant,kind,id,version,ciphertext,updated,lookup,search_terms) VALUES($1,$2,$3,$7,$4,$5,$6,$8)",

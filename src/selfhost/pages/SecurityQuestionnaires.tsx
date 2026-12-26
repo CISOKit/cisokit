@@ -46,7 +46,7 @@ export function SecurityQuestionnaires() {
       setEdit(undefined);
       setRun(next);
     } catch (e) {
-      setError(e instanceof RequestError ? e.problem?.message || "Request failed. Reload and try again." :
+      setError(e instanceof RequestError ? e.problem?.message || (e.status === 409 ? "This draft changed. Reload and review it again." : "Request failed. Reload and try again.") :
         e instanceof Error ? e.message : "Could not open the questionnaire.");
     } finally {
       setBusy(false);
@@ -76,7 +76,7 @@ export function SecurityQuestionnaires() {
   return <Surface as="section" className="grid min-w-0 gap-4">
     <div id="security-questionnaires">
       <h2>Security Questionnaires</h2>
-      <p>Draft customer replies from workspace records. Check each source before approving.</p>
+      <p>Each run starts with new drafts. Earlier approvals stay in their saved run. Check each source before approving.</p>
     </div>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
@@ -88,7 +88,7 @@ export function SecurityQuestionnaires() {
         </select></label>
         {!pack && <label>CSV with Question and optional Code and Domain (1 MiB max)
           <input type="file" accept=".csv,text/csv" onChange={e => setFile(e.target.files?.[0])}/></label>}
-        <button type="button" onClick={generate}>Generate templated drafts</button>
+        <button type="button" disabled={!pack && !file} onClick={generate}>Generate templated drafts</button>
       </div>
       {pack && <p className="text-sm text-muted-foreground">{catalog.packs.find(p => p.id === pack)?.description}</p>}
       {!!catalog.runs.length && <label>Saved questionnaires<select value={run?.id || ""} onChange={e => {
@@ -115,10 +115,10 @@ export function SecurityQuestionnaires() {
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip label={row.state === "Approved" && !dirty ? "Approved" : "Drafted"} tone={row.state === "Approved" && !dirty ? "success" : "warning"}/>
         {row.gap && <StatusChip label="Gap"/>}
-        <strong>{row.domain}</strong>
+        <strong className="break-words">{row.domain}</strong>
         {row.approvedAt && !dirty && <span>{row.reviewer} / {new Date(row.approvedAt).toLocaleString()}</span>}
       </div>
-      <h3 className="break-words">{row.question}</h3>
+      <h3 className="whitespace-pre-wrap break-words">{row.question}</h3>
       <div className="grid gap-1 break-words text-sm">
         {row.expectedEvidence && <p>Expected evidence: {row.expectedEvidence}</p>}
         {row.controls.map(c => <p key={c.id}>Control: <a href={"/controls?control="+c.id}>{c.title}</a> ({c.status})</p>)}
@@ -126,6 +126,8 @@ export function SecurityQuestionnaires() {
         {row.evidence.map(e => <p key={e.id}>Evidence: <a href={"/evidence-vault#"+e.id}>{e.title}</a></p>)}
       </div>
       <label>Reply<textarea rows={5} maxLength={16000} value={edit ?? row.reply} onChange={e => setEdit(e.target.value)}/></label>
+      {catalog?.modelConfigured && !row.edited && !!row.controls.length && !dirty && row.state === "Drafted" &&
+        <p>Polishing sends topic words and control statuses to the configured model. If it fails, the original template replaces any earlier polish.</p>}
       {dirty && row.state === "Approved" && <p>Saving this edit removes the previous approval.</p>}
       <div className="flex flex-wrap gap-2">
         {dirty ? <>
@@ -133,7 +135,7 @@ export function SecurityQuestionnaires() {
           <button className="btn-secondary" onClick={() => setEdit(undefined)}>Discard edit</button>
         </> : row.state === "Drafted" && <>
           <button onClick={() => change("approve")}>Approve reply</button>
-          {catalog?.modelConfigured && !row.edited && !!row.controls.length && <button className="btn-secondary" onClick={() => change("polish")}>Polish draft with local model</button>}
+          {catalog?.modelConfigured && !row.edited && !!row.controls.length && <button className="btn-secondary" onClick={() => change("polish")}>Polish draft with configured model</button>}
         </>}
         {index + 1 < run.rows.length && <button className="btn-secondary" disabled={dirty} onClick={() => {
           setIndex(index+1); setEdit(undefined); setNotice("");
