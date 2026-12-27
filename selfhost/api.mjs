@@ -24,6 +24,7 @@ import { awsControls } from "./aws-checks.mjs";
 import { recordIndex, requestIndex } from "./search.mjs";
 import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
 import { mountFrameworks, stableId } from "./framework-packs.mjs";
+import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
@@ -2091,6 +2092,7 @@ export async function createApi(mailDeps = {}) {
   }});
   mountInteractivity(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
+  mountExecutiveOverview(app, { db });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {

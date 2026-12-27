@@ -8,6 +8,7 @@
  */
 
 export const WIDGET_IDS = [
+  "executive",
   "kpis",
   "readiness",
   "fix-first",

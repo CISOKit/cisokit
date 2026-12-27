@@ -5,6 +5,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 FROM dependencies AS build
 COPY selfhost/index.html selfhost/attachment.mjs selfhost/model.mjs selfhost/public-paths.mjs selfhost/sso-presets.mjs selfhost/catalog.mjs selfhost/coverage.mjs selfhost/libraries.mjs selfhost/guest-agreement.mjs selfhost/vite.config.mjs selfhost/
 COPY selfhost/frameworks/ selfhost/frameworks/
+COPY selfhost/uplift/ selfhost/uplift/
 COPY tailwind.config.ts postcss.config.js ./
 COPY src/ src/
 COPY docs/ docs/
@@ -34,6 +35,7 @@ COPY --from=runtime-deps /app/node_modules node_modules
 COPY --from=build /app/dist-selfhost dist
 COPY selfhost/*.mjs ./selfhost/
 COPY selfhost/frameworks/ ./selfhost/frameworks/
+COPY selfhost/uplift/ ./selfhost/uplift/
 COPY selfhost/migrations/ ./selfhost/migrations/
 ARG SOURCE_DIGEST
 LABEL org.cisokit.source-digest=$SOURCE_DIGEST

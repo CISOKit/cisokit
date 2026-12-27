@@ -50,10 +50,14 @@ export function openActions(actions: Row[], today: string) {
   return { open: open.length, overdue: overdue.length };
 }
 
-/** Risks whose review date has passed, or whose acceptance expired or waits for approval. */
+/**
+ * Risks whose review date has passed or is missing, or whose acceptance expired or waits
+ * for approval. A missing date counts so this matches the automated
+ * "Open risks have a current review date" check.
+ */
 export function risksToReview(risks: Row[], today: string) {
   return risks.filter((r) =>
-    r.acceptance === "Expired" || r.acceptance === "Pending" || (!!r["Review date"] && r["Review date"] < today));
+    r.acceptance === "Expired" || r.acceptance === "Pending" || !r["Review date"] || r["Review date"] < today);
 }
 
 /**
@@ -143,12 +147,12 @@ export function overviewKpis(input: KpiInput, link: LinkFor): Kpi[] {
     const review = risksToReview(input.risks, input.today).length;
     kpis.push({
       id: "risks", label: "Risks to review", value: review, unit: "of " + input.risks.length,
-      detail: review ? "Past review date or awaiting a decision" : input.risks.length ? "All reviews current" : "No risks recorded",
+      detail: review ? "Past or missing review date, or awaiting a decision" : input.risks.length ? "All reviews current" : "No risks recorded",
       tone: review ? "warning" : input.risks.length ? "success" : "neutral",
       href: link("risks", { review: "due" }),
       destination: "risks to review",
       explanation: {
-        counts: "Risks whose review date has passed, plus risk acceptances that expired or are waiting for an administrator to approve them.",
+        counts: "Risks whose review date has passed or was never set, plus risk acceptances that expired or are waiting for an administrator to approve them.",
         matters: "An acceptance is only valid until its review date. After that the risk needs a fresh decision.",
         next: [
           { label: "Review risks", href: link("risks", { review: "due" }) },
