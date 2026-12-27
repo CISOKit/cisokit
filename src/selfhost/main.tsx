@@ -834,7 +834,7 @@ export function App() {
           reader.readAsDataURL(file);
         });
       }
-      if (route==="risks" && edit.id) body.expectedRevision = edit.revision ?? null;
+      if ((route==="risks" || route==="access") && edit.id) body.expectedRevision = edit.revision ?? null;
       await api("data/" + route, { ...body, id: edit.id });
       location.reload();
     } catch (e) {
@@ -879,7 +879,7 @@ export function App() {
     }
     if (route === "trust" && body.Audience === "Public" && !String(body.Statement ?? "").trim())
       throw new FormValidationError("Enter a statement before making it public.");
-    if (route === "risks" && sheet?.id) body.expectedRevision = sheet.revision ?? null;
+    if ((route === "risks" || route === "access") && sheet?.id) body.expectedRevision = sheet.revision ?? null;
     try {
       setProblem(undefined);
       await api("data/" + route, { ...body, id: sheet?.id });
@@ -991,7 +991,7 @@ export function App() {
     .filter(([k]) => visible(k));
   const showTrustTabs = ready && !login && trustRoutes.includes(route) && trustTabs.length > 1;
   const canCreate = !(route === "auditor" && engagement?.closed) && ready && !login && visible(route) && !!fields.length && writable && !!createLabels[route] &&
-    (route !== "auditor" || admin);
+    (!["auditor","access"].includes(route) || admin);
   // An empty module already shows its create action in the designed empty state, so the header stays clear.
   const emptyOwnsCreate = rows.length === 0;
   const openCreate = () => listFirst.includes(route) ? setCreating(true) : setSheet({});
@@ -1188,7 +1188,8 @@ export function App() {
   const generic = ready && !login && visible(route) && fields.length > 0 && !listFirst.includes(route) && route !== "public";
   // Bulk edits go through /api/bulk/:kind, which locks every record and writes history.
   const bulkSet = (set: Record<string, string>) => async (ids: string[]) => {
-    await api("bulk/" + route, { ids, set });
+    const revisions = route==="access" ? Object.fromEntries(rows.map(r=>[r.id,r.revision ?? null])) : undefined;
+    await api("bulk/" + route, { ids, set, revisions });
     location.reload();
   };
   const bulkInput = (field: string): BulkAction["run"] => (ids, _clear, value) => bulkSet({ [field]: value })(ids);
@@ -1238,7 +1239,7 @@ export function App() {
         empty={writable && prerequisite ? <EmptyState icon={Icon} message={prerequisite.message}
           action={prerequisite.label} onAction={() => location.assign(prerequisite.href)}/> :
           <EmptyState icon={Icon} message={writable ? emptyMessages[route] : subtitles[route] + " Ask your workspace administrator to add the first record."}
-          action={writable ? createLabels[route] : undefined} onAction={() => setSheet({})}/>}
+          action={writable && (route !== "access" || admin) ? createLabels[route] : undefined} onAction={() => setSheet({})}/>}
         renderTitle={r => <article id={r.id} className="record-title grid gap-1">
           <h3 className="!m-0 !text-sm !font-semibold">{r.title}</h3>
           {subtitleFor(r) && <span className="line-clamp-1 text-xs text-muted-foreground">{subtitleFor(r)}</span>}
@@ -1251,7 +1252,7 @@ export function App() {
         actions={route === "risks" ? r => <>
           <RowButton onClick={() => openRiskDrawer(r.id)}>Details</RowButton>
           {writable && !r.closedAt && <RowButton onClick={() => setSheet(r)}>Edit</RowButton>}
-        </> : writable ? r => route === "audits" && r.closedAt ? null : <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
+        </> : writable ? r => (route === "audits" && r.closedAt) || (route === "access" && !r.canDecide) ? null : <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
     </Surface>
   ) : null;
   // The status breakdown sits under the list, and only once a chart has enough data to mean something.
@@ -1278,8 +1279,8 @@ export function App() {
         {allRows.filter(a => a.id !== edit.id).map(a => <option key={a.id} value={a.id}>{a.title}</option>)}
       </select>
     </label>;
-    if (route === "access" && edit.id && !admin && ["Reviewer","Account","System"].includes(f))
-      return <label key={f}>{f} (admin only)<input name={f} readOnly value={edit[f] || ""}/></label>;
+    if (route === "access" && edit.id && (!admin || edit.roster) && ["Reviewer","Account","System"].includes(f))
+      return <label key={f}>{f} {edit.roster ? "(imported)" : "(admin only)"}<input name={f} readOnly value={edit[f] || ""}/></label>;
     if (route === "vendors" && (f.startsWith("Answer ") || f === "Questionnaire status")) return null;
     if (f==="Public subprocessor" && !admin)
       return <input key={f} type="hidden" name={f} value={edit[f] || ""}/>;
@@ -1818,7 +1819,7 @@ export function App() {
                     evidence={references["evidence-vault"]} writable={writable && !sample} admin={admin && !sample}>{records}</RiskRegister>
                 )}
                 {route === "access" && admin && !sample && <EmailBatch access/>}
-                {route === "access" && !sample && <AccessReview rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
+                {route === "access" && !sample && <AccessReview admin={admin} rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
                 {route === "access" && admin && campaign && <Access onSave={async data => {
                   const system = String(data.get("System") || "").trim();
                   if (!system) throw new FormValidationError("Enter the system to review.");
