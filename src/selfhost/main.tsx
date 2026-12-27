@@ -155,6 +155,7 @@ const pages: Record<string, string> = {
   invite: "Open your invite",
 };
 import { lastRequestId, api, RequestError, sample } from "./api";
+import { ConnectorReviews } from "./uplift/connectors/ConnectorReviews";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
   Control: "controls",
@@ -1741,6 +1742,7 @@ export function App() {
                       <h2>Automated checks</h2>
                       <p>The worker runs these every minute. Results update linked controls.</p>
                       <button onClick={runChecks}>Run checks now</button>
+                      {admin && !sample && <ConnectorReviews checks={checks}/>}
                       <Checks checks={(checks.length ? checks : snapshotChecks).filter(c=>c.collector!=="instance")} />
                       <h2>Platform health</h2>
                       <Checks checks={(checks.length ? checks : snapshotChecks).filter(c=>c.collector==="instance")} />
@@ -1898,6 +1900,8 @@ export function App() {
                     </div>
                   </Surface>
                 )}
+                {admin && !sample && (route === "controls" || route === "evidence-vault") &&
+                  <a href="/system#connector-reviews">Review connector evidence</a>}
                 {route === "controls" && !sample && <AssignedRuns controls={rows} tests={references["control-tests"] || []} files={references["evidence-vault"] || []} writable={writable}/>}
                 {route === "controls" && <ControlsFrameworkBar canLoad={admin && !sample} enabled={frameworkEnabled} total={rows.length} />}
                 {route === "policies" && staff && !sample && <PolicyWorkspace role={role} onChanged={() => {

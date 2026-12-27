@@ -243,20 +243,24 @@ export async function record(db, results, now = Date.now()) {
   let drift = 0;
   for (const r of results) {
     const before = previous[r.id];
-    const changed = !before || before.result !== r.result;
+    const changed = !before || before.result !== r.result || before.detail !== r.detail || before.collector !== r.collector;
     const age = now - Date.parse(before?.at);
     const stale = !Number.isFinite(age) || age < 0 || age >= DAY;
-    state[r.id] = { result: r.result, detail: r.detail, at: changed || stale ? new Date(now).toISOString() : before.at };
-    for (const control of controls.filter((c) => c.check === r.id)) {
+    const bound = controls.filter((c) => c.check === r.id);
+    state[r.id] = { result: r.result, detail: r.detail, collector:r.collector, controls:bound.map(c => c.id),
+      at: changed || stale ? new Date(now).toISOString() : before.at };
+    for (const control of bound) {
       // A check may already have a snapshot before setup binds the first control.
       const skipped = r.result === "Not run" || r.result === "Skipped";
-      const recordTest = changed || stale || (!skipped && !control["Last tested"]) || control["Test result"] !== r.result;
+      const recordTest = changed || stale || (skipped && !before?.controls?.includes(control.id)) ||
+        (!skipped && !control["Last tested"]) || control["Test result"] !== r.result;
       if (recordTest) {
         const { id, updated, ...data } = control;
         await db.put("controls", { ...data, "Test result": r.result, "Last tested": skipped ? "" : new Date(now).toISOString() }, id);
       }
       if (recordTest)
-        await db.put("control-tests", { title: r.label, control: control.id, check: r.id, result: r.result, detail: r.detail, at: new Date(now).toISOString() });
+        await db.put("control-tests", { title: r.label, control: control.id, check: r.id,
+          source: "automated", collector: r.collector, result: r.result, detail: r.detail, at: new Date(now).toISOString() });
       const regressed = before?.result === "Passed" && ["Failed", "Error"].includes(r.result);
       if (regressed) {
         drift++;
