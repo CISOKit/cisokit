@@ -84,7 +84,8 @@ export function draftQuestions(questions, {controls = [], policies = [], evidenc
     const gap = !controls.length && !evidence.length;
     const reply = deterministicReply({gap, controls, policies, evidence});
     const {code, domain, question, expectedEvidence} = q;
-    return {code, domain, question, expectedEvidence, controls, policies, evidence, gap, reply, state:"Drafted"};
+    return {code, domain, question, expectedEvidence, controls, policies, evidence, gap, reply, state:"Drafted",
+      ...(q.assignee && {assignee:q.assignee,due:q.due})};
   });
 }
 

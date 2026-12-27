@@ -69,6 +69,8 @@ import { needsReviewDate, snapshotResults, summarizeChecks, type CoverageRow } f
 import "../index.css";
 import "./style.css";
 
+import { SupplierResponse } from "./uplift/supplier-questionnaires/Supplier";
+import { ReassessmentQueue } from "./uplift/supplier-questionnaires/Reassessment";
 import { Vendors, vendorStatus } from "./pages/Vendors";
 import { VendorPortfolio } from "./uplift/vendors/VendorPortfolio";
 import { TrustInbox, QuestionnaireLink, trustAudience } from "./pages/TrustManage";
@@ -1412,6 +1414,7 @@ export function App() {
                     {navLabels[k] ?? pages[k]}
                   </a>
                 ))}
+                {items.includes("vendors") && canDraft && !sample && <a href="/vendors#security-questionnaires">Questionnaires</a>}
               </div>
             );
           })}
@@ -1908,6 +1911,7 @@ export function App() {
                   void api<Row[]>("data/policies").then(setRows).catch(() => undefined);
                   void api<Row[]>("data/acknowledgements").then(setAcks).catch(() => undefined);
                 }}/>}
+                {route === "vendors" && staff && !sample && <ReassessmentQueue vendors={rows} writable={writable}/>}
                 {route === "vendors" && staff && !sample && <VendorPortfolio/>}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
@@ -1955,7 +1959,16 @@ function reportClientError(message: string, stack = "") {
 }
 const theme = createTheme(window);
 const root = createRoot(document.getElementById("root")!);
-if (route === "insurer-readiness") {
+if (route === "supplier-response") {
+  let revision = 0;
+  const respond = () => {
+    const token = location.hash.slice(1);
+    history.replaceState(null, "", "/supplier-response");
+    root.render(<SupplierResponse key={++revision} token={token}/>);
+  };
+  window.addEventListener("hashchange", respond);
+  respond();
+} else if (route === "insurer-readiness") {
   let revision = 0;
   const openReport = () => {
     const token = location.hash.slice(1);

@@ -1,5 +1,6 @@
 /** Original workspace questionnaires and bounded customer CSV intake. */
 import { parseInventoryCsv } from "./inventory-import.mjs";
+import { validAssignment } from "./uplift/supplier-questionnaires/assignment.mjs";
 
 function pack(id, title, description, prefix, rows) {
   const questions = rows.map(([domain, question, terms, expectedEvidence], index) => ({
@@ -91,7 +92,11 @@ export function importQuestions(text) {
   if (question < 0) throw Error("CSV needs a Question column.");
   return rows.map((row, i) => {
     if (!row[question]) throw Error("Missing question in record " + (i + 1) + ".");
+    const assignee = (row[headers.indexOf("owner")] || "").trim();
+    const due = (row[headers.indexOf("due")] || "").trim();
+    if (!validAssignment(assignee,due)) throw Error("Check Owner and Due in record " + (i + 1) + ". Use an owner up to 160 characters and a date in YYYY-MM-DD format.");
     return {
+      ...(assignee && {assignee,due}),
       code: row[headers.indexOf("code")] || "Q-" + (i + 1),
       domain: row[headers.indexOf("domain")] || "",
       question: row[question], keywords: [], expectedEvidence: "",

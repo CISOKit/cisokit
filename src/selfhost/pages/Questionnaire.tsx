@@ -1,8 +1,9 @@
-﻿import { useState } from "react";
+﻿import { Submissions, SupplierLink } from "../uplift/supplier-questionnaires/Supplier";
+import { useState } from "react";
 import { csvDocument, downloadCsv } from "../../lib/csv-cell";
 
 type Item = {question:string; answer:string; comment:string; evidence:string; status:string; reviewer?:string};
-export type Round = {number:number; items:Item[]};
+export type Round = {number:number; opened?:string; decision?:string; items:Item[]; submissions?:{at:string;message:string;responses:{question:string;answer:string}[]}[]};
 
 export function importAnswers(csv:string, items:Item[]) {
   const rows:string[][] = [];
@@ -45,7 +46,8 @@ export function importAnswers(csv:string, items:Item[]) {
   return {next, count, unmatched:answers.size-count};
 }
 
-export function Questionnaire({rounds, evidence, writable, save}: {
+export function Questionnaire({rounds, evidence, writable, save, vendor}: {
+  vendor?:{id:string;updated:string};
   rounds:Round[]; evidence:Record<string,string>[]; writable:boolean; save:(body:object)=>Promise<unknown>
 }) {
   const current = rounds.at(-1);
@@ -65,9 +67,11 @@ export function Questionnaire({rounds, evidence, writable, save}: {
   return <section>
     <h3>Supplier questionnaire</h3>
     {!current && <p>{writable ? "Start a round, download the questions and share them with the supplier. Import or enter their answers here." : "No supplier questionnaire rounds yet."}</p>}
-    {writable && <button disabled={busy} onClick={() => submit("open")}>{current ? "Start another round" : "Start questionnaire"}</button>}
+    {writable && <button disabled={busy || (!!current && items !== current.items)} onClick={() => submit("open")}>{current ? "Start another round" : "Start questionnaire"}</button>}
+    {current && writable && vendor && outstanding > 0 && <SupplierLink key={vendor.updated} {...vendor} disabled={busy || items !== current.items}/>}
     {current && <details open>
       <summary>Round {current.number}</summary>
+      <Submissions round={current}/>
       <button onClick={() => downloadCsv(csvDocument([["Question","Answer"],...items.map(i => [i.question,i.answer])]),"questionnaire.csv")}>Download questionnaire</button>
       {writable && <label>Import answers<input disabled={busy} type="file" accept=".csv" onChange={async e => {
         const file = e.target.files?.[0];
@@ -99,7 +103,8 @@ export function Questionnaire({rounds, evidence, writable, save}: {
       {writable && <button disabled={busy || missingComment >= 0} onClick={()=>submit("review")}>Save answers and review</button>}
     </details>}
     <p role="status">{message}</p>
-    {rounds.slice(0,-1).map(round=><details key={round.number}><summary>Round {round.number}</summary>
+    {rounds.slice(0,-1).map(round=><details key={round.number}><summary>Round {round.number} {round.opened?.slice(0,10)} {round.decision}</summary>
+      <Submissions round={round}/>
       {round.items.map(i=><p key={i.question}>{i.question} {i.answer} ({i.status}) {i.comment} {i.reviewer}
         {i.evidence && <a href={"/evidence-vault#"+i.evidence}>Evidence</a>}</p>)}</details>)}
   </section>;

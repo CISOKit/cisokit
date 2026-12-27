@@ -20,7 +20,7 @@ export function Vendors({r,evidence,writable}:{r:Row;evidence:Row[];writable:boo
   return <>
     {late>0 && <p role="note"><strong>Review overdue by {late} {late===1?"day":"days"}.</strong> Send the next questionnaire round and record a decision.</p>}
     {r.Tier && <p>Default review interval {r.Tier==="Critical"?180:r.Tier==="Low"?730:365} days</p>}
-    <Questionnaire rounds={(r.rounds || []) as unknown as Round[]} evidence={evidence} writable={writable}
+    <Questionnaire key={r.id+r.updated} vendor={sample ? undefined : {id:r.id,updated:r.updated}} rounds={(r.rounds || []) as unknown as Round[]} evidence={evidence} writable={writable}
       save={body => api("vendors/" + r.id + "/questionnaire", {...body, updated:r.updated})} />
     {!sample && r.id && <VendorWorkspace id={r.id} writable={writable}/>}
   </>;
