@@ -12,6 +12,7 @@ import { Portability } from "./uplift/portability/Portability";
 import { trapDialogFocus } from "@/components/ui/drawer";
 import { controlDisplay, dashboardLists } from "./uplift/readiness-integrity/dashboard";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
+import { IdentityAdmin } from "./uplift/identity-performance/IdentityAdmin";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";
@@ -1917,6 +1918,7 @@ export function App() {
                 )}
                 {admin && !sample && (route === "controls" || route === "evidence-vault") &&
                   <a href="/system#connector-reviews">Review connector evidence</a>}
+                {route === "people" && admin && !sample && <IdentityAdmin/>}
                 {route === "controls" && !sample && <AssignedRuns controls={rows} tests={references["control-tests"] || []} files={references["evidence-vault"] || []} writable={writable}/>}
                 {route === "controls" && <ControlsFrameworkBar canLoad={admin && !sample} enabled={frameworkEnabled} total={rows.length} />}
                 {route === "policies" && staff && !sample && <PolicyWorkspace role={role} onChanged={() => {
