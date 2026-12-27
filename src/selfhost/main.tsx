@@ -64,6 +64,7 @@ import "../index.css";
 import "./style.css";
 
 import { Vendors, vendorStatus } from "./pages/Vendors";
+import { VendorPortfolio } from "./uplift/vendors/VendorPortfolio";
 import { TrustInbox, QuestionnaireLink, trustAudience } from "./pages/TrustManage";
 import { SecurityQuestionnaires } from "./pages/SecurityQuestionnaires";
 import { GuestAgreement } from "@/components/trust-center/GuestAgreement";
@@ -1887,6 +1888,7 @@ export function App() {
                   void api<Row[]>("data/policies").then(setRows).catch(() => undefined);
                   void api<Row[]>("data/acknowledgements").then(setAcks).catch(() => undefined);
                 }}/>}
+                {route === "vendors" && staff && !sample && <VendorPortfolio/>}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
                   <Surface as="section" aria-label="Issued invitations">
