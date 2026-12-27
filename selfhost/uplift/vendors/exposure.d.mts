@@ -1,0 +1,16 @@
+export const TIERS: string[];
+export const UNTIERED: string;
+export const DATA_SENSITIVITY: string[];
+export const SYSTEM_ACCESS: string[];
+export const REPLACEABILITY: string[];
+export const EXPOSURE_LEVELS: string[];
+export const UNASSESSED: string;
+export const SEVERITIES: string[];
+export const FINDING_STATUSES: string[];
+export const FINDING_SOURCES: string[];
+export const DECISIONS: string[];
+export const RENEWAL_OUTCOMES: string[];
+export const DUE_STATES: string[];
+export const LIMITS: { title: number; text: number; short: number; findings: number; log: number; noticeDays: number; value: number };
+export function hotCell(row: string, column: string): boolean;
+export function suggestedAssessment(vendor: Record<string, unknown>, finding: Record<string, unknown>): { likelihood: string; impact: string };

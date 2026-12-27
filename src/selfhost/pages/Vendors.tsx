@@ -1,5 +1,6 @@
 import { Questionnaire, type Round } from "./Questionnaire";
-import { api } from "../api";
+import { api, sample } from "../api";
+import { VendorWorkspace } from "../uplift/vendors/VendorWorkspace";
 type Row = Record<string,string>;
 
 /** Vendor list status. A past review date wins, so overdue reviews stand out and filter together. */
@@ -21,5 +22,6 @@ export function Vendors({r,evidence,writable}:{r:Row;evidence:Row[];writable:boo
     {r.Tier && <p>Default review interval {r.Tier==="Critical"?180:r.Tier==="Low"?730:365} days</p>}
     <Questionnaire rounds={(r.rounds || []) as unknown as Round[]} evidence={evidence} writable={writable}
       save={body => api("vendors/" + r.id + "/questionnaire", {...body, updated:r.updated})} />
+    {!sample && r.id && <VendorWorkspace id={r.id} writable={writable}/>}
   </>;
 }

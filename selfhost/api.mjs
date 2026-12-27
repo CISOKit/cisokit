@@ -30,6 +30,7 @@ import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
 import { mountFrameworks, stableId } from "./framework-packs.mjs";
 import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
 import { mountAuditEngagement } from "./uplift/audits/routes.mjs";
+import { mountVendorExposure, VENDOR_KEYS, RISK_LINK_KEYS } from "./uplift/vendors/routes.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
@@ -1505,7 +1506,8 @@ export async function createApi(mailDeps = {}) {
   });
   // Keys the API sets itself. The generic form never supplies them, so edits carry them forward.
   const hidden = {
-    vendors: ["reviewedAt"],
+    vendors: ["reviewedAt", ...VENDOR_KEYS],
+    risks: RISK_LINK_KEYS,
     controls: ["check", "key", "Last tested"],
     actions: ["risk","access","reminder","control", "expiredObject", "evidence"],
     people: ["source"],
@@ -2149,6 +2151,7 @@ export async function createApi(mailDeps = {}) {
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
+  mountVendorExposure(app, { db, actorOf });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {
