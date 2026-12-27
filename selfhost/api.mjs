@@ -113,6 +113,7 @@ import { mountEvidencePreview } from "./uplift/evidence-preview/routes.mjs";
 import { inventoryFields } from "./uplift/evidence-preview/inventory.mjs";
 import { mountBoardReports } from "./uplift/reports/routes.mjs";
 import { mountConnectorReviews } from "./uplift/connectors/routes.mjs";
+import { mountTabletop } from "./uplift/tabletop/routes.mjs";
 
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
@@ -2194,6 +2195,7 @@ export async function createApi(mailDeps = {}) {
   mountBoardReports(app, { db, actorOf });
   mountConnectorReviews(app, { db, adminOnly, actorOf, seal: (row, bytes) => sealFile(ring, row, bytes),
     read: id => download(ring, id) });
+  mountTabletop(app, { db, actorOf });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {
