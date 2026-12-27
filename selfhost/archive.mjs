@@ -8,6 +8,7 @@ import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { seal, open } from "./crypto.mjs";
 import { sections } from "./model.mjs";
 import { MAX_FILE_BYTES, MAX_ENCODED } from "./attachment.mjs";
+import { ledgerKinds, supported } from "./uplift/portability/collections.mjs";
 
 export const archiveLimit = 64 * 1024 * 1024;
 export const envelopeLimit = 120 * 1024 * 1024;
@@ -34,11 +35,23 @@ export const kinds = [
   "events",
 ];
 // The Cloud exporter already appends this collection to its own inventory.
-export const localKinds = [...kinds, "executive-observations", "evidence-reviews"];
+export const localKinds = [...kinds, "executive-observations", "evidence-reviews", ...ledgerKinds];
 
 // An archive passphrase authenticates the bundle, not the identity of a reviewer.
 // Keep the original sign-off in the source archive and audit events only.
 export function restoreRecord(kind, data) {
+  if (ledgerKinds.includes(kind)) {
+    const uuid = value => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
+    const hashes = row => [row.applied,row.sourceHash].every(value=>typeof value==="string" && /^[a-f0-9]{64}$/.test(value));
+    if (kind==="cloud-import") {
+      if (!uuid(data.summary?.organization) || !Array.isArray(data.entries) || !data.entries.length ||
+          data.entries.length>10000 || data.entries.length!==data.summary.create ||
+          data.entries.some(row=>!supported.includes(row.kind) || !uuid(row.id) || !hashes(row) ||
+            (row.object!==undefined && !uuid(row.object)))) throw Error("Invalid import receipt");
+    } else if (kind==="cloud-undo") {
+      if (!Number.isSafeInteger(data.count) || data.count<1) throw Error("Invalid undo receipt");
+    } else if (!uuid(data.run) || !uuid(data.organization) || !hashes(data)) throw Error("Invalid import mapping");
+  }
   if (kind !== "questionnaire-runs") return data;
   if (!Array.isArray(data.rows) || !data.rows.length || data.rows.length > 5000 ||
       !Number.isSafeInteger(data.revision) || data.revision < 1 || data.revision >= Number.MAX_SAFE_INTEGER)
