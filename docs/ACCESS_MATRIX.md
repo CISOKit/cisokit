@@ -159,7 +159,7 @@ These are the field-level checks that sit inside the generic save, and they catc
 | `/assets`, `/fonts`, `/docs` | Everyone | Static files from the build |
 | everything else | Everyone | The SPA shell. Access is decided by the API calls the page makes |
 
-Every response from web carries `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
+Every response from web carries `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
 
 ## UI Surface & Action Matrix
 

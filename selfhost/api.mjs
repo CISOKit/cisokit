@@ -99,6 +99,8 @@ import {
 } from "./workflows.mjs";
 import { attachment, receiveEvidence, vaultPost, vaultMetadata, sendEvidence } from "./uplift/evidence-storage/transport.mjs";
 import { reviewFields } from "./uplift/evidence-storage/review.mjs";
+import { mountEvidencePreview } from "./uplift/evidence-preview/routes.mjs";
+import { inventoryFields } from "./uplift/evidence-preview/inventory.mjs";
 
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
@@ -711,12 +713,15 @@ export async function createApi(mailDeps = {}) {
       return res.json(rows.map(row=>({...row, ...riskAssessment(row, actions)})));
     }
     if (kind === "evidence-vault") {
-      const files = fileDeadlines(rows.filter(row => !row.supersededBy && !!row.archivedAt === (req.query.archived === "1")), await db.list("controls"), await db.list("evidence-mapping"));
+      const [controls, mapping] = [await db.list("controls"), await db.list("evidence-mapping")];
+      const files = fileDeadlines(rows.filter(row => !row.supersededBy && !!row.archivedAt === (req.query.archived === "1")), controls, mapping);
       const locked = await lockedEvidenceIds(db);
       const review = await reviewFields(db,actorOf(req.user),req.user.admin);
+      const inventory = inventoryFields(rows, await db.list("evidence-reviews"), controls, mapping);
       return res.json(files.map(row => {
         const sealed = directlyLocked(row) || locked.has(row.id);
-        return {...vaultMetadata(row), ...review(row), locked:sealed, lockReason:sealed ? "Locked for audit. Edits create a new version." : ""};
+        const listed = {...vaultMetadata(row), ...review(row), locked:sealed, lockReason:sealed ? "Locked for audit. Edits create a new version." : ""};
+        return {...listed, ...inventory(listed)};
       }));
     }
     if (kind === "audits" && rows.length) {
@@ -2136,6 +2141,7 @@ export async function createApi(mailDeps = {}) {
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
+  mountEvidencePreview(app, { db, readObject: id => download(ring, id) });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {
