@@ -96,20 +96,14 @@ import {
   campaignEntries,
   revocationAction,
 } from "./workflows.mjs";
-import { attachmentProblem, supportedContent } from "./attachment.mjs";
+import { attachment, receiveEvidence, vaultPost, vaultMetadata, sendEvidence } from "./uplift/evidence-storage/transport.mjs";
+import { reviewFields } from "./uplift/evidence-storage/review.mjs";
 
-function attachment(body) {
-  if (typeof body.file !== "string" || body.file.length > 5333336) return null;
-  const bytes = Buffer.from(body.file, "base64");
-  const name = body.filename === undefined ? body.title ?? "attachment" : body.filename;
-  if (attachmentProblem(name, bytes.length, body.mimeType) || bytes.toString("base64") !== body.file ||
-      !supportedContent(bytes)) return null;
-  return bytes;
-}
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
   row.uploadedAt = new Date().toISOString();
   row.form = "file";
+  row.fileBytes = bytes.length;
   row.digest = digest(bytes).toString("hex");
   await upload(ring, row.object, bytes);
 }
@@ -221,11 +215,12 @@ export async function createApi(mailDeps = {}) {
     await checkApplication();
     res.json({ ok: true });
   });
+  const parseJson = express.json({ type: ["application/json", "application/scim+json"], limit: "6mb" });
   app.use(
     rateLimit({ windowMs: 60000, limit: 300 }),
     cookieParser(),
     (req, res, next) => { if (req.path !== "/api/client-errors") return next(); if (!req.is("application/json")) return res.sendStatus(415); return express.json({ limit: "8kb" })(req, res, next); },
-    express.json({ type: ["application/json", "application/scim+json"], limit: "6mb" }),
+    (req,res,next) => vaultPost(req) ? next() : parseJson(req,res,next),
     express.urlencoded({ extended: false, limit: "512kb" }),
   );
   const sample = env.SAMPLE_WORKSPACE === "on" ? await sampleSeed(Date.now(), replayChecks) : null;
@@ -717,9 +712,10 @@ export async function createApi(mailDeps = {}) {
     if (kind === "evidence-vault") {
       const files = fileDeadlines(rows.filter(row => !row.supersededBy && !!row.archivedAt === (req.query.archived === "1")), await db.list("controls"), await db.list("evidence-mapping"));
       const locked = await lockedEvidenceIds(db);
+      const review = await reviewFields(db,actorOf(req.user),req.user.admin);
       return res.json(files.map(row => {
         const sealed = directlyLocked(row) || locked.has(row.id);
-        return {...row, locked:sealed, lockReason:sealed ? "Locked for audit. Edits create a new version." : ""};
+        return {...vaultMetadata(row), ...review(row), locked:sealed, lockReason:sealed ? "Locked for audit. Edits create a new version." : ""};
       }));
     }
     if (kind === "audits" && rows.length) {
@@ -1488,8 +1484,9 @@ export async function createApi(mailDeps = {}) {
   });
   app.get("/api/file/:id", staffOnly, async (req, res) => {
     const row = (await db.list("evidence-vault")).find((r) => r.id === req.params.id);
-    if (!row?.object) return res.sendStatus(404);
-    res.attachment("evidence.bin").send(await download(ring, row.object));
+    if (!row?.object && !row?.file) return res.sendStatus(404);
+    const bytes = row.object ? await download(ring, row.object) : attachment(row);
+    return sendEvidence(res, bytes, row, req.query.preview === "1");
   });
   // Keys the API sets itself. The generic form never supplies them, so edits carry them forward.
   const hidden = {
@@ -1499,7 +1496,7 @@ export async function createApi(mailDeps = {}) {
     people: ["source"],
     access: ["campaign","campaignId"],
     auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt"],
-    "evidence-vault": ["uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
+    "evidence-vault": ["fileBytes","uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy"],
   };
   const evidenceKind = "evidence-vault";
@@ -1565,8 +1562,9 @@ export async function createApi(mailDeps = {}) {
     const entries = Object.create(null), manifest = [];
     let total = 0;
     for (const file of selected) {
-      if (!file.object) continue;
-      const bytes = await download(ring, file.object);
+      if (!file.object && !file.file) continue;
+      const bytes = file.object ? await download(ring, file.object) : attachment(file);
+      if (!bytes) return res.sendStatus(409);
       total += bytes.length;
       if (total > 32 * 1024 * 1024) return res.sendStatus(413);
       const sha256 = digest(bytes).toString("hex");
@@ -1657,7 +1655,8 @@ export async function createApi(mailDeps = {}) {
     res.json({results});
   });
 
-  app.post("/api/evidence/:id/version", staffOnly, async (req, res) => {
+  app.post("/api/data/evidence-vault", staffOnly, receiveEvidence);
+  app.post("/api/evidence/:id/version", staffOnly, receiveEvidence, async (req, res) => {
     if (!can(req.user.role, "write", "evidence-vault")) return res.sendStatus(403);
     const body = req.body ?? {};
     const bytes = body.file === undefined ? undefined : attachment(body);
@@ -1689,9 +1688,10 @@ export async function createApi(mailDeps = {}) {
         if (!data.Description || (original.object && original.form !== "attestation")) return {status:400};
         await sealStatement(ring, data, null, actor);
         data.uploadedBy = actor;
-      } else if (original.object) {
+      } else if (original.object || original.file) {
         // A metadata revision must not reset freshness or change who supplied the bytes.
-        const content = await download(ring, original.object);
+        const content = original.object ? await download(ring, original.object) : attachment(original);
+        if (!content) return {status:409};
         if (original.digest && digest(content).toString("hex") !== original.digest) return {status:409};
         await sealFile(ring, data, content);
         data.form = original.form || "file";
@@ -1993,6 +1993,7 @@ export async function createApi(mailDeps = {}) {
         else Object.assign(data, approvalState(previous, actorOf(req.user), required, req.user.local));
       }
     }
+    let pendingFile;
     if (kind === "evidence-vault") {
       data.revision = randomUUID();
       for (const key of ["Tags","Cadence days"])
@@ -2005,9 +2006,12 @@ export async function createApi(mailDeps = {}) {
       if (req.body.file !== undefined) {
         const bytes = attachment(req.body);
         if (!bytes) return res.sendStatus(400);
-        await sealFile(ring,data,bytes);
+        pendingFile = bytes;
         data.filename = req.body.filename || data.title;
         data.uploadedBy = actorOf(req.user);
+      } else if (previous?.file && !previous.object) {
+        pendingFile = attachment(previous);
+        if (!pendingFile) return res.sendStatus(409);
       } else if (req.body.form === "attestation" || previous?.form === "attestation") {
         if (!data.Description || req.body.form !== "attestation" || data.form === "file")
           return res.status(400).json({code:"invalid-attestation",message:"Confirm a written description or upload a file.",fix:{href:"/evidence-vault",label:"Review evidence"}});
@@ -2077,6 +2081,10 @@ export async function createApi(mailDeps = {}) {
         await scoped.put("history", { kind, previous });
       }
       if (kind==="risks") await syncTreatment(scoped,id,data,previous,actorOf(req.user));
+      if (pendingFile) {
+        await sealFile(ring,data,pendingFile);
+        if (req.body.file === undefined) data.uploadedAt = previous.uploadedAt || previous.updated;
+      }
       await scoped.put(kind, data, id);
       if (kind === evidenceKind) {
         if (req.body.links !== undefined) await syncLinks(scoped, {...data,id}, req.body.links);
@@ -2106,7 +2114,7 @@ export async function createApi(mailDeps = {}) {
   });
   app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
-  mountReviews(app, {db: confirmedReviews(db), actorOf, evidenceLocked, returned:async (control,requester) => {
+  mountReviews(app, {db: confirmedReviews(db), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
   }});
