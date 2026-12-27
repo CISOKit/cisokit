@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { FileLock2, FileText, Lock, ShieldCheck, UploadCloud } from "lucide-react";
 import { EmptyState, RecordTable, RowButton } from "@/components/ui/empty-state";
-import { LinkRule, Preview, Review } from "../uplift/evidence-storage/Review";
+import { LinkRule } from "../uplift/evidence-storage/Review";
+import { EvidencePreview } from "../uplift/evidence-preview/EvidencePreview";
+import { EvidenceLineage } from "../uplift/evidence-preview/Lineage";
+import { ReviewSheet } from "../uplift/evidence-preview/ReviewSheet";
+import { InventorySummary } from "../uplift/evidence-preview/InventorySummary";
 import { runQueue, sendFile, uploadError, type Item } from "../uplift/evidence-storage/upload";
 import { checkFile, queueFiles } from "@/lib/evidence-upload";
 import { FormValidationError, RecordSheet } from "@/components/ui/sheet";
@@ -155,6 +159,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       <a href={archived ? "/evidence-vault" : "/evidence-vault?archived=1"}>{archived ? "Back to active evidence" : "Show archived"}</a>
       {archived ? <strong>Archived evidence</strong> : writable && <a href="/audits" title="Open an engagement to find its collection playbooks">Collection playbooks</a>}
     </div>}
+    <InventorySummary rows={rows} archived={archived}/>
     {writable && !archived && <div role="group" aria-label="Upload evidence"
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)} onDrop={drop}
@@ -252,7 +257,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       due={row => row.expiresAt} dueLabel="Expires" statusFilterMin={1}
       filters={[
         { label: "Framework", plural: "frameworks", values: frameworksOf },
-        { label: "Review", plural: "decisions", values: row => [row.decision || "Unreviewed"] },
+        { label: "Review", plural: "decisions", values: row => [row.reviewState || row.decision || "Unreviewed"] },
         { label: "Owner", plural: "owners", values: row => [row.Owner || "Unassigned"] },
       ]}
       columns={[
@@ -266,13 +271,15 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       renderTitle={file => <article id={file.id} className="record-title grid gap-0.5">
         <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <span className="inline-flex items-center gap-1"><Lock size={14} aria-hidden="true"/><StatusChip label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></span>}</h3>
         {file.decision && <span className="text-xs font-medium">{file.decision} by {file.reviewer} on {formatDay(file.reviewedAt)}</span>}
+        {!file.decision && file.reviewState === "Review outdated" && <span className="text-xs font-medium">Review outdated. An earlier version was reviewed.</span>}
         {file.Description && <span className="line-clamp-1 text-xs text-muted-foreground">{file.Description}</span>}
       </article>}
       detail={file => <>
         {file.Description && <p className="!m-0 text-sm">{file.Description}</p>}
         {file.Tags && <p><strong>Tags</strong> {file.Tags}</p>}
         {file.note && <p className="whitespace-pre-wrap"><strong>Review note</strong> {file.note}</p>}
-        {downloadable && <Preview key={file.revision || file.id} row={file}/>}
+        {downloadable && <EvidencePreview key={file.revision || file.id} row={file}/>}
+        {downloadable && <EvidenceLineage key={"lineage-" + (file.revision || file.id)} row={file}/>}
         <Evidence file={file} versions={versions} audits={audits}/>
       </>}
       actions={writable ? (row => archived ? <RowButton onClick={() => setBatch({action:"unarchive",ids:[row.id],rows:[row]})}>Unarchive</RowButton> : <>
@@ -286,7 +293,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       </>) : undefined}/>
     {seed && writable && <LinkRule seed={seed} rows={rows} close={()=>setSeed(undefined)}
       select={(matches,rule)=>setBatch({action:"link",ids:matches.map(row=>row.id),rows:matches,rule})}/>}
-    {review && writable && <Review row={review} close={()=>setReview(undefined)} refresh={refresh}/>}
+    {review && writable && <ReviewSheet row={review} close={()=>setReview(undefined)} refresh={refresh}/>}
     {batch && writable && <RecordSheet title={lockedDelete ? "Locked for audit" : actions[batch.action]} submitLabel={lockedDelete ? "Skip locked items" : actions[batch.action]}
       onClose={() => setBatch(undefined)} description={<>
         <strong>{batch.ids.length === 1 ? batchRows[0]?.title : batch.ids.length + " selected items"}</strong>

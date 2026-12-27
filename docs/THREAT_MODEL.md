@@ -128,7 +128,7 @@ A malicious page tries to POST to `/api/invite` with the admin's cookie. Two thi
 
 ### 4. Cross-site scripting through record content or guides
 
-React escapes record values by default. Bundled guides are rendered as text with links only to known guides (`selfhost/guides.test.mjs` asserts that `<script>`, `<img>` and `javascript:` links do not survive). web sets `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, so injected inline script would not run even if escaping failed, and the app cannot be framed for clickjacking. The residual is `style-src 'unsafe-inline'`, which allows CSS injection but not script.
+React escapes record values by default. Bundled guides are rendered as text with links only to known guides (`selfhost/guides.test.mjs` asserts that `<script>`, `<img>` and `javascript:` links do not survive). web sets `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, so injected inline script would not run even if escaping failed, and the app cannot be framed for clickjacking. The residual is `style-src 'unsafe-inline'`, which allows CSS injection but not script.
 
 ### 5. Spoofing the client address to dodge rate limits
 
