@@ -102,6 +102,8 @@ export const routes = [
   "overview",
   // Staff queue of open work across modules. Client route only; it adds no record kind.
   "my-items",
+  // Sealed board snapshots and their reports. Client route only; the API stores its own record kinds.
+  "board-reports",
   "setup",
   ...Object.keys(sections),
   "system",

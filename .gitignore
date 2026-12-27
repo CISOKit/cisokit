@@ -32,6 +32,9 @@ storybook-static
 
 # Generated CI drift reports
 reports/
+# Board report source modules are product code, not generated reports.
+!selfhost/uplift/reports/
+!src/selfhost/uplift/reports/
 .trust-center-report.json
 
 # Environment files never belong in this tree. Settings come from the process environment.
