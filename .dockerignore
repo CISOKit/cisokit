@@ -8,6 +8,7 @@
 !package-lock.json
 !selfhost/*.mjs
 !selfhost/frameworks/*.mjs
+!selfhost/uplift/**/*.mjs
 !selfhost/*.html
 !selfhost/migrations/*.sql
 !src/index.css

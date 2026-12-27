@@ -18,6 +18,7 @@ import { WIDGETS, deepLink, type WidgetId } from "@/components/overview/widgets"
 import { visibleWidgets } from "@/lib/dashboard-layout";
 import { lastTestOf, latestResultOf } from "@/lib/control-gaps";
 import { api } from "../api";
+import { ExecutiveDashboard } from "../uplift/executive-overview/ExecutiveDashboard";
 import type { ExecutiveSummaryInput, ExecutiveSummarySection } from "@/lib/exec-summary";
 import type { CoverageRow } from "../../../selfhost/coverage.mjs";
 
@@ -272,6 +273,7 @@ export function Overview(props: OverviewProps) {
 
   const failingChecks = checks.filter((c) => /fail|error/i.test(c.result));
   const widgets: Record<WidgetId, () => ReactNode> = {
+    executive: () => (sample || staff) && <ExecutiveDashboard sample={sample} admin={admin} href={href} link={link} />,
     kpis: () => kpis.length > 0 && <KpiStrip kpis={kpis} />,
     readiness: () => props.loadedFrameworks
       ? <LoadedFrameworkReadiness canLoad={admin && !sample} enabled={staff || sample} crosswalk={crosswalk} />
@@ -389,6 +391,12 @@ export function Overview(props: OverviewProps) {
     .map((id) => [id, widgets[id]()] as const)
     .filter(([, node]) => node !== null && node !== undefined && node !== false);
   const hiddenCount = layout.widgets.length - visibleWidgets(layout).length;
+  // When the executive dashboard leads the layout it sits above the reminder list, so the summary comes first.
+  const lead = shown[0]?.[0] === "executive" ? shown[0] : null;
+  const rest = lead ? shown.slice(1) : shown;
+  const cell = ([id, node]: (typeof shown)[number]) => (
+    <div key={id} id={id} className="ov-widget" data-widget={id} data-span={WIDGETS[id].span}>{node}</div>
+  );
 
   return (
     <div className="overview" data-overview="">
@@ -408,6 +416,7 @@ export function Overview(props: OverviewProps) {
           </button>
         </div>
       </div>
+      {lead && <div className="overview-grid" data-overview-lead="">{cell(lead)}</div>}
       {!sample && staff && (!program || program.items.length > 0 || (admin && (emailEnabled || program.digestEnabled))) && <Surface className="grid gap-3">
         <h2>Due and overdue reminders</h2>
         {admin && program && <EmailBatch/>}
@@ -428,11 +437,7 @@ export function Overview(props: OverviewProps) {
           </ul>}
       </Surface>}
       {shown.length ? (
-        <div className="overview-grid">
-          {shown.map(([id, node]) => (
-            <div key={id} id={id} className="ov-widget" data-widget={id} data-span={WIDGETS[id].span}>{node}</div>
-          ))}
-        </div>
+        rest.length > 0 && <div className="overview-grid">{rest.map(cell)}</div>
       ) : (
         <Surface variant="dropzone" className="grid justify-items-start gap-3" data-overview-empty="">
           <h2 className="!m-0">Every widget is hidden</h2>

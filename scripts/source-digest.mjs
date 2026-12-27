@@ -111,6 +111,11 @@ export const packageFiles = [
     .filter((n) => /^[\w.-]+\.(mjs|mts|json|sh|sql|html)$/.test(n))
     .map((n) => "selfhost/" + n),
   ...readdirSync("selfhost/frameworks").filter((n) => /^[\w.-]+\.mjs$/.test(n)).map((n) => "selfhost/frameworks/" + n),
+  // Feature modules under selfhost/uplift/<feature>/ ship with the server and the browser build.
+  ...readdirSync("selfhost/uplift", { recursive: true }).map((n) => String(n).replaceAll("\\", "/"))
+    .filter((n) => /^[\w-]+\/[\w.-]+\.(mjs|mts)$/.test(n) && !n.includes(".test.")).map((n) => "selfhost/uplift/" + n),
+  ...readdirSync("src/selfhost/uplift", { recursive: true }).map((n) => String(n).replaceAll("\\", "/"))
+    .filter((n) => /^[\w-]+\/[\w.-]+\.(tsx|ts|css)$/.test(n)).map((n) => "src/selfhost/uplift/" + n),
 
   "package.json","package-lock.json","tsconfig.json","README.md","docs/ARCHITECTURE.md","SECURITY.md",
   "src/hooks/use-risk-register.d.ts",

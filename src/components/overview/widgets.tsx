@@ -1,5 +1,5 @@
 import {
-  Activity, BarChart3, CalendarClock, Gauge, History, ListChecks, ListTodo, Network, Rocket, ShieldCheck,
+  Activity, BarChart3, LayoutDashboard, CalendarClock, Gauge, History, ListChecks, ListTodo, Network, Rocket, ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { WIDGET_IDS, type WidgetId } from "@/lib/dashboard-layout";
@@ -18,6 +18,10 @@ export interface WidgetMeta {
 }
 
 export const WIDGETS: Record<WidgetId, WidgetMeta> = {
+  executive: {
+    id: "executive", title: "Executive dashboard", icon: LayoutDashboard, span: "full",
+    description: "Program health, readiness, risk matrix, evidence, next audit, trend and the top three priorities.",
+  },
   kpis: {
     id: "kpis", title: "Key measures", icon: Gauge, span: "full",
     description: "Headline counts for controls, evidence, actions and risks.",
