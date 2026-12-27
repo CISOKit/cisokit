@@ -68,6 +68,7 @@ import {
 } from "./model.mjs";
 import { check, inspect, upload, download } from "./storage.mjs";
 import { log, rotationEnabled } from "./crypto.mjs";
+import { mountCollaboration, mountSupplierResponse, summarizeRun } from "./uplift/supplier-questionnaires/routes.mjs";
 import { packs, packMetadata, importQuestions } from "./questionnaire-templates.mjs";
 import { mountAI } from "./ai-routes.mjs";
 import { advisory } from "./ai-advisor.mjs";
@@ -388,6 +389,7 @@ export async function createApi(mailDeps = {}) {
     res.clearCookie("sid", cookie).json({ ok: true });
   });
   app.get("/api/public", async (req, res) => res.json(await publication(db)));
+  mountSupplierResponse(app, {db,limit:rateLimit({windowMs:60000,limit:30})});
   mountInsurerReader(app, { db });
   app.get("/api/public/status", async (req, res) => {
     const [snapshots, vendors] = await Promise.all([db.list("snapshot"), db.list("vendors")]);
@@ -1752,8 +1754,9 @@ export async function createApi(mailDeps = {}) {
   // Staff includes viewers. Require vendor write access for all drafts and exports.
   const vendorWriter = (req, res, next) =>
     can(req.user.role, "write", "vendors") ? next() : res.sendStatus(403);
+  mountCollaboration(app,{db,staffOnly,vendorWriter,actorOf,origin,linkOriginReady});
   app.get("/api/questionnaires", staffOnly, vendorWriter, async (req, res) => {
-    const runs = (await db.list(runKind)).map(({id,title,createdAt}) => ({id,title,createdAt}));
+    const runs = (await db.list(runKind)).map(summarizeRun);
     res.json({packs:packMetadata, runs, modelConfigured:polishStatus(env).enabled});
   });
   // Creation and generation are atomic. A new run never overwrites earlier sign-offs.
@@ -1772,7 +1775,9 @@ export async function createApi(mailDeps = {}) {
       ["controls","policies","evidence-vault","evidence-mapping","policy-versions"].map(kind => db.list(kind)));
     const policies = effectivePolicies(working, versions);
     const now = Date.now();
-    const run = {title:pack?.title || "Customer CSV", createdAt:new Date(now).toISOString(), revision:1,
+    const name = req.body?.title ?? "";
+    if (typeof name !== "string" || name.length > 160 || /[\x00-\x1f\ud800-\udfff]/u.test(name)) return res.sendStatus(400);
+    const run = {title:name.trim() || pack?.title || "Customer CSV", createdAt:new Date(now).toISOString(), revision:1,
       rows:draftQuestions(questions, {controls, policies, evidence, mappings}, now)};
     const id = await db.put(runKind, run);
     res.json({...run,id});
@@ -1826,6 +1831,7 @@ export async function createApi(mailDeps = {}) {
         row.state = "Drafted";
         delete row.reviewer;
         delete row.approvedAt;
+        delete row.library;
       }
       run.revision++;
       const {id:record,updated,...data} = run;
@@ -1853,11 +1859,18 @@ export async function createApi(mailDeps = {}) {
     const {updated, id: vendorId, ...data} = vendor;
     if (req.body.updated !== updated.toISOString()) return res.sendStatus(409);
     const rounds = data.rounds ||= [];
-    if (req.body.action === "open") rounds.push(questionnaireRound(data, questionnaireTemplate));
+    if (req.body.action === "open") {
+      if (rounds.length) {
+        rounds.at(-1).decision = data.Decision;
+        data.Decision = "Pending";
+      }
+      rounds.push(questionnaireRound(data, questionnaireTemplate));
+    }
     else if (req.body.action === "review" && rounds.length) {
       rounds.at(-1).items = reviewItems(rounds.at(-1).items, req.body.items,
         new Set((await db.list("evidence-vault")).map(r => r.id)), actorOf(req.user));
     } else return res.sendStatus(400);
+    data.vendorRevision = randomUUID();
     data["Questionnaire status"] = vendorStatus(rounds.at(-1).items, data.Decision);
     if (data["Questionnaire status"]==="Reviewed") data.reviewedAt = new Date().toISOString();
     await tx(async c => {
