@@ -13,6 +13,7 @@ import { StatusBreakdown } from "./uplift/interactions/SimpleDashboardCharts";
 import { Checks, Invitations, SampleTimeline } from "./uplift/interactions/Operations";
 import { DataTable } from "@/components/ui/DataTable";
 import { TrustPublic, type Status } from "./pages/TrustPublic";
+import { MAX_FILE_BYTES } from "../../selfhost/attachment.mjs";
 import { EvidenceVault } from "./pages/Evidence";
 import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
 import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
@@ -841,10 +842,11 @@ export function App() {
       const file = data.get("file");
       delete body.file;
       if (file instanceof File && file.size) {
-        if (file.size > 4000000) {
-          setError("Select a file smaller than 4 MB.");
+        if (file.size > MAX_FILE_BYTES) {
+          setError("Select a file up to 25 MiB.");
           return;
         }
+        if (route === "evidence-vault") Object.assign(body,{filename:file.name,mimeType:file.type,size:file.size});
         body.file = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result).split(",")[1]);
@@ -868,10 +870,11 @@ export function App() {
     const file = data.get("file");
     delete body.file;
     if (file instanceof File && file.size) {
-      if (file.size > 4000000) {
-        setError("Select a file smaller than 4 MB.");
+      if (file.size > MAX_FILE_BYTES) {
+        setError("Select a file up to 25 MiB.");
         throw new Error("File too large");
       }
+      if (kind === "evidence-vault") Object.assign(body,{filename:file.name,mimeType:file.type,size:file.size});
       body.file = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(",")[1]);

@@ -13,6 +13,7 @@ import {
   ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { randomBytes } from "node:crypto";
+import { MAX_FILE_BYTES } from "./attachment.mjs";
 import { inspectBucket } from "./bucket-checks.mjs";
 import { secret, tenant } from "./db.mjs";
 import { seal, open } from "./crypto.mjs";
@@ -44,6 +45,7 @@ export async function inspect() {
 }
 // Objects are stored as "<key version>.<sealed box>" so a rotated ring can still open older objects.
 export async function upload({ key, version }, id, data) {
+  if (!data.length || data.length > MAX_FILE_BYTES) throw Error("Invalid object size");
   await client.send(
     new PutObjectCommand({
       Bucket,

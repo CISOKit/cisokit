@@ -34,6 +34,7 @@ COPY --from=runtime-deps /app/node_modules node_modules
 COPY --from=build /app/dist-selfhost dist
 COPY selfhost/*.mjs ./selfhost/
 COPY selfhost/frameworks/ ./selfhost/frameworks/
+COPY selfhost/uplift/evidence-storage/ ./selfhost/uplift/evidence-storage/
 COPY selfhost/migrations/ ./selfhost/migrations/
 ARG SOURCE_DIGEST
 LABEL org.cisokit.source-digest=$SOURCE_DIGEST

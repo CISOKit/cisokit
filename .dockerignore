@@ -8,6 +8,7 @@
 !package-lock.json
 !selfhost/*.mjs
 !selfhost/frameworks/*.mjs
+!selfhost/uplift/evidence-storage/*.mjs
 !selfhost/*.html
 !selfhost/migrations/*.sql
 !src/index.css
@@ -78,6 +79,7 @@
 !src/lib/utils.ts
 !src/lib/csv-cell.ts
 !src/lib/evidence-cadence.ts
+!src/lib/evidence-upload.ts
 !src/lib/risk-register/scoring.ts
 !src/lib/risk-register-dedup.ts
 !src/design/tailwind-tokens.ts

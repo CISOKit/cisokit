@@ -234,7 +234,7 @@ describe("Evidence Vault", () => {
         await call("data/"+vault,{body:{...record,title:"Bad",...payload},status:400});
       await call("evidence/"+id+"/version",{body:payload,status:400});
     }
-    await call("evidence/"+id+"/version",{body:{file:Buffer.alloc(4000001,65).toString("base64")},status:400});
+    await call("evidence/"+id+"/version",{body:{file:Buffer.alloc(25 * 1024 * 1024 + 1,65).toString("base64")},status:400});
     expect(await db.list(vault)).toEqual([before]);
     expect(objects.size).toBe(1);
   });
@@ -271,7 +271,7 @@ describe("Evidence Vault", () => {
   });
   it("queues files independently and continues after validation and upload failures", async () => {
     const {queueFiles,saveQueue} = await import("../src/lib/evidence-upload.ts");
-    const items = queueFiles([new File(["a"],"one.txt"),new File([new Uint8Array(4000001)],"large"),
+    const items = queueFiles([new File(["a"],"one.txt"),new File([new Uint8Array(25 * 1024 * 1024 + 1)],"large"),
       new File(["bad"],"run.exe"),new File(["b"],"broken"),new File(["c"],"last.csv")]);
     const Control = await control();
     const states = [];
@@ -283,7 +283,7 @@ describe("Evidence Vault", () => {
     expect(states.at(-1)).toEqual(["saved","failed","failed","failed","saved"]);
     expect(summary).toMatch(/2 files saved, 3 failed: Too large.*Executable.*Read failed/);
     expect((await db.list(vault)).map(f => f.Control)).toEqual([Control,Control]);
-    await call("data/"+vault,{body:{title:"Too big",file:Buffer.alloc(4000001).toString("base64")},status:400});
+    await call("data/"+vault,{body:{title:"Too big",file:Buffer.alloc(25 * 1024 * 1024 + 1).toString("base64")},status:400});
     await call("data/"+vault,{body:{title:"Binary",file,filename:"run.EXE"},status:400});
   });
   it("edits fields, updates deadlines and removes only deselected links", async () => {

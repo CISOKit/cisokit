@@ -1,6 +1,7 @@
 /** Access review decisions and scoped audit discussion. */
 import { createHash, randomUUID } from "node:crypto";
 import { assignedAudit, assignedRequest } from "./workflows.mjs";
+import { mountEvidenceReviews } from "./uplift/evidence-storage/review.mjs";
 import { staff } from "./policy.mjs";
 
 const normalize = value => (value || "").trim().toLowerCase();
@@ -78,7 +79,8 @@ async function save(store, kind, row, patch, action, actor) {
   await store.put("events", {title:action + " " + kind, action, kind, record:id, actor});
 }
 
-export function mountReviews(app, {db, actorOf, evidenceLocked, returned}) {
+export function mountReviews(app, {db, actorOf, evidenceLocked, returned, readEvidence}) {
+  mountEvidenceReviews(app,{db,actorOf,readEvidence});
   for (const action of ["attest","verify"]) {
     app.post("/api/access/:id/" + action, async (req,res) => {
       if (!["admin","editor"].includes(req.user.role)) return res.sendStatus(403);
