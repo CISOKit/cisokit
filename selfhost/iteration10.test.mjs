@@ -1466,6 +1466,7 @@ async function exerciseWorkspace() {
     await page.goto(origin+"/trust-requests");
     await page.getByText("CRM: Customer").waitFor();
     await page.getByText("Preapproved",{exact:true}).first().waitFor();
+    await page.getByRole("checkbox",{name:/Review statement/}).check();
     await page.getByRole("button",{name:"Approve for 30 days"}).click();
     const invite=await page.getByLabel("Invite link").inputValue();
     await guest.evaluate(url=>location.assign(url),invite);

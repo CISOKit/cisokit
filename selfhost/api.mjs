@@ -16,7 +16,9 @@ import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLif
 import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
 import { mountPolicyLifecycle, stampPolicy, syncPublication } from "./uplift/policies/routes.mjs";
 import { effectivePolicies } from "./uplift/policies/lifecycle.mjs";
-import { confirmedReviews, publication, publicStatus, publishable, trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
+import { mountActivity } from "./uplift/trust-activity/activity.mjs";
+import { grantSummary, mountPublication, publicPage, readerRows, validDocument, versionedScope } from "./uplift/trust-activity/publication.mjs";
+import { confirmedReviews, trustRule, matchRule, crmMatch, revokeInvite } from "./trust-access.mjs";
 import { validDate, validPeriod, versionsFor, populationReader, mappingReceipt, validPriorAudit, yearOverYear } from "./audit-period.mjs";
 import { scimConfigured } from "./sso-presets.mjs";
 import { replayChecks } from "./sample-replay.mjs";
@@ -387,14 +389,10 @@ export async function createApi(mailDeps = {}) {
     if (prior) authLog(req, "auth.logout", 200);
     res.clearCookie("sid", cookie).json({ ok: true });
   });
-  app.get("/api/public", async (req, res) => res.json(await publication(db)));
+  app.get("/api/public", async (req, res) => res.json((await publicPage(db, collectorChecks, checkApplication)).statements));
   mountInsurerReader(app, { db });
   app.get("/api/public/status", async (req, res) => {
-    const [snapshots, vendors] = await Promise.all([db.list("snapshot"), db.list("vendors")]);
-    const reachable = await checkApplication().then(() => true, () => false);
-    const monitoring = await publication(db, true);
-    res.json(publicStatus(monitoring, snapshots.find(s => s.id === singleton), vendors,
-      collectorChecks, reachable, req.query.include === "statements"));
+    res.json(await publicPage(db, collectorChecks, checkApplication, req.query.include === "statements"));
   });
   app.post(
     "/api/public/request",
@@ -402,9 +400,12 @@ export async function createApi(mailDeps = {}) {
     async (req, res) => {
       const record = trustRequest(req.body);
       if (!record) return res.sendStatus(400);
+      if ((await db.list("trust-publication")).some(p => p.id === singleton && p.published !== true)) return res.sendStatus(404);
       const crm=await crmMatch(env,record.Email);
       if (crm) record.crm=crm;
       const requestId = await db.transaction(async store=>{
+        const page = await store.lockRecord("trust-publication", singleton);
+        if (page && !page.published) return null;
         const rule=matchRule(await store.list("trust-rules"),record);
         if (rule && (await store.lockRecord("trust-rules",rule.id))?.active) {
           record.rule=rule.id;
@@ -416,6 +417,7 @@ export async function createApi(mailDeps = {}) {
           action:"request",actor:"Public",status:record.Status});
         return id;
       });
+      if (!requestId) return res.sendStatus(404);
       // Send only a fixed audience, never the untrusted company field or contact details.
       // Delivery starts after commit and cannot delay or roll back the public response.
       if (env.TRUST_WEBHOOK_URL?.trim()) void sendWebhook(env.TRUST_WEBHOOK_URL.trim(), null,
@@ -580,6 +582,8 @@ export async function createApi(mailDeps = {}) {
     };
     next();
   });
+  mountActivity(app,{db,staffOnly});
+  mountPublication(app,{db,adminOnly,actorOf});
   app.get("/api/trust/rules",adminOnly,async (req, res)=>{
     res.json((await db.list("trust-rules")).filter(r=>r.active));
   });
@@ -633,10 +637,10 @@ export async function createApi(mailDeps = {}) {
   });
   app.get("/api/trust/:id/download", async (req, res) => {
     if (req.user.role!=="guest" || !req.user.nda || !req.user.invite) return res.sendStatus(403);
-    const row=(await db.list("trust")).find(r=>r.id===req.params.id);
+    const [row]=await readerRows(db,req.user,(await db.list("trust")).filter(r=>r.id===req.params.id));
     if (!row || !eligibleStatement(req.user.email,row) || !req.user.documents?.includes(row.id)) return res.sendStatus(404);
     await event(req.user,"download","trust",row.id);
-    res.attachment("statement.txt").type("text/plain").send(row.title+"\n\n"+row.Statement);
+    res.attachment("statement.txt").type("text/plain").send(row.title+"\n\n"+(row.Statement || ""));
   });
   const lockedResponse = res => res.status(409).json({error:"evidence_locked", message:"This item is locked for audit. Create a new version in Evidence Vault."});
   const accepted = row => /^(approved|accepted)$/i.test(String(row.Status || "").trim());
@@ -696,12 +700,15 @@ export async function createApi(mailDeps = {}) {
     }
     const own = outside(req.user.role) && kind === "auditor";
     let rows = await db.list(kind, own ? req.user.email : null);
+    if (kind === "invites" && rows.some(row => row.role === "guest"))
+      rows = grantSummary(rows, await db.list("trust"));
     if (req.query.engagement !== undefined && ["auditor","audits","audit-samples"].includes(kind)) {
       const audit = (await db.list("audits")).find(a => a.id === req.query.engagement);
       if (!audit || (own && !assignedAudit(req.user, audit)))
         return res.sendStatus(404);
       rows = rows.filter(r => (kind === "auditor" ? r.Audit : kind === "audits" ? r.id : r.audit) === audit.id);
     }
+    if (kind==="trust") rows=await readerRows(db,req.user,rows);
     if (kind==="trust" && req.user.role==="guest" && req.user.nda) {
       const result=[];
       for (const row of rows) {
@@ -1378,8 +1385,8 @@ export async function createApi(mailDeps = {}) {
       if (request.rule && decision==="approve" &&
           (request.rule!==ruleId || !rule?.active)) return {status:403};
       if (decision==="approve") {
-        const scope=approvalScope(request,await store.list("trust"),req.body);
-        if (!scope) return {status:400};
+        const scope=await versionedScope(store,request,req.body);
+        if (scope.status) return scope;
         Object.assign(outcome.record,scope,{expires:new Date(Date.now()+scope.days*DAY).toISOString()});
       }
       await store.put("trust-requests", outcome.record, id);
@@ -1395,7 +1402,7 @@ export async function createApi(mailDeps = {}) {
         role: "guest",
         email: request.Email,
         ...(request.rule && {rule:request.rule}),
-        documents,
+        documents, versions:outcome.record.versions,
         expires: outcome.record.expires,
         revoked: false,
         createdBy: actorOf(req.user),
@@ -1404,6 +1411,7 @@ export async function createApi(mailDeps = {}) {
       await store.remember("invite", token, { id: inviteId }, days * 86400);
       return { ok: true, id: inviteId, link: origin + "/invite#" + token };
     });
+    if (result.stale) return res.status(409).json({code:"changed-document",message:"A document changed. Review the current version before granting access.",fix:{href:"/trust-requests",label:"Refresh requests"}});
     if (result.status === 409) return res.status(409).json({code:"already-decided", message:"Another administrator already reviewed this request.", fix:{href:"/trust-requests",label:"Refresh requests"}});
     if (result.status) return res.sendStatus(result.status);
     if (result.link && req.body?.sendEmail === true) result.email = await notify("trust",recipient,result.link);
@@ -1907,7 +1915,10 @@ export async function createApi(mailDeps = {}) {
       )
         return res.sendStatus(400);
     if (!data.title) return res.sendStatus(400);
-    if (kind === "trust" && data.Audience === "Public" && !publishable(data)) return res.sendStatus(400);
+    if (kind === "trust") {
+      if (!validDocument(data)) return res.sendStatus(400);
+      data.revision=randomUUID();
+    }
     if (kind==="audits" && !validPeriod(data)) return res.sendStatus(400);
     if (["risks","policies","vendors"].includes(kind) && data["Review date"] && !validDate(data["Review date"])) return res.sendStatus(400);
     if (kind==="risks" && Boolean(data["Residual likelihood"]) !== Boolean(data["Residual impact"])) return res.sendStatus(400);
@@ -2072,6 +2083,10 @@ export async function createApi(mailDeps = {}) {
     const saved = await tx(async c => {
       const scoped = repository(ring, fn => fn(c));
       // Match bulk access edits in interactivity.mjs by taking the tenant lock before the row lock.
+      if (kind === "trust" && previous) {
+        const current=await scoped.lockRecord(kind,id);
+        if (!current || (current.revision ?? null)!==(req.body.expectedRevision ?? null)) return false;
+      }
       if (kind === "access") await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [tenant]);
       if (kind === "access" && frozen(await scoped.list("access"),previous,data)) return false;
       if (kind === "audits" && data.prior_audit_id !== (previous?.prior_audit_id || "")) {

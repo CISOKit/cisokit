@@ -71,6 +71,8 @@ import "./style.css";
 
 import { Vendors, vendorStatus } from "./pages/Vendors";
 import { VendorPortfolio } from "./uplift/vendors/VendorPortfolio";
+import { PublicationPanel } from "./uplift/trust-activity/PublicationPanel";
+import { ActivityInbox } from "./uplift/trust-activity/ActivityInbox";
 import { TrustInbox, QuestionnaireLink, trustAudience } from "./pages/TrustManage";
 import { SecurityQuestionnaires } from "./pages/SecurityQuestionnaires";
 import { GuestAgreement } from "@/components/trust-center/GuestAgreement";
@@ -890,7 +892,10 @@ export function App() {
     }
     if (route === "trust" && body.Audience === "Public" && !String(body.Statement ?? "").trim())
       throw new FormValidationError("Enter a statement before making it public.");
-    if ((route === "risks" || route === "access") && sheet?.id) body.expectedRevision = sheet.revision ?? null;
+    if (route === "trust" && body.Audience === "NDA approved" && (!String(body.Statement ?? "").trim() ||
+      (body.Readers !== "Every approved reader" && !String(body["Approved email"] ?? "").trim())))
+      throw new FormValidationError("Enter a statement and assign a reader or choose every approved reader.");
+    if ((route === "risks" || route === "access" || route === "trust") && sheet?.id) body.expectedRevision = sheet.revision ?? null;
     try {
       setProblem(undefined);
       await api("data/" + route, { ...body, id: sheet?.id });
@@ -1121,7 +1126,8 @@ export function App() {
     assets: [{ label: "Location", render: plain("Location"), filter:r => r.Location || "Unassigned" }],
     people: [{ label: "Email", render: plain("Email") }, { label: "Team", render: plain("Team"), filter:r => r.Team || "Unassigned" }],
     trust: [
-      { label: "Readers", render: r => r.Audience === "Public" ? (trustAudience(r) === "Public" ? "Everyone" : "Missing public content") : r.Readers || r["Approved email"] || muted("No reader assigned") },
+      { label: "Readers", render: r => r.Audience === "Public" ? (trustAudience(r) === "Public" ? (outsider || sample || r.publication === "Published" ? "Everyone" : "Awaiting publication") : "Missing public content") : r.Readers || r["Approved email"] || muted("No reader assigned") },
+      ...(staff && !sample ? [{ label: "Public page", render: (r: Row) => r.publication }] : []),
       { label: "Control", render: r => refLink("Control", r) },
     ],
     integrations: [{ label: "System", render: plain("System"), filter:r => r.System || "Unassigned" }],
@@ -1278,7 +1284,7 @@ export function App() {
       hrefFor={name => pageHref(route) + "?" + (archivedVault ? "archived=1&" : "") + "status=" + encodeURIComponent(name) + "#records"}/>;
   })() : null;
   const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
-    : route === "trust" ? <p>Saving with Public selected makes the title, statement and any linked control result visible to everyone. Choose Private to keep a draft.</p>
+    : route === "trust" ? <p>Choose Public to submit a statement for publication review. Saving changes withdraws the previous version and requires new reader approvals.</p>
     : route === "evidence-mapping" ? <p>Add a file or written attestation in <a href="/evidence-vault">Evidence Vault</a> before sampling. Mapping a record without either seals a receipt for follow-up requests only.</p>
     : route === "audits" ? <p>Choose a control. Enter both period dates or leave both blank. Select a prior audit to compare results and reuse collection playbooks.</p>
     : route === "vendors" ? <p>Save a vendor to start a questionnaire. Review each answer and choose a decision to finish.</p>
@@ -1427,6 +1433,7 @@ export function App() {
         <header className="topbar">
           {search}
           <div className="topbar-end">
+            {staff && !sample && <ActivityInbox />}
             {helpAvailable && <HelpPanel route={route} title={title} subtitle={subtitle} />}
             {sample ? <a href="/">Leave sample</a> : role ? (
               <AccountMenu role={role} company={config?.company} onSignOut={signOut} />
@@ -1876,7 +1883,7 @@ export function App() {
                       renderTitle={r => <><span className="font-medium">{r.title}</span><br />{r.Email}</>} />
                   </Surface>
                 ))}
-                {route === "trust" && admin && !sample && <InsurerLinks />}
+                {route === "trust" && admin && !sample && <><PublicationPanel /><InsurerLinks /></>}
                 {route === "trust" && staff && !sample && <SignedDocuments requests={references["trust-requests"] || []} files={references["evidence-vault"] || []} admin={admin}/>}
                 {route === "trust" && !sample && (admin || role === "editor") && <QuestionnaireLink/>}
                 {route === "vendors" && writable && !sample && <SecurityQuestionnaires/>}
