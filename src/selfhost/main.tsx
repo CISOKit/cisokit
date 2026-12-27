@@ -3,6 +3,7 @@
  * Route and role checks here guide the user. The API must independently
  * check access to records, including those reached through a direct URL.
  */
+import { ArchiveCheck } from "./uplift/importer/ArchiveCheck";
 import { CloudExport } from "./uplift/cloud-export/CloudExport";
 import { trapDialogFocus } from "@/components/ui/drawer";
 import { controlDisplay, dashboardLists } from "./uplift/readiness-integrity/dashboard";
@@ -422,7 +423,7 @@ import { AcknowledgedCount, PolicyHistory, PolicyAcknowledgements } from "./page
 function ExportForm({onSubmit}: {onSubmit: React.FormEventHandler<HTMLFormElement>}) {
   return (
     <form id="export" tabIndex={-1} onSubmit={onSubmit} className="export-form">
-      <p className="text-sm text-muted-foreground">A CSK1 archive is an encrypted copy of your workspace, including evidence history, allowlist rules and exceptions. It may contain personal and confidential information. It proves nothing about the accuracy of its contents. Only someone with the passphrase can open it, so keep the passphrase separate from the file. This release supports archives up to 32 MiB, and only administrators can create them. Your self-hosted server uses the passphrase to encrypt the archive and does not save it. Use an HTTPS connection.</p>
+      <p className="text-sm text-muted-foreground">A CSK1 archive is an encrypted copy of your workspace, including evidence history, allowlist rules and exceptions. It may contain personal and confidential information. It proves nothing about the accuracy of its contents. Only someone with the passphrase can open it, so keep the passphrase separate from the file. The limit is 64 MiB for records and raw attachments combined, with up to 25 MiB per file, and only administrators can create them. Your self-hosted server uses the passphrase to encrypt the archive and does not save it. Use an HTTPS connection.</p>
       <label>
         Separate archive passphrase, at least 24 characters
         <input
@@ -799,7 +800,7 @@ export function App() {
       form.reset();
       setNotice("cisokit.cskx, " + file.size + " bytes. SHA-256 " + checksum + ". Keep the passphrase separately. Verify the checksum before handing over the file.");
     } catch {
-      setError("Export failed. Check the 32 MB review limit and try again.");
+      setError("Export failed. Check the 64 MiB archive limit and try again.");
     }
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -1740,6 +1741,7 @@ export function App() {
                       <a href="/system#export" data-migrate="">Encrypted backup</a>
                       <a href="#cloud-migration">Move to CISOKit Cloud</a>
                       <ExportForm onSubmit={exportInstance} />
+                      <ArchiveCheck />
                       <CloudExport saveFile={saveFile} /></>}
                     </Surface>
                   </>
