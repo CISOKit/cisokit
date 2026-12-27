@@ -27,6 +27,7 @@ import { recordIndex, requestIndex } from "./search.mjs";
 import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
 import { mountFrameworks, stableId } from "./framework-packs.mjs";
 import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
+import { mountAuditEngagement } from "./uplift/audits/routes.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
@@ -1507,9 +1508,9 @@ export async function createApi(mailDeps = {}) {
     actions: ["risk","access","reminder","control", "expiredObject", "evidence"],
     people: ["source"],
     access: ["campaign","campaignId"],
-    auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt"],
+    auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt","assignee","Control","withdrawnAt","withdrawnBy","withdrawnReason"],
     "evidence-vault": ["fileBytes","uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
-    audits: ["practice","closedAt","closedBy"],
+    audits: ["practice","closedAt","closedBy","engagement","closure"],
   };
   const evidenceKind = "evidence-vault";
   const validCadence = row => !row["Cadence days"] || (/^[1-9]\d{0,3}$/.test(row["Cadence days"]) && Number(row["Cadence days"]) <= 3660);
@@ -2134,6 +2135,7 @@ export async function createApi(mailDeps = {}) {
   mountRiskRegister(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
+  mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {
