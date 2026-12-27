@@ -46,6 +46,7 @@ import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } f
 import { csvDocument } from "@/lib/csv-cell";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { InsurerLinks, InsurerReport } from "./uplift/insurer-link/InsurerLinks";
 import Surface from "@/components/primitives/Surface";
 import Stack from "@/components/primitives/Stack";
 import { RiskRegister, RiskTreatment, openRiskDrawer, riskColumns, riskFilters, riskStatusLabel } from "./pages/RiskRegister";
@@ -1873,6 +1874,7 @@ export function App() {
                       renderTitle={r => <><span className="font-medium">{r.title}</span><br />{r.Email}</>} />
                   </Surface>
                 ))}
+                {route === "trust" && admin && !sample && <InsurerLinks />}
                 {route === "trust" && staff && !sample && <SignedDocuments requests={references["trust-requests"] || []} files={references["evidence-vault"] || []} admin={admin}/>}
                 {route === "trust" && !sample && (admin || role === "editor") && <QuestionnaireLink/>}
                 {route === "vendors" && writable && !sample && <SecurityQuestionnaires/>}
@@ -1949,7 +1951,16 @@ function reportClientError(message: string, stack = "") {
 }
 const theme = createTheme(window);
 const root = createRoot(document.getElementById("root")!);
-if (route === "reset-password") {
+if (route === "insurer-readiness") {
+  let revision = 0;
+  const openReport = () => {
+    const token = location.hash.slice(1);
+    history.replaceState(null, "", "/insurer-readiness");
+    root.render(<InsurerReport key={++revision} token={token} />);
+  };
+  window.addEventListener("hashchange", openReport);
+  openReport();
+} else if (route === "reset-password") {
   let revision = 0;
   const openReset = () => {
     const token = location.hash.slice(1);

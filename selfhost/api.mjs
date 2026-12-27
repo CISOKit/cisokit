@@ -30,6 +30,7 @@ import { recordIndex, requestIndex } from "./search.mjs";
 import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
 import { mountFrameworks, stableId } from "./framework-packs.mjs";
 import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
+import { mountInsurerAdmin, mountInsurerReader } from "./uplift/insurer-link/routes.mjs";
 import { mountAuditEngagement } from "./uplift/audits/routes.mjs";
 import { mountCarryForward } from "./uplift/audit-carry-forward/routes.mjs";
 import { mountBulkPbc } from "./uplift/bulk-pbc/routes.mjs";
@@ -385,6 +386,7 @@ export async function createApi(mailDeps = {}) {
     res.clearCookie("sid", cookie).json({ ok: true });
   });
   app.get("/api/public", async (req, res) => res.json(await publication(db)));
+  mountInsurerReader(app, { db });
   app.get("/api/public/status", async (req, res) => {
     const [snapshots, vendors] = await Promise.all([db.list("snapshot"), db.list("vendors")]);
     const reachable = await checkApplication().then(() => true, () => false);
@@ -2167,6 +2169,7 @@ export async function createApi(mailDeps = {}) {
   mountPolicyLifecycle(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
+  mountInsurerAdmin(app, { db, adminOnly, actorOf, origin, linkOriginReady });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
   mountCarryForward(app, { db, adminOnly, actorOf, readObject: id => download(ring, id) });
   mountBulkPbc(app, { db, actorOf, adminOnly });
