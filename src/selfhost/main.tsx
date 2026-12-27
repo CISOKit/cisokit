@@ -145,7 +145,7 @@ const pageKind = vaultKind(route);
 const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
-  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports" }),
+  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises" }),
   setup: "Set up your workspace",
   ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
   public: "Public Trust Center",
@@ -156,6 +156,7 @@ const pages: Record<string, string> = {
 };
 import { lastRequestId, api, RequestError, sample } from "./api";
 import { ConnectorReviews } from "./uplift/connectors/ConnectorReviews";
+import { TabletopHub } from "./uplift/tabletop/TabletopHub";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
   Control: "controls",
@@ -175,7 +176,7 @@ import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPro
 const navGroups: [string, string[]][] = [
   ["Program", ["sample", "overview", "my-items", "board-reports", "setup"]],
   ["Compliance", ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "policies"]],
-  ["Risk", ["risks", "vendors", "actions"]],
+  ["Risk", ["risks", "vendors", "actions", "tabletop"]],
   ["Audit", ["audits", "auditor", "access"]],
   ["Inventory", ["assets", "people", "integrations"]],
   ["Trust", ["trust"]],
@@ -195,6 +196,7 @@ const subtitles: Record<string, string> = {
   overview: "Program status, automated checks and your next steps.",
   "my-items": "Open actions, failed tests, stale evidence and due reviews in one queue.",
   "board-reports": "Sealed period snapshots, movement since the last one and the decisions leadership needs to make.",
+  tabletop: "Rehearse incident decisions against the clock, then assign and track what the team learned.",
   setup: "Connect sign-in, storage and keys, then add the starter program.",
   controls: "Owners, test procedures and the latest result for each control.",
   "control-crosswalk": "Map each control to the requirements it satisfies.",
@@ -1723,6 +1725,7 @@ export function App() {
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}
                 {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}
                 {route === "board-reports" && staff && !sample && <BoardReports />}
+                {route === "tabletop" && staff && !sample && <TabletopHub />}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}

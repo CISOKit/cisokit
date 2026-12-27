@@ -104,6 +104,8 @@ export const routes = [
   "my-items",
   // Sealed board snapshots and their reports. Client route only; the API stores its own record kinds.
   "board-reports",
+  // Guided tabletop exercises and their after-action reports. Client route only; the API stores its own record kinds.
+  "tabletop",
   "setup",
   ...Object.keys(sections),
   "system",
