@@ -31,6 +31,7 @@ import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
 import { mountFrameworks, stableId } from "./framework-packs.mjs";
 import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
 import { mountAuditEngagement } from "./uplift/audits/routes.mjs";
+import { mountBulkPbc } from "./uplift/bulk-pbc/routes.mjs";
 import { mountVendorExposure, VENDOR_KEYS, RISK_LINK_KEYS } from "./uplift/vendors/routes.mjs";
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
@@ -2165,6 +2166,7 @@ export async function createApi(mailDeps = {}) {
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
+  mountBulkPbc(app, { db, actorOf, adminOnly });
   mountEvidencePreview(app, { db, readObject: id => download(ring, id) });
   mountVendorExposure(app, { db, actorOf });
   app.use(async (err, req, res, next) => {

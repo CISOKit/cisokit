@@ -36,6 +36,7 @@ import {
 import { ControlChip } from "./pages/Evidence";
 import { Controls, ControlPlaybookHost, RECORDS_CHANGED_EVENT, playbookRoutes } from "./pages/Controls";
 import { Audits } from "./pages/Audits";
+import { BulkPbc } from "./uplift/bulk-pbc/BulkPbc";
 import { frictionFor } from "./friction";
 import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
 import { csvDocument } from "@/lib/csv-cell";
@@ -1868,6 +1869,8 @@ export function App() {
                 {switcher}
                 {route === "auditor" && (
                   <Surface as="section" aria-label="Auditor Portal records" className="grid gap-3" data-auditor-portal="" data-list-first="auditor">
+                    {admin && !sample && engagement && !engagement.closed &&
+                      <BulkPbc key={engagement.id} audit={engagement} refresh={async () => setRows(await api<Row[]>("data/auditor"))} />}
                     {admin && !engagement ? <EmptyState icon={ClipboardCheck}
                       message="Create an audit and assign its auditor before requesting evidence."
                       action="Open Audit Manager" onAction={() => location.assign("/audits")}/> :
