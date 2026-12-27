@@ -11,7 +11,7 @@ import { buildAuditPack, readZip, safeName, writeZip } from "./audit-pack.mjs";
 import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
-import { trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
+import { confirmedReviews, publication, publicStatus, publishable, trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
 import { validDate, validPeriod, versionsFor, populationReader, mappingReceipt, validPriorAudit, yearOverYear } from "./audit-period.mjs";
 import { scimConfigured } from "./sso-presets.mjs";
 import { replayChecks } from "./sample-replay.mjs";
@@ -68,7 +68,7 @@ import { collectorContext } from "./runtime.mjs";
 import { mailStatus, mailbox, isMailConfigured, notification, sendMail } from "./mailer.mjs";
 import { encode, verify } from "./operator.mjs";
 import { plan } from "./sampling.mjs";
-import { snapshotResults, summarizeChecks, coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
+import { coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
 import { checks as collectorChecks } from "./collectors.mjs";
 import {
   requirementCatalog,
@@ -87,7 +87,7 @@ import { staff, outside, readable, can } from "./policy.mjs";
 import {
   emailPattern,
   questionnaireRound, vendorStatus, reviewItems,
-  publicTrust, publicAreas, publishedCounts, monitoringStatus, approvalState,
+  approvalState,
   trustRequest, eligibleStatement,
   decideTrustRequest,
   visibleRows, assignedRequest, assignedAudit, auditorContext,
@@ -214,8 +214,9 @@ export async function createApi(mailDeps = {}) {
     res.set("Cache-Control", "no-store");
     next();
   });
+  const checkApplication = () => tx(c => c.query("SELECT 1"));
   app.get("/api/health", async (req, res) => {
-    await tx((c) => c.query("SELECT 1"));
+    await checkApplication();
     res.json({ ok: true });
   });
   app.use(
@@ -375,38 +376,13 @@ export async function createApi(mailDeps = {}) {
     if (prior) authLog(req, "auth.logout", 200);
     res.clearCookie("sid", cookie).json({ ok: true });
   });
-  async function published(summary = false) {
-    const rows = await db.list("trust");
-    const linked = rows.some(r => r.Audience === "Public" && r.Control);
-    const [controls, tests] = linked ? await Promise.all([db.list("controls"), db.list("control-tests")]) : [[], []];
-    const statements = publicTrust(rows, controls, tests);
-    return summary ? {areas: publicAreas(rows, controls, tests), counts: publishedCounts(rows, controls, tests), status: monitoringStatus(statements)} : statements;
-  }
-  app.get("/api/public", async (req, res) => res.json(await published()));
-  // Public status shows component health only, never check details.
+  app.get("/api/public", async (req, res) => res.json(await publication(db)));
   app.get("/api/public/status", async (req, res) => {
-    const [snapshot] = (await db.list("snapshot")).filter((s) => s.id === singleton);
-    const monitoring = await published(true);
-    const age = Date.now() - Date.parse(snapshot?.updated);
-    const recent = age >= 0 && age < 5 * 60000;
-    res.json({
-      updated: snapshot?.updated ?? null,
-      counts: monitoring.counts,
-      areas: monitoring.areas,
-      subprocessors: (await db.list("vendors")).filter(v=>v["Public subprocessor"]==="Yes").map(v=>v.title).sort(),
-      components: [
-        { name: "Application", status: "Operational" },
-        { name: "Control monitoring", status: monitoring.status },
-        {
-          name: "Evidence storage",
-          status: !recent ? "Unknown" : summarizeChecks([snapshot.checks?.["instance-sealed"] ?? {}]).status,
-        },
-        {
-          name: "Evidence monitoring",
-          status: !recent ? "Unknown" : summarizeChecks(snapshotResults(snapshot.checks, collectorChecks)).status,
-        },
-      ],
-    });
+    const [snapshots, vendors] = await Promise.all([db.list("snapshot"), db.list("vendors")]);
+    const reachable = await checkApplication().then(() => true, () => false);
+    const monitoring = await publication(db, true);
+    res.json(publicStatus(monitoring, snapshots.find(s => s.id === singleton), vendors,
+      collectorChecks, reachable, req.query.include === "statements"));
   });
   app.post(
     "/api/public/request",
@@ -1889,6 +1865,7 @@ export async function createApi(mailDeps = {}) {
       )
         return res.sendStatus(400);
     if (!data.title) return res.sendStatus(400);
+    if (kind === "trust" && data.Audience === "Public" && !publishable(data)) return res.sendStatus(400);
     if (kind==="audits" && !validPeriod(data)) return res.sendStatus(400);
     if (["risks","policies","vendors"].includes(kind) && data["Review date"] && !validDate(data["Review date"])) return res.sendStatus(400);
     if (kind==="risks" && Boolean(data["Residual likelihood"]) !== Boolean(data["Residual impact"])) return res.sendStatus(400);
@@ -2113,7 +2090,7 @@ export async function createApi(mailDeps = {}) {
   });
   app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
-  mountReviews(app, {db, actorOf, evidenceLocked, returned:async (control,requester) => {
+  mountReviews(app, {db: confirmedReviews(db), actorOf, evidenceLocked, returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
   }});

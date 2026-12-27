@@ -61,7 +61,7 @@ import "../index.css";
 import "./style.css";
 
 import { Vendors, vendorStatus } from "./pages/Vendors";
-import { TrustInbox, QuestionnaireLink } from "./pages/TrustManage";
+import { TrustInbox, QuestionnaireLink, trustAudience } from "./pages/TrustManage";
 import { SecurityQuestionnaires } from "./pages/SecurityQuestionnaires";
 import { GuestAgreement } from "@/components/trust-center/GuestAgreement";
 import { GUEST_AGREEMENT_VERSION } from "../../selfhost/guest-agreement.mjs";
@@ -697,8 +697,8 @@ export function App() {
           }
         }
         if (route === "public") {
-          const [statements,publicStatus] = await Promise.all([api<Row[]>("public"),api<Status>("public/status")]);
-          setRows(statements);
+          const publicStatus = await api<Status & { statements?: Row[] }>(sample ? "public/status" : "public/status?include=statements");
+          setRows(publicStatus.statements ?? await api<Row[]>("public"));
           setStatus(publicStatus);
         } else if (
           c.role &&
@@ -894,6 +894,8 @@ export function App() {
       const start = String(body["Period start"] || ""), end = String(body["Period end"] || "");
       if (!!start !== !!end || start > end) throw new FormValidationError("Enter both period dates in order or leave both blank.");
     }
+    if (route === "trust" && body.Audience === "Public" && !String(body.Statement ?? "").trim())
+      throw new FormValidationError("Enter a statement before making it public.");
     if (route === "risks" && sheet?.id) body.expectedRevision = sheet.revision ?? null;
     try {
       setProblem(undefined);
@@ -1071,7 +1073,7 @@ export function App() {
       case "actions": return r.Status || "Open";
       case "audits": return r.closedAt ? "Closed" : r.draw ? "Sample drawn" : (r.preview as unknown as { ready?: boolean })?.ready ? "Ready to sample" : "In preparation";
       case "access": return r.Decision || "Pending";
-      case "trust": return r.Audience || "Private";
+      case "trust": return trustAudience(r);
       case "integrations": return overdue(r["Review date"]) ? "Review overdue" : r["Review date"] ? "Current" : "Not reviewed";
       case "evidence-mapping": return "Mapped";
       case "control-crosswalk": return "Linked";
@@ -1128,7 +1130,7 @@ export function App() {
     assets: [{ label: "Location", render: plain("Location"), filter:r => r.Location || "Unassigned" }],
     people: [{ label: "Email", render: plain("Email") }, { label: "Team", render: plain("Team"), filter:r => r.Team || "Unassigned" }],
     trust: [
-      { label: "Readers", render: r => r.Audience === "Public" ? "Everyone" : r.Readers || r["Approved email"] || muted("No reader assigned") },
+      { label: "Readers", render: r => r.Audience === "Public" ? (trustAudience(r) === "Public" ? "Everyone" : "Missing public content") : r.Readers || r["Approved email"] || muted("No reader assigned") },
       { label: "Control", render: r => refLink("Control", r) },
     ],
     integrations: [{ label: "System", render: plain("System"), filter:r => r.System || "Unassigned" }],
@@ -1283,6 +1285,7 @@ export function App() {
       hrefFor={name => pageHref(route) + "?" + (archivedVault ? "archived=1&" : "") + "status=" + encodeURIComponent(name) + "#records"}/>;
   })() : null;
   const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
+    : route === "trust" ? <p>Saving with Public selected makes the title, statement and any linked control result visible to everyone. Choose Private to keep a draft.</p>
     : route === "evidence-mapping" ? <p>Add a file or written attestation in <a href="/evidence-vault">Evidence Vault</a> before sampling. Mapping a record without either seals a receipt for follow-up requests only.</p>
     : route === "audits" ? <p>Choose a control. Enter both period dates or leave both blank. Select a prior audit to compare results and reuse collection playbooks.</p>
     : route === "vendors" ? <p>Save a vendor to start a questionnaire. Review each answer and choose a decision to finish.</p>
@@ -1699,8 +1702,8 @@ export function App() {
                   <Surface as="section" aria-labelledby="workspace-ready-title" className="workspace-ready" data-workspace-ready="">
                     <h2 id="workspace-ready-title">Your workspace is ready</h2>
                     <ul className="workspace-ready-stats">
-                      <li><a href="/controls"><strong>{ownedControls?.length ?? attention.controls?.length ?? 0}</strong> controls</a></li>
-                      <li><a href="/policies?status=Draft"><strong>{policyRows?.filter(r => (r["Review state"] || "Draft") === "Draft").length ?? 0}</strong> draft policies</a></li>
+                      <li><a href="/controls"><strong>{ownedControls?.length ?? attention.controls?.length ?? "Unknown"}</strong> controls</a></li>
+                      <li><a href="/policies?status=Draft"><strong>{policyRows?.filter(r => (r["Review state"] || "Draft") === "Draft").length ?? "Unknown"}</strong> draft policies</a></li>
                       {readyFrameworks !== undefined && <li><a href="/control-crosswalk"><strong>{readyFrameworks}</strong> frameworks mapped</a></li>}
                     </ul>
 

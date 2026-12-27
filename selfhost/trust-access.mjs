@@ -3,7 +3,84 @@
  * Manual matches take precedence over automatic rules. A rule match alone
  * neither verifies a mailbox nor grants access to a document.
  */
-import { eligibleStatement } from "./workflows.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { accessRows } from "./reviews.mjs";
+import { eligibleStatement, publicTrust, publicAreas, publishedCounts } from "./workflows.mjs";
+import { snapshotResults, summarizeChecks } from "./coverage.mjs";
+
+// Scope the read-back to review writes. The collection lock commits before
+// we read through the outer repository, including any intervening edits.
+export function confirmedReviews(db) {
+  return {
+    ...db,
+    async withCollectionLock(work) {
+      let written;
+      const status = await db.withCollectionLock(store => work({
+        ...store,
+        async put(kind, data, id, ...args) {
+          const result = await store.put(kind, data, id, ...args);
+          if (kind === "access") written = { ...data, id };
+          return result;
+        },
+      }));
+      if (status !== 200) return status;
+      if (!written) return 409;
+      const rows = await db.list("access");
+      const saved = rows.find(row => row.id === written.id);
+      if (!saved || saved.revision !== written.revision ||
+          !isDeepStrictEqual(saved.reconciliation, written.reconciliation) ||
+          !isDeepStrictEqual(saved.attestation, written.attestation)) return 409;
+      if (written.attestation) {
+        const actor = written.attestation.reviewer;
+        const current = accessRows(rows, { role: "editor" }, actor).find(row => row.id === written.id);
+        if (!current?.review?.attestation) return 409;
+      }
+      return 200;
+    },
+  };
+}
+
+export function publishable(row) {
+  return row.Audience === "Public" && typeof row.title === "string" && !!row.title.trim()
+    && typeof row.Statement === "string" && !!row.Statement.trim();
+}
+
+export async function publication(db, summary = false) {
+  const rows = (await db.list("trust")).filter(publishable);
+  const linked = rows.some(row => row.Control);
+  const [controls, tests] = linked ? await Promise.all([db.list("controls"), db.list("control-tests")]) : [[], []];
+  const now = Date.now();
+  const statements = publicTrust(rows, controls, tests, now);
+  if (!summary) return statements;
+  const counts = publishedCounts(rows, controls, tests, now);
+  const states = statements.flatMap(row => row.monitoring ? [row.monitoring.state] : []);
+  const status = states.includes("Needs attention") ? "Needs attention"
+    : states.length && states.every(state => state === "Passing") ? "Passing" : "Unknown";
+  return { statements, counts, areas: publicAreas(rows, controls, tests, now), status, now };
+}
+
+export function publicStatus(monitoring, snapshot, vendors, catalog, reachable, includeStatements = false) {
+  const { statements, counts, areas, status, now } = monitoring;
+  const time = new Date(snapshot?.updated ?? NaN).getTime();
+  const updated = Number.isFinite(time) && time <= now ? new Date(time).toISOString() : null;
+  const recent = !!updated && now - time < 5 * 60000;
+  const snapshotState = !updated ? "Unavailable" : recent ? "Current" : "Expired";
+  const checks = snapshot?.checks ?? {};
+  const result = rows => recent ? summarizeChecks(rows).status : "Unknown";
+  return {
+    ...(includeStatements && { statements }),
+    updated, snapshotState, generatedAt: new Date(now).toISOString(), counts, areas,
+    subprocessors: vendors.filter(v => v["Public subprocessor"] === "Yes" && typeof v.title === "string" && v.title.trim())
+      .map(v => v.title).sort(),
+    components: [
+      // A successful read proves this request reached the API and its database only.
+      { name: "Application", status: reachable === true ? "Reachable" : "Unknown", source: "Local API database probe" },
+      { name: "Control monitoring", status, source: "Latest tests for publicly linked controls" },
+      { name: "Evidence storage", status: result([checks["instance-sealed"]]), source: "Snapshot object encryption and retrieval check" },
+      { name: "Evidence monitoring", status: result(snapshotResults(checks, catalog)), source: "Snapshot of all configured checks" },
+    ],
+  };
+}
 
 // An approval never exposes an invite to an anonymous requester. The operator
 // hands the scoped link to the verified mailbox through a separate channel.
