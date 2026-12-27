@@ -23,6 +23,7 @@ import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorS
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
 import { MyItems } from "./pages/MyItems";
+import { BoardReports } from "./uplift/reports/BoardReports";
 import { actionSort, linkedTo } from "@/lib/remediation";
 import { EmptyState, RecordTable, RowButton, type RecordColumn } from "@/components/ui/empty-state";
 import { FormValidationError, RecordSheet } from "@/components/ui/sheet";
@@ -137,7 +138,7 @@ const pageKind = vaultKind(route);
 const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
-  ...(sample ? {} : { "my-items": "My open items" }),
+  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports" }),
   setup: "Set up your workspace",
   ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
   public: "Public Trust Center",
@@ -164,7 +165,7 @@ import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPro
 
 // Sidebar groups. Keys are routes; a group renders only when one of its routes is visible.
 const navGroups: [string, string[]][] = [
-  ["Program", ["sample", "overview", "my-items", "setup"]],
+  ["Program", ["sample", "overview", "my-items", "board-reports", "setup"]],
   ["Compliance", ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "policies"]],
   ["Risk", ["risks", "vendors", "actions"]],
   ["Audit", ["audits", "auditor", "access"]],
@@ -185,6 +186,7 @@ const subtitles: Record<string, string> = {
   sample: "A read-only workspace with synthetic records and replayed checks.",
   overview: "Program status, automated checks and your next steps.",
   "my-items": "Open actions, failed tests, stale evidence and due reviews in one queue.",
+  "board-reports": "Sealed period snapshots, movement since the last one and the decisions leadership needs to make.",
   setup: "Connect sign-in, storage and keys, then add the starter program.",
   controls: "Owners, test procedures and the latest result for each control.",
   "control-crosswalk": "Map each control to the requirements it satisfies.",
@@ -1707,6 +1709,7 @@ export function App() {
                 )}
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}
                 {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}
+                {route === "board-reports" && staff && !sample && <BoardReports />}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}

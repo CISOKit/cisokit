@@ -103,6 +103,7 @@ import { attachment, receiveEvidence, vaultPost, vaultMetadata, sendEvidence } f
 import { reviewFields } from "./uplift/evidence-storage/review.mjs";
 import { mountEvidencePreview } from "./uplift/evidence-preview/routes.mjs";
 import { inventoryFields } from "./uplift/evidence-preview/inventory.mjs";
+import { mountBoardReports } from "./uplift/reports/routes.mjs";
 
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
@@ -2155,6 +2156,7 @@ export async function createApi(mailDeps = {}) {
   mountExecutiveOverview(app, { db });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });
   mountEvidencePreview(app, { db, readObject: id => download(ring, id) });
+  mountBoardReports(app, { db, actorOf });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {
