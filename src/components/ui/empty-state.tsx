@@ -1,3 +1,5 @@
+import { Density } from "./Density";
+import { ActionDialog } from "./ActionDialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Inbox, Search, type LucideIcon } from "lucide-react";
 import { StatusChip, toneFor } from "@/selfhost/components/StatusChip";
@@ -90,7 +92,9 @@ export function RecordTable<T extends Row>({
   const [views, setViews] = useState(() => savedViews ? loadViews(route) : []);
   const [state, setState] = useState(() => resolveView(typeof location === "undefined" ? "" : location.search, views));
   const [checked, setChecked] = useState<string[]>([]);
-  const [storageError, setStorageError] = useState(false);
+  const [viewDialog, setViewDialog] = useState<"save" | "delete">();
+  const [compact, setCompact] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const restore = () => {
       const saved = savedViews ? loadViews(route) : [];
@@ -113,11 +117,9 @@ export function RecordTable<T extends Row>({
   function changeView(name: string, remove = false) {
     if (!name) return;
     const saved = saveView(route, name, remove ? null : state);
-    setStorageError(!saved);
-    if (saved) {
-      setViews(saved);
-      update({ view: remove ? "" : name });
-    }
+    if (!saved) throw new Error("Storage unavailable");
+    setViews(saved);
+    update({ view: remove ? "" : name });
   }
   const { q: query, status: selected, filters: picked, ids, dir } = state;
   const [expanded, setExpanded] = useState<string[]>(() => [
@@ -195,7 +197,8 @@ export function RecordTable<T extends Row>({
       </button>
     </div>}
     <div className="flex flex-wrap items-center gap-2">
-      <input type="search" aria-label={"Search " + label} placeholder={"Search " + label.toLowerCase() + " records"}
+      <Density compact={compact} change={setCompact}/>
+      <input ref={search} type="search" aria-label={"Search " + label} placeholder={"Search " + label.toLowerCase() + " records"}
         className="min-w-0 flex-1 basis-56 rounded-lg border border-input bg-card !px-3 !py-2 text-sm sm:!max-w-sm" value={query} onChange={e => update({ q: e.target.value })}/>
       {(selected || (statusFilter && options.length >= statusFilterMin)) && <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
         {["", ...options].map(option => {
@@ -224,9 +227,20 @@ export function RecordTable<T extends Row>({
           <option value="">{state.view ? "All records" : "Saved views"}</option>
           {views.map(view => <option key={view.name} value={view.name}>{view.name}</option>)}
         </select>
-        <RowButton onClick={() => changeView(window.prompt("View name", state.view)?.trim() || "")}>Save view</RowButton>
-        {state.view && <RowButton onClick={() => changeView(state.view, true)}>Delete view</RowButton>}
-        {storageError && <span role="alert">Could not save changes in this browser.</span>}
+        <RowButton onClick={() => setViewDialog("save")}>Save view</RowButton>
+        {state.view && <RowButton onClick={() => setViewDialog("delete")}>Delete view</RowButton>}
+        {viewDialog && <ActionDialog title={viewDialog === "save" ? "Save table view" : "Delete saved view"}
+          description={viewDialog === "save" ? "Keep these filters and sort order in this browser. Reuse the current name to update the view."
+            : <>Remove <strong>{state.view}</strong> from this browser? Your records will stay in place.</>}
+          field={viewDialog === "save" ? { label: "View name", initial: state.view, limit: 80,
+            validate: name => name !== state.view && views.some(v => v.name.toLowerCase() === name.toLowerCase())
+              ? "This name is already in use. Choose another name." : undefined } : undefined}
+          submit={viewDialog === "save" ? "Save view" : "Delete view"} onClose={() => setViewDialog(undefined)}
+          failure="Could not save changes in this browser. Check browser storage and try again."
+          onApply={name => {
+            changeView(name || state.view, viewDialog === "delete");
+            if (viewDialog === "delete") requestAnimationFrame(() => search.current?.focus());
+          }}/>}
       </>}
       {exportName && (["csv", "json"] as const).map(format =>
         <RowButton key={format} disabled={!shown.length} onClick={() => table.current && exportTable(table.current, exportName, format)}>
@@ -237,7 +251,7 @@ export function RecordTable<T extends Row>({
     {!shown.length ?
       <EmptyState icon={Search} message="No records match your search or filter." action="Clear filters" onAction={() => update(readTableState())}/> :
       <div className="relative overflow-x-auto rounded-xl border border-border bg-card shadow-sm" role="region" aria-label={label} tabIndex={0}>
-        <table data-slot="table" ref={table} aria-label={label} className="record-table w-full border-separate border-spacing-0 text-left text-sm">
+        <table data-slot="table" ref={table} aria-label={label} className={"record-table w-full border-separate border-spacing-0 text-left text-sm" + (compact ? " [&_tbody_td]:!py-1 [&_tbody_td]:!px-2" : "")}>
           <thead className="bg-surface text-xs uppercase tracking-wide text-muted-foreground"><tr className="[&>th]:whitespace-nowrap [&>th]:border-b [&>th]:border-border [&>th]:px-4 [&>th]:py-2.5 [&>th]:font-semibold">
             {selectable && <th scope="col"><input type="checkbox" aria-label="Select all visible records"
               ref={input => { if (input) input.indeterminate = selection.length > 0 && selection.length < visibleIds.length; }}
@@ -271,14 +285,15 @@ export function RecordTable<T extends Row>({
                 {owner && <td className="whitespace-nowrap">{text(row.Owner) || text(row.owner) || <span className="text-muted-foreground">Unassigned</span>}</td>}
                 {dueLabel !== null && <td className="whitespace-nowrap tabular-nums">{formatDay(dueOf(row) as string, "Not set")}</td>}
                 <td className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDay(updatedOf(row), "Not set")}</td>
-                {actions && <td data-skip="" className="min-w-48 text-right"><div className="flex flex-wrap justify-end gap-2">{actions(row)}</div></td>}
+                {actions && <td data-skip="" className="min-w-48 text-right"><div role="group" aria-label={"Actions for " + (text(row.title) || id)} className="flex flex-wrap justify-end gap-2">{actions(row)}</div></td>}
               </tr>
               {open && <tr><td colSpan={span} className="bg-surface/50 !px-6 !py-4"><div className="record-detail grid gap-2">{detail?.(row)}</div></td></tr>}
             </tbody>;
           })}
         </table>
       </div>}
-    {selectable && selection.length > 0 && <BulkBar ids={selection} actions={bulkActions} onClear={() => setChecked([])}/>}
+    {selectable && selection.length > 0 && <BulkBar ids={selection} names={shown.filter(row => checkedSet.has(idOf(row))).map(row => text(row.title) || text(row.Email) || idOf(row))}
+      actions={bulkActions} onClear={() => { setChecked([]); requestAnimationFrame(() => search.current?.focus()); }}/>}
     {shown.length > 0 && <p className="!m-0 text-xs text-muted-foreground">Showing {shown.length} of {rows.length} {rows.length === 1 ? "record" : "records"}</p>}
   </div>;
 }

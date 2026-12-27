@@ -9,7 +9,9 @@ import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
 import { InstancePosture } from "./components/InstancePosture";
-import { Chart } from "./components/Chart";
+import { StatusBreakdown } from "./uplift/interactions/SimpleDashboardCharts";
+import { Checks, Invitations, SampleTimeline } from "./uplift/interactions/Operations";
+import { DataTable } from "@/components/ui/DataTable";
 import { TrustPublic, type Status } from "./pages/TrustPublic";
 import { EvidenceVault } from "./pages/Evidence";
 import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
@@ -154,28 +156,6 @@ const fields = Object.prototype.hasOwnProperty.call(sections, route)
   : [];
 const day = (value?: string | null) => (value ? formatDay(value) : "Not yet");
 type Summary = {rows:CoverageRow[];totals:Record<string,number>;freshness:Record<string,number>};
-function Checks({ checks }: { checks: Check[] }) {
-  return (
-    <div className="overflow-x-auto" role="region" aria-label="Check results" tabIndex={0}><table>
-      <thead>
-        <tr>
-          <th>Check</th>
-          <th>Result</th>
-          <th>Detail</th>
-        </tr>
-      </thead>
-      <tbody>
-        {checks.map((c) => (
-          <tr key={c.id}>
-            <th>{c.collector === "directory" ? "Directory" : c.collector === "instance" ? "Instance" : c.collector === "aws" ? "AWS account" : c.collector === "idp" ? "Identity provider checks" : c.collector === "github" ? "Code hosting" : "Program"}: {c.label}</th>
-            <td>{c.result}</td>
-            <td>{c.detail}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table></div>
-  );
-}
 import { openActions, risksToReview } from "@/components/overview/KpiStrip";
 import { EmailBatch, EmailEnabled, EmailPanel, ResetPassword } from "./components/Email";
 import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
@@ -485,13 +465,7 @@ export function App() {
       {route === "audits" ? "Open requests in Auditor Portal" : "Open engagement in Audit Manager"}
     </a>}
     {config?.role !== "auditor" && !!engagement.samples.length && <details><summary>Recorded samples ({engagement.samples.length})</summary>
-      {engagement.samples.map(s => <article key={s.id} className="break-all border-t py-2">
-        <p>{s.mode} | {s.size} of {s.population} | Seed <code>{s.seed}</code><br/>SHA-256 <code tabIndex={0} title="Fingerprint of the records available when the sample was drawn">{s.populationSha256}</code></p>
-        {s.drawnRows && <details><summary>Drawn tickets</summary><div className="max-h-80 overflow-auto" role="region" aria-label="Drawn tickets" tabIndex={0}><table>
-          <thead><tr>{s.headers?.map(h => <th key={h}>{h}</th>)}</tr></thead>
-          <tbody>{s.drawnRows.map((row,i) => <tr key={i}>{row.map((cell,j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
-        </table></div></details>}
-      </article>)}
+      <SampleTimeline samples={engagement.samples}/>
     </details>}
   </Surface>;
   const [edit, setEdit] = useState<Row>({});
@@ -1240,24 +1214,19 @@ export function App() {
     await api("bulk/" + route, { ids, set });
     location.reload();
   };
-  const bulkPrompt = (field: string, question: string, check: (v: string) => boolean = v => !!v) => async (ids: string[]) => {
-    const value = window.prompt(question)?.trim();
-    if (value === undefined || value === "") return;
-    if (!check(value)) throw new Error("Invalid value");
-    await bulkSet({ [field]: value })(ids);
-  };
+  const bulkInput = (field: string): BulkAction["run"] => (ids, _clear, value) => bulkSet({ [field]: value })(ids);
   const bulkByRoute: Record<string, BulkAction[]> = {
     controls: [
-      { label: "Assign owner", run: bulkPrompt("Owner", "Owner for the selected controls") },
-      { label: "Set test cadence", run: bulkPrompt("Cadence days", "Test every how many days? Enter 1 to 9999.", v => /^[1-9]\d{0,3}$/.test(v)) },
+      { label: "Assign owner", edit: "Owner", run: bulkInput("Owner") },
+      { label: "Set test cadence", edit: "Cadence days", run: bulkInput("Cadence days") },
     ],
     actions: [
-      { label: "Mark done", run: bulkSet({ Status: "Done" }) },
-      { label: "Assign owner", run: bulkPrompt("Owner", "Owner for the selected actions") },
+      { label: "Mark done", edit: "Done", run: bulkSet({ Status: "Done" }) },
+      { label: "Assign owner", edit: "Owner", run: bulkInput("Owner") },
     ],
     access: [
-      { label: "Approve access", run: bulkSet({ Decision: "Approved" }) },
-      { label: "Reject access", run: bulkSet({ Decision: "Rejected" }) },
+      { label: "Approve access", edit: "Approved", run: bulkSet({ Decision: "Approved" }) },
+      { label: "Reject access", edit: "Rejected", run: bulkSet({ Decision: "Rejected" }) },
     ],
   };
   const bulk = !sample && writable && bulkRoutes.includes(route) ? bulkByRoute[route] ?? [] : [];
@@ -1316,7 +1285,7 @@ export function App() {
       const label = route === "evidence-vault" ? row.freshness || "Missing" : statusFor(row);
       counts[label] = (counts[label] || 0) + 1;
     }
-    return <Chart title={pages[route] + " by " + chartField.toLowerCase()} counts={counts} tooltip
+    return <StatusBreakdown title={pages[route] + " by " + chartField.toLowerCase()} counts={counts}
       hrefFor={name => pageHref(route) + "?" + (archivedVault ? "archived=1&" : "") + "status=" + encodeURIComponent(name) + "#records"}/>;
   })() : null;
   const sheetNote = route === "risks" ? <p>Mitigate opens a remediation action. To accept a risk, enter an owner, rationale in Treatment and a review date. Saving changes resets approval.</p>
@@ -1631,11 +1600,10 @@ export function App() {
                           </p>
                           <p>Default role is {config.defaultRole}. Change group assignments in server configuration.</p>
                           {config.mapping ? (
-                            <div className="overflow-x-auto" role="region" aria-label="Group mapping" tabIndex={0}><table>
-                              <thead><tr><th>Provider group</th><th>Workspace role</th></tr></thead>
-                              <tbody>{Object.entries(config.mapping).map(([group,role]) =>
-                                <tr key={group}><td>{group}</td><td>{role}</td></tr>)}</tbody>
-                            </table></div>
+                            <DataTable label="Group mapping" rows={Object.entries(config.mapping)} rowKey={r => r[0]} columns={[
+                              { label: "Provider group", sortValue: r => r[0], render: r => r[0] },
+                              { label: "Workspace role", facet: true, sortValue: r => r[1], render: r => r[1] },
+                            ]}/>
                           ) : <p>Group mapping could not be read. The default role applies.</p>}
                           {identityCheck && <ul>
                             {config.protocol === "oidc" ? <>
@@ -1948,18 +1916,9 @@ export function App() {
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
                   <Surface as="section" aria-label="Issued invitations">
                     <h2>Issued invitations</h2>
-                    <ul className="divide-y divide-border">
-                      {invites.filter(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)).map(i => (
-                        <li key={i.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                          <span className="font-medium">{i.email}</span>
-                          {i.audit && <span className="text-muted-foreground">{rows.find(row => row.id === i.audit)?.title || "Earlier audit"}</span>}
-                          {i.revoked ? <StatusChip label="Revoked"/> : Date.parse(i.expires) <= Date.now() ? <StatusChip label="Expired"/> : <>
-                            <span className="text-muted-foreground">Expires {formatDay(i.expires)}</span>
-                            <span className="ml-auto"><RowButton onClick={() => action("invite/" + i.id + "/revoke", {}, "Access revoked.", true)}>Revoke access</RowButton></span>
-                          </>}
-                        </li>
-                      ))}
-                    </ul>
+                    <Invitations rows={invites.filter(i => i.role === "auditor" && (!engagement || i.audit === engagement.id))}
+                      audit={id => rows.find(row => row.id === id)?.title || "Earlier audit"}
+                      revoke={async id => { await api("invite/" + id + "/revoke", {}); location.reload(); }}/>
                   </Surface>
                 )}
                 {statusChart}
