@@ -56,15 +56,17 @@
 /* Drawers lock scrolling with html { overflow: hidden }. A body with overflow-x: hidden then becomes
    its own scroll container and the sticky sidebar and top bar scroll away behind the drawer.
    clip trims horizontal overflow the same way without creating a scroll container. */
-html body {
+html[data-theme] body {
   overflow-x: clip;
 }
 
-/* Sidebar: grouped, compact, fits 1280x800 without scrolling. */
+/* Grouped navigation scrolls independently on short screens. */
 .review .sidebar {
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   padding: 0.75rem 0.625rem;
@@ -90,7 +92,7 @@ html body {
   font-size: 1.125rem;
   font-weight: 700;
   line-height: 1.4;
-  color: rgb(var(--ink-primary));
+  color: rgb(var(--primary-text));
 }
 .review .brand small {
   font-size: 0.75rem;
@@ -103,7 +105,7 @@ html body {
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 0;
+  min-height: min-content;
 }
 .review .nav-group {
   display: flex;
@@ -191,6 +193,28 @@ html body {
   border-color: rgb(var(--border-strong));
 }
 
+:is(.review, .guest-layout, .auditor-layout) .appearance {
+  width: min(100%, 15rem);
+  color: rgb(var(--foreground));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+:is(.review, .guest-layout, .auditor-layout) .appearance select {
+  background: rgb(var(--card));
+  color: rgb(var(--card-foreground));
+  border: 1px solid rgb(var(--input));
+  border-radius: 0.5rem;
+  min-width: 0;
+  padding: 0.375rem;
+}
+.review .record-table tbody > tr:first-child {
+  scroll-margin-top: calc(var(--shell-topbar) + 1rem);
+}
 /* Account menu */
 .review .account-menu {
   position: relative;
@@ -284,7 +308,7 @@ html body {
   font-size: 1.75rem;
   font-weight: 650;
   line-height: 1.25;
-  color: rgb(var(--ink-primary));
+  color: rgb(var(--primary-text));
 }
 .review .page-subtitle {
   margin: 0.25rem 0 0;
@@ -302,6 +326,12 @@ html body {
 .review main h3 {
   font-size: 1.125rem;
   font-weight: 600;
+}
+.review .page-header {
+  flex-wrap: wrap;
+}
+.review .page-actions {
+  max-width: 100%;
 }
 .review .tabs {
   display: flex;
@@ -326,25 +356,21 @@ html body {
 }
 
 /* Forms and records inside the page */
-.review main small,
-.review main label,
-.review main form {
+.review main :is(small, label, form):not([class]) {
   display: grid;
   gap: 0.5rem;
 }
-.review main article:not(.record-title) {
+.review main article:not([class]) {
   margin-top: 1rem;
 }
-.review main form,
-.review main article {
+.review main form:not([class]),
+.review main article:not([class]) {
   gap: 1rem;
 }
-.review main label:has([type="checkbox"]) {
+.review main label:not([class]):has([type="checkbox"]) {
   display: flex;
 }
-.review input:not([type="checkbox"]),
-.review textarea,
-.review select {
+.review :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="hidden"]), textarea, select):not([class]) {
   border: 1px solid rgb(var(--input));
   border-radius: 0.5rem;
   padding: 0.6rem 0.9rem;
@@ -352,8 +378,7 @@ html body {
   color: rgb(var(--card-foreground));
   max-width: 100%;
 }
-.review main button:not(td button),
-.review dialog button {
+.review :is(main, dialog) button:where(:not([class]), [data-create], .btn-secondary, .cz-secondary) {
   width: fit-content;
   max-width: 100%;
   padding: 0.55rem 0.9rem;
@@ -363,21 +388,20 @@ html body {
   color: rgb(var(--primary-foreground));
   font-weight: 600;
 }
-.review main button:not(td button):hover,
-.review dialog button:hover {
+.review :is(main, dialog) button:where(:not([class]), [data-create], .btn-secondary, .cz-secondary):enabled:hover {
   background: rgb(var(--primary) / 0.9);
 }
 .review button:disabled {
   opacity: 0.6;
 }
-.review main article:not(.record-title),
-.review table:not(:has(button)):not(.record-table) td,
-.review table:not(:has(button)):not(.record-table) th {
+.review main article:not([class]),
+.review main table:not([class], [data-slot]) td,
+.review main table:not([class], [data-slot]) th {
   padding: 0.6rem;
   border-bottom: 1px solid rgb(var(--border));
   overflow-wrap: anywhere;
 }
-.review main p {
+.review main p:not([class]) {
   margin: 0.5rem 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -544,7 +568,7 @@ html body {
 }
 .review .skeleton-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: 1rem;
 }
 .review .skeleton-block {
@@ -637,7 +661,7 @@ html body {
 }
 .review .sample-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 1rem;
 }
 .review main .sample-grid a {
@@ -879,7 +903,7 @@ html body {
   font-weight: 650;
   line-height: 1.05;
   letter-spacing: -0.02em;
-  color: rgb(var(--ink-primary));
+  color: rgb(var(--primary-text));
 }
 .review .kpi-unit {
   font-size: 0.875rem;
@@ -1369,7 +1393,7 @@ html body {
   height: 2rem;
   border-radius: 0.5rem;
   background: rgb(var(--surface));
-  color: rgb(var(--ink-primary));
+  color: rgb(var(--primary-text));
 }
 .review .cz-text {
   display: grid;
@@ -1520,7 +1544,7 @@ html body {
   gap: 0.375rem;
 }
 .guest-bar .guest-brand {
-  color: rgb(var(--ink-primary));
+  color: rgb(var(--primary-text));
   font-weight: 700;
   text-decoration: none;
 }
@@ -1555,13 +1579,13 @@ html body {
 .guest-main .skeleton-block.tall {
   height: 14rem;
 }
-.auditor-layout main button {
+.auditor-layout main button:not([class]) {
   border: 1px solid rgb(var(--border-strong));
   border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
   max-width: 100%;
 }
-.auditor-layout main button:is(:hover, [aria-current="true"], [aria-pressed="true"]) {
+.auditor-layout main button:not([class]):is(:hover, [aria-current="true"], [aria-pressed="true"]) {
   border-color: rgb(var(--primary));
   box-shadow: inset 0 0 0 1px rgb(var(--primary));
 }
@@ -1647,6 +1671,27 @@ html body {
 .review #security-questionnaires {
   scroll-margin-top: calc(var(--shell-topbar) + 1rem);
 }
+@media (max-width: 48rem) {
+  .review .record-detail {
+    max-width: calc(100vw - 6rem);
+    overflow-wrap: anywhere;
+    position: sticky;
+    left: 1rem;
+  }
+  .review main .record-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+  .review .account-panel {
+    max-width: calc(100vw - 2rem);
+    overflow-wrap: anywhere;
+  }
+  .review .page-actions > * {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 720px) {
   .review {
     display: block;
@@ -1664,7 +1709,10 @@ html body {
     min-width: 44px;
   }
   .review .sidebar {
-    position: static;
+    position: relative;
+    overflow: visible;
+    z-index: 10;
+    border-right: 0;
     height: auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1672,6 +1720,11 @@ html body {
     border-bottom: 1px solid rgb(var(--border));
   }
   .review .workspace-menu {
+    border: 1px solid rgb(var(--border-strong));
+    background: rgb(var(--card));
+    color: rgb(var(--foreground));
+    border-radius: 0.5rem;
+    padding-inline: 0.875rem;
     display: block;
     min-height: 44px;
   }
@@ -1679,7 +1732,16 @@ html body {
     display: none;
   }
   .review .sidebar nav {
-    grid-column: 1 / -1;
+    position: absolute;
+    inset: 100% 0 auto;
+    min-height: 0;
+    max-height: calc(100vh - 6rem);
+    max-height: calc(100dvh - 6rem);
+    background: rgb(var(--surface));
+    border-bottom: 1px solid rgb(var(--border-strong));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.5rem 0.75rem 1rem;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
     gap: 0.25rem 1rem;
@@ -1701,6 +1763,10 @@ html body {
   .review .search-trigger-label {
     display: none;
   }
+  .review .record-table button[aria-expanded] {
+    min-height: 44px;
+    min-width: 44px;
+  }
   .review .page-header {
     flex-direction: column;
   }
@@ -1709,6 +1775,7 @@ html body {
   .review {
     display: block;
   }
+  :is(.review, .guest-layout, .auditor-layout) .appearance,
   .review .sidebar,
   .review .topbar,
   .review button,
@@ -1733,7 +1800,7 @@ html body {
   .exec-print header {
     padding-bottom: 0.75rem;
     margin-bottom: 1rem;
-    border-bottom: 2px solid rgb(var(--ink-primary));
+    border-bottom: 2px solid rgb(var(--primary-text));
   }
   .exec-print .exec-print-brand {
     margin: 0;
@@ -1741,13 +1808,13 @@ html body {
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: rgb(var(--ink-primary));
+    color: rgb(var(--primary-text));
   }
   .exec-print h1 {
     margin: 0.25rem 0 0;
     font-size: 18pt;
     line-height: 1.25;
-    color: rgb(var(--ink-primary));
+    color: rgb(var(--primary-text));
   }
   .exec-print .exec-print-sub {
     margin: 0.25rem 0 0;
@@ -1761,7 +1828,7 @@ html body {
   .exec-print h2 {
     margin: 0 0 0.375rem;
     font-size: 12pt;
-    color: rgb(var(--ink-primary));
+    color: rgb(var(--primary-text));
   }
   .exec-print ul {
     margin: 0;
@@ -1997,4 +2064,13 @@ html body {
 }
 .auditor-layout button.portal-segment:focus-visible {
   outline-offset: -3px;
+}
+
+/* Shared utility classes and native controls follow the same resolved palette. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink-primary: var(--primary-text);
 }

@@ -1401,18 +1401,13 @@
      Marketing + app surfaces always render on the light editorial ground
      (marketing.css redeclares tokens on body[data-surface]), so this rule
      must NOT apply there or inputs render as black rectangles on paper. */
-  .dark body:not([data-surface="marketing"]):not([data-surface="app"]) input,
-  .dark body:not([data-surface="marketing"]):not([data-surface="app"]) textarea,
-  .dark body:not([data-surface="marketing"]):not([data-surface="app"]) select {
+  .dark body:not([data-surface="marketing"], [data-surface="app"]) :where(input, textarea, select):not([class]) {
     background-color: rgb(var(--card));
   }
 
-  .light input,
-  .light textarea,
-  .light select,
-  .light [cmdk-input] {
-    background-color: rgb(var(--card)) !important;
-    color: rgb(var(--foreground)) !important;
+  .light :where(input, textarea, select):not([class]) {
+    background-color: rgb(var(--card));
+    color: rgb(var(--foreground));
   }
 
   /* Homepage search: the outer box carries the focus ring; the inner input stays flat. */
@@ -1447,7 +1442,7 @@
        making that table a second scroll region fails axe
        scrollable-region-focusable. :where() keeps element specificity so
        utilities such as .sr-only still win. */
-    table:where(:not([data-slot="table"])) {
+    table:where(:not([data-slot="table"], .overflow-x-auto > table, .overflow-auto > table)) {
       display: block;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
@@ -1549,7 +1544,7 @@
   }
   html,
   body {
-    background: currentColor !important;
+    background: rgb(var(--background)) !important;
   }
 
   /* Export lock belt:trial accounts cannot print-to-PDF. When the app marks
