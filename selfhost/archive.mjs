@@ -111,10 +111,15 @@ export function unpack(passphrase, bundle) {
   return { ...payload, manifestVerified: verifyAttachments(payload) };
 }
 export async function exportRecords(db, get, passphrase) {
+  const { records, files } = await collectArchive(db, get);
+  return pack(passphrase, records, files);
+}
+
+export async function collectArchive(db, get, collections = kinds) {
   const records = {},
-    files = {};
+    files = Object.create(null);
   let size = 0;
-  for (const kind of kinds) {
+  for (const kind of collections) {
     const rows = await db.list(kind);
     size += Buffer.byteLength(JSON.stringify(rows));
     if (size > 32 * 1024 * 1024) throw Error("Archive limit");
@@ -130,7 +135,7 @@ export async function exportRecords(db, get, passphrase) {
     }
   }
   verifyAttachments({records,files});
-  return pack(passphrase, records, files);
+  return { records, files };
 }
 
 export const exportDisclaimer = COMPLIANCE_DISCLAIMER;
