@@ -66,7 +66,7 @@ An importer that claims CSK1 support:
 1. Verifies the checksum the operator recorded at download (SHA-256 of the file bytes, shown on `/hosting`) before
    asking for the passphrase. The checksum detects transfer errors. It is not a signature.
 2. Rejects the file unless part 1 is `CSK1`, the salt is 24 characters, and the box authenticates.
-3. Accepts only a destination with no records other than `snapshot` (as `restore.mjs` line 21 does), so an import
+3. Accepts only a destination with no records other than `snapshot` (as `applyRestore` in `restore.mjs` does), so an import
    never merges into live data.
 4. Checks every `files` key against `^[0-9a-f-]{36}$` and seals each file under the destination data key before
    writing it.

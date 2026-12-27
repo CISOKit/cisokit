@@ -34,7 +34,7 @@ function Review({ preview }: { preview: Preview }) {
             <th scope="row">{line}</th>
             <td className={errors.length ? "min-w-48 text-destructive" : ""}>{errors.join(" ") || "Ready"}</td>
             {[data.title, data["Evidence request"], data["Due date"], data.assignee, controlTitle, data.Sample, data.Method]
-              .map((value, i) => <td key={i} className="min-w-32 max-w-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{value || "—"}</td>)}
+              .map((value, i) => <td key={i} className="min-w-32 max-w-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{value || "Not set"}</td>)}
           </tr>)}</tbody>
       </table>
     </div>

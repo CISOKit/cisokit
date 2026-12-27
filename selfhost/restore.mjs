@@ -5,34 +5,50 @@ import { prepareRestore } from "./uplift/importer/prepare.mjs";
 import { seal, log, index } from "./crypto.mjs";
 import { pathToFileURL } from "node:url";
 
-async function input() {
+async function input(stdin) {
   const chunks = [];
   let size = 0;
-  for await (const chunk of process.stdin) {
+  for await (const chunk of stdin) {
     size += chunk.length;
     if (size > envelopeLimit + 8192) throw Error("Archive limit");
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
-async function restore() {
-  if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== "--validate-only"))
+async function restore(args, env, stdin, write) {
+  if (args.length > 1 || (args[0] && args[0] !== "--validate-only"))
     throw Error("Invalid arguments");
   if (
-    process.env.DATABASE_URL ||
-    process.env.EVIDENCE_BUCKET ||
-    process.env.KMS_KEY_ID ||
-    (process.env.PUBLIC_ORIGIN && !/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.PUBLIC_ORIGIN))
+    env.DATABASE_URL ||
+    env.EVIDENCE_BUCKET ||
+    env.KMS_KEY_ID ||
+    (env.PUBLIC_ORIGIN && !/^http:\/\/127\.0\.0\.1:\d+$/.test(env.PUBLIC_ORIGIN))
   )
     throw Error("Local only");
-  const { passphrase, bundle } = await input();
+  const { passphrase, bundle } = await input(stdin);
   const plan = prepareRestore(passphrase, bundle);
   const {report} = plan;
-  console.log(JSON.stringify(report));
+  write(JSON.stringify(report));
   if (!report.ready) throw Error("Restore validation failed");
-  if (report.manifestVerified) console.log("Attachment manifest verified");
-  if (process.argv.includes("--validate-only")) return false;
+  if (report.manifestVerified) write("Attachment manifest verified");
+  if (args.includes("--validate-only")) return false;
   await applyRestore(plan, await import("./db.mjs"), await import("./storage.mjs"));
+}
+
+const reported = ["Unsupported archive version","Archive limit","Destination has records","Destination object conflict",
+  "Object verification failed","Restore validation failed"];
+/** Command entry point with injected streams so local validation is testable in process. Returns the exit status. */
+export async function main({args = process.argv.slice(2), env = process.env, stdin = process.stdin,
+  write = line => console.log(line), warn = line => console.error(line)} = {}) {
+  try {
+    const result = await restore(args, env, stdin, write);
+    write(result === false ? "Archive validation complete" : "Restored local archive");
+    return 0;
+  } catch (error) {
+    if (reported.includes(error.message)) warn(error.message);
+    log("failed");
+    return 1;
+  }
 }
 
 export async function applyRestore({rows, files, report}, {initialize, tx, tenant, contact}, {objectIds, upload, download, remove}) {
@@ -68,14 +84,4 @@ export async function applyRestore({rows, files, report}, {initialize, tx, tenan
     }
   });
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) restore()
-  .then(result => {
-    console.log(result === false ? "Archive validation complete" : "Restored local archive");
-    process.exit(0);
-  })
-  .catch(error => {
-    if (["Unsupported archive version","Archive limit","Destination has records","Destination object conflict",
-      "Object verification failed","Restore validation failed"].includes(error.message)) console.error(error.message);
-    log("failed");
-    process.exit(1);
-  });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().then(status => process.exit(status));

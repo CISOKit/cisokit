@@ -44,7 +44,7 @@ export function PublicationPanel() {
             <a href="/public" target="_blank" rel="noreferrer">Open public page</a>
             <button onClick={async () => {
               try { await navigator.clipboard.writeText(location.origin + "/public"); setNotice("Public link copied."); }
-              catch { setNotice("Copy this link manually — " + location.origin + "/public"); }
+              catch { setNotice("Copy this link manually: " + location.origin + "/public"); }
             }}>Copy public link</button>
           </>}
         </div>

@@ -1,12 +1,11 @@
 import { it, expect, vi } from "vitest";
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID, scryptSync } from "node:crypto";
 import { open, seal } from "./crypto.mjs";
 import { contact } from "./keyring.mjs";
 import { exportRecords, pack, unpack, verifyAttachments } from "./archive.mjs";
 import { MAX_FILE_BYTES } from "./attachment.mjs";
 import { prepareRestore } from "./uplift/importer/prepare.mjs";
-import { applyRestore } from "./restore.mjs";
+import { applyRestore, main } from "./restore.mjs";
 import { validateArchive } from "./uplift/importer/routes.mjs";
 
 const phrase = randomUUID();
@@ -37,19 +36,29 @@ it("reads prior CSK1 payloads with and without manifests and preserves historica
   }
 });
 
-it("runs the local validation command without a database or storage credentials", () => {
-  const check = records => spawnSync(process.execPath,["selfhost/restore.mjs","--validate-only"],{
-    windowsHide:true, encoding:"utf8", env:{}, timeout:15000,
-    input:JSON.stringify({passphrase:phrase,bundle:pack(phrase,records,{})}),
-  });
-  const valid = check({risks:[risk]});
+it("runs the local validation command without a database or storage credentials", async () => {
+  const check = async (records, {args = ["--validate-only"], env = {}} = {}) => {
+    const lines = [], errors = [];
+    const stdin = [Buffer.from(JSON.stringify({passphrase:phrase,bundle:pack(phrase,records,{})}))];
+    const status = await main({args, env, stdin, write:line => lines.push(line), warn:line => errors.push(line)});
+    return {status, stdout:lines.join("\n"), stderr:errors.join("\n")};
+  };
+  const valid = await check({risks:[risk]});
   expect(valid.status).toBe(0);
   expect(valid.stdout).toContain("Archive validation complete");
   expect(valid.stdout).not.toContain("Restored local archive");
-  const blocked = check({"unknown-records":[risk]});
+  const blocked = await check({"unknown-records":[risk]});
   expect(blocked.status).toBe(1);
   expect(blocked.stdout).toContain("unknown-records");
   expect(blocked.stdout).not.toContain(risk.title);
+  expect(blocked.stderr).toBe("Restore validation failed");
+  for (const env of [{DATABASE_URL:"postgres://synthetic.invalid/db"},{EVIDENCE_BUCKET:"synthetic"},{KMS_KEY_ID:"synthetic"},
+    {PUBLIC_ORIGIN:"https://review.example.test"}]) {
+    const refused = await check({risks:[risk]}, {env});
+    expect(refused).toMatchObject({status:1, stdout:""});
+  }
+  expect(await check({risks:[risk]}, {env:{PUBLIC_ORIGIN:"http://127.0.0.1:18190"}})).toMatchObject({status:0});
+  expect(await check({risks:[risk]}, {args:["--apply"]})).toMatchObject({status:1, stdout:""});
 },30000);
 
 it("fails closed on version mismatches, missing current manifests and malformed ciphertext", () => {

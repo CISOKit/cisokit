@@ -83,7 +83,7 @@ export function ActivityInbox() {
           </ol>
           {(offset > 0 || feed.total > 25) && <div className="flex items-center gap-2">
             <button disabled={!offset} onClick={() => setOffset(offset-25)}>Previous</button>
-            <span>{offset+1}–{offset+feed.items.length} of {feed.total}</span>
+            <span>{offset+1} to {offset+feed.items.length} of {feed.total}</span>
             <button disabled={offset+25 >= feed.total} onClick={() => setOffset(offset+25)}>Next</button>
           </div>}
         </>}

@@ -106,7 +106,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
             <input type="file" name="source" accept={pack?".json,.csv":".cskx"} required
               onChange={()=>{setSummary(undefined);setToken("");setMessage("");}} />
           </label>
-          <label className="grid gap-1">Archive passphrase (24–512 characters)
+          <label className="grid gap-1">Archive passphrase (24 to 512 characters)
             <input type="password" name="phrase" autoComplete="new-password" required minLength={24} maxLength={512}/>
           </label>
           {pack && <label className="grid gap-1">Repeat passphrase<input type="password" name="repeat" autoComplete="new-password" required /></label>}

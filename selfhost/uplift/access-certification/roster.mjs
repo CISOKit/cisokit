@@ -67,7 +67,7 @@ export function preview(body, existing, now = new Date()) {
   const pending = new Set(same.filter(r=>!r.Decision || r.Decision==="Pending" || (r.Decision==="Rejected" && !r.reconciliation)).map(r=>normalize(r.Account)));
   const seen = new Set();
   for (const {row,line} of parsed) {
-    const problem = msg => errors.push("Line "+line+" — "+msg);
+    const problem = msg => errors.push("Line "+line+": "+msg);
     if (row.length!==header.length) { problem("Column count differs from the header."); continue; }
     const get = key => row[columns[key]] || "";
     const account = normalize(get("account")), login = get("login"), mfa = normalize(get("mfa"));

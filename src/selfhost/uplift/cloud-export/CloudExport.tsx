@@ -89,7 +89,7 @@ export function CloudExport({saveFile}: {saveFile:(file:Blob, name:string) => vo
           {unlock && <label className="grid gap-1">Encrypted migration archive (.cskm)
             <input type="file" name="archive" accept=".cskm" required />
           </label>}
-          {mode !== "zip" && <label className="grid gap-1">Migration passphrase (24–512 characters)
+          {mode !== "zip" && <label className="grid gap-1">Migration passphrase (24 to 512 characters)
             <input type="password" name="phrase" autoComplete="new-password" minLength={24} maxLength={512} required />
           </label>}
           {encrypted && <label className="grid gap-1">Repeat passphrase
