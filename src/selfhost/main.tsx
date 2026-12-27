@@ -3,6 +3,7 @@
  * Route and role checks here guide the user. The API must independently
  * check access to records, including those reached through a direct URL.
  */
+import { CloudExport } from "./uplift/cloud-export/CloudExport";
 import { trapDialogFocus } from "@/components/ui/drawer";
 import { controlDisplay, dashboardLists } from "./uplift/readiness-integrity/dashboard";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
@@ -493,8 +494,6 @@ export function App() {
   const [invites, setInvites] = useState<Row[]>([]);
   const [link, setLink] = useState("");
   const [notice, setNotice] = useState("");
-  const [cloudStatus,setCloudStatus] = useState("");
-  const [exportingCloud,setExportingCloud] = useState(false);
   // Generic record sheet: null is closed, {} is a new record, a row is an edit.
   const [sheet, setSheet] = useState<Row | null>(null);
   // Create sheets owned by the list-first modules, opened from the page header.
@@ -780,25 +779,6 @@ export function App() {
       setNotice(`Audit pack downloaded (${pack.size} bytes). Pack SHA-256: ${response.headers.get("X-Pack-SHA256") || "unavailable"}`);
     } catch {
       setError("Could not download the audit pack. Check your session and try again.");
-    }
-  }
-  async function exportCloud() {
-    if (exportingCloud) return;
-    setExportingCloud(true);
-    setCloudStatus("Preparing migration ZIP...");
-    try {
-      const response = await fetch("/api/export-cloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      if (!response.ok) throw Error();
-      const file = await response.blob();
-      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-      const checksum = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-      const name = "cisokit-migration-" + new Date().toISOString().slice(0, 10).replaceAll("-", "") + ".zip";
-      saveFile(file, name);
-      setCloudStatus("Download started for " + name + ", " + file.size + " bytes. SHA-256 " + checksum);
-    } catch {
-      setCloudStatus("Cloud export failed. Check your session and the limits of 32 MiB and 4,096 entries before retrying.");
-    } finally {
-      setExportingCloud(false);
     }
   }
   async function exportInstance(event: React.FormEvent<HTMLFormElement>) {
@@ -1757,17 +1737,7 @@ export function App() {
                       <a href="/system#export" data-migrate="">Encrypted backup</a>
                       <a href="#cloud-migration">Move to CISOKit Cloud</a>
                       <ExportForm onSubmit={exportInstance} />
-                      <h3 id="cloud-migration">Move to CISOKit Cloud</h3>
-                      <ol className="grid list-decimal gap-3 pl-5">
-                        <li>Pause changes and keep a verified backup. Export the ZIP and save its SHA-256 separately.
-                          <p><strong>This ZIP contains confidential, unencrypted evidence.</strong> Store and transfer it securely.</p>
-                          <button type="button" disabled={exportingCloud} onClick={exportCloud}>Export for CISOKit Cloud</button>
-                          {cloudStatus && <p className="break-all" role="status">{cloudStatus}</p>}
-                        </li>
-                        <li>Sign in to the destination as an owner or administrator. Under Team &amp; Seats, choose Import from Self-Hosted.</li>
-                        <li>Preview the ZIP. Check the workspace, checksum and record counts before selecting Confirm import. Review conflicts and permissions before switching over.</li>
-                      </ol>
-                      <p>Keep the source for recovery. Delete the ZIP after verification.</p></>}
+                      <CloudExport saveFile={saveFile} /></>}
                     </Surface>
                   </>
                 )}

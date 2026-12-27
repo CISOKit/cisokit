@@ -63,7 +63,7 @@ import { mountAI } from "./ai-routes.mjs";
 import { advisory } from "./ai-advisor.mjs";
 import { draftQuestions, polishStatus, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
 import { exportRecords } from "./archive.mjs";
-import { cloudMigration } from "./cloud-migration.mjs";
+import { migrationDownload } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
 import { mailStatus, mailbox, isMailConfigured, notification, sendMail } from "./mailer.mjs";
@@ -1280,10 +1280,22 @@ export async function createApi(mailDeps = {}) {
     res.json({ ok: true });
   });
   app.post("/api/export-cloud", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), async (req, res) => {
-    const { zip } = await cloudMigration(db, id => download(ring, id));
+    res.set("Cache-Control", "no-store");
+    let result;
+    try {
+      result = await migrationDownload(db, id => download(ring, id), req.body);
+    } catch (error) {
+      if (error.message === "Invalid export options") return res.sendStatus(400);
+      if (error.message === "Workspace changed during export") return res.sendStatus(409);
+      return res.sendStatus(422);
+    }
     await event(req.user, "export-cloud", "instance", singleton);
     log("export-cloud");
-    res.attachment(`cisokit-migration-${new Date().toISOString().slice(0,10).replaceAll("-", "")}.zip`).send(zip);
+    res.set("X-Migration-Totals", JSON.stringify(result.totals));
+    res.set("X-Migration-SHA256", result.sha256);
+    res.set("X-Migration-Zip-SHA256", result.zipSha256);
+    res.set("X-Migration-Protection", result.encrypted ? "CSKM1" : "unencrypted");
+    res.attachment(`cisokit-migration-${new Date().toISOString().slice(0,10)}.${result.encrypted ? "cskm" : "zip"}`).send(result.bytes);
   });
   app.post("/api/export", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), async (req, res) => {
     const bundle = await exportRecords(db, (id) => download(ring, id), req.body.passphrase);
