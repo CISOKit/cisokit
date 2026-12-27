@@ -22,6 +22,7 @@ export interface ApproveOptions {
   sendEmail?: boolean;
   days: AccessDuration;
   documents: string[];
+  revisions?: Record<string,string>;
 }
 
 export interface TrustAccessQueueProps {
@@ -70,18 +71,19 @@ function RequestActions({
   const eligible = eligibleStatements(statements, request.Email);
   const disabled = busy === id;
   const [sendEmail,setSendEmail] = useState(false);
-  const [excluded, setExcluded] = useState<string[]>([]);
-  const count = eligible.filter(st => !excluded.includes(s(st.id))).length;
+  const [selected, setSelected] = useState<string[]>([]);
+  const count = eligible.filter(st => selected.includes(s(st.id))).length;
   const approve = (days: AccessDuration) => (event: MouseEvent<HTMLButtonElement>) => {
     const form = event.currentTarget.form;
     const documents = form
       ? new FormData(form).getAll("documents").filter((d): d is string => typeof d === "string")
       : [];
-    onDecide(id, "approve", { days, documents, ...(sendEmail && {sendEmail}) });
+    const revisions = Object.fromEntries(eligible.filter(st => documents.includes(s(st.id)) && st.revision).map(st => [s(st.id), s(st.revision)]));
+    onDecide(id, "approve", { days, documents, revisions, ...(sendEmail && {sendEmail}) });
   };
   return (
     <form data-trust-request={id} className="min-w-40 space-y-2" onSubmit={e => e.preventDefault()}>
-      <details className="text-right">
+      <details open className="text-right">
         <summary className="cursor-pointer text-xs text-muted-foreground">Review scope ({count} selected)</summary>
         {s(request.Reason) && <p><b>Reason</b> {s(request.Reason)}</p>}
         {s(request.requested) && <p><b>Requested documents</b> {s(request.requested)}</p>}
@@ -90,12 +92,12 @@ function RequestActions({
           {!eligible.length && <p>No eligible statements. Assign a reader in the Trust Center first.</p>}
           {eligible.map((st) => (
             <label key={s(st.id)}>
-              <input name="documents" type="checkbox" value={s(st.id)} checked={!excluded.includes(s(st.id))}
+              <input name="documents" type="checkbox" value={s(st.id)} checked={selected.includes(s(st.id))}
                 onChange={event => {
                   const { checked, value } = event.currentTarget;
-                  setExcluded(ids => checked ? ids.filter(id => id !== value) : [...ids, value]);
+                  setSelected(ids => checked ? [...ids, value] : ids.filter(id => id !== value));
                 }}/>
-              {s(st.title)}
+              {s(st.title)}{s(st.Statement) && <small className="block whitespace-pre-wrap">{s(st.Statement)}</small>}
             </label>
           ))}
         </fieldset>
@@ -113,7 +115,7 @@ function RequestActions({
           </button>
       </div>
       {!count && <span role="note" className="block text-right text-xs text-muted-foreground">
-        Assign a reader to a restricted statement to approve.
+        Select documents after verifying the recipient.
       </span>}
     </form>
   );
@@ -188,7 +190,11 @@ export function TrustAccessQueue({
                 <li key={id} data-grant={state}>
                   {s(g.email)} · {state}
                   {state === "Active" && `, ${daysLeft(g, now)} days left, until ${formatDay(s(g.expires))}`}
-                  {Array.isArray(g.documents) && ` · ${g.documents.length} documents`}
+                  {state === "Active" && Array.isArray(g.currentTitles)
+                    ? <span className="block">{g.currentTitles.length
+                      ? "Current documents — " + g.currentTitles.join(", ")
+                      : "No current documents. Review a new request to restore access."}</span>
+                    : Array.isArray(g.documents) && ` · ${g.documents.length} documents`}
                   {state === "Active" && onRevoke && (
                     <>
                       {" "}

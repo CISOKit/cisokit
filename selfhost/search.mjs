@@ -12,12 +12,13 @@ export const searchable = [
 ];
 
 export const words = text => [...new Set(text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
-const facets = ["Test result", "Review state", "Tier", "Questionnaire status"];
+const facets = ["Test result", "Review state", "Tier", "Questionnaire status", "Priority", "Classification", "Risk tier", "Decision"];
 const statuses = ["Open", "Closed", "Active", "Left", "Responded", "In progress", "Complete"];
 function labels(kind, row) {
   const values = facets.filter(field => sections[kind].includes(field) && choices[field].includes(row[field]))
     .map(field => row[field]);
   if (sections[kind].includes("Status") && statuses.includes(row.Status)) values.push(row.Status);
+  if (kind === "trust" && ["Private","Public","NDA approved"].includes(row.Audience)) values.push(row.Audience);
   return values;
 }
 const terms = (kind, row) => words([sections[kind][0], kind, kind==="audits" ? "sample audit pack" : "", kind==="evidence-vault" && row.form==="attestation" ? "written attestation" : "", row.title, row.Owner, ...labels(kind, row)].join(" "));
@@ -27,7 +28,7 @@ function hashes(key, tokens) {
 }
 
 // A non-word marker triggers a one-time backfill when searchable fields change.
-export const indexMarker = key => hashes(key, ["!facets-v4"]);
+export const indexMarker = key => hashes(key, ["!facets-v5"]);
 
 export function recordTerms(key, kind, row) {
   if (!searchable.includes(kind)) return [];

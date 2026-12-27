@@ -9,6 +9,9 @@ import "@/components/trust-center/public.css";
 type Monitor = { state: string; checked: string | null };
 type PublicDocument = { title: string; Statement: string; monitoring?: Monitor };
 export type Status = {
+  published?: boolean;
+  requestsOnly?: boolean;
+  restrictedTitles?: string[];
   subprocessors: string[];
   areas: (Monitor & { name: string })[];
   counts: Record<string, number>;
@@ -67,7 +70,7 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
   const monitoring = counts.find(([label]) => label === selected)?.[0];
   const shown = monitoring ? rows.filter(doc => doc.monitoring?.state === (monitoring === "Not yet tested" ? "Not tested" : monitoring)) : rows;
   // Show restricted titles and a count only when the server supplies the list.
-  const restricted = restrictedTitles;
+  const restricted = status?.restrictedTitles ?? restrictedTitles;
   const reported = services.length - unreported;
   const subprocessors = status?.subprocessors ?? [];
   const request = !sample && (() => setOpen(true));
@@ -83,6 +86,8 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     { target:"subprocessors", count: subprocessors.length, icon: <Building2 size={18}/>, title: "Subprocessors", value: String(subprocessors.length),
       detail: "Listed at the end of this page." },
   ].filter(c => c.count > 0);
+  if (status?.published === false && !status.requestsOnly) return <section data-public-trust=""><h1>Trust Center</h1>
+    <p role="status">This page is currently unpublished.</p></section>;
   return <div data-public-trust="" className="space-y-10">
     <header className="flex flex-wrap items-center gap-3 border-b border-border pb-5">
       <span aria-hidden="true" className="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground"><ShieldCheck size={22}/></span>
@@ -91,6 +96,10 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
       {request && <button type="button" className="ml-auto !w-auto !rounded-lg !border !border-primary !bg-primary !px-4 !py-2 !font-semibold !text-primary-foreground"
         onClick={request}>Request Access</button>}
     </header>
+    {status?.requestsOnly ? <section className="grid gap-3 rounded-xl border border-border bg-card p-6">
+      <h1>Request document access</h1>
+      <p>No statements have been published. You can send a request for the organization to review.</p>
+    </section> : <>
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <div className="trust-hero space-y-5 rounded-2xl bg-surface p-6 sm:p-10">
         <h1 data-page-header="">Security and compliance readiness</h1>
@@ -172,8 +181,8 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
             </span>}
           </div>
         </li>)}
-        {!monitoring && restricted.map(title =>
-          <li key={title} className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
+        {!monitoring && restricted.map((title,index) =>
+          <li key={index} className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4 shadow-sm">
             <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface text-muted-foreground"><LockKeyhole size={18}/></span>
             <div className="grid min-w-0 flex-1 gap-0.5">
               <span className="font-semibold">{title}</span>
@@ -188,13 +197,14 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
       <ul className="flex flex-wrap gap-2">{subprocessors.map((name, i) =>
         <li key={i} className="rounded-full border border-border bg-card px-3 py-1 text-sm">{name}</li>)}</ul>
     </section>}
+    </>}
     <footer data-compliance-disclaimer="" className="grid gap-2 border-t border-border py-6 text-sm text-muted-foreground">
       <p className="!m-0" data-operator-statement="">Statements on this page are made by {named || "the organization that runs this workspace"}. CISOKit provides the software only. It has not reviewed these statements and does not vouch for them.</p>
       <p className="!m-0">CISOKit is a readiness and evidence workflow tool, not legal advice, an accredited audit, or a formal certification.</p>
     </footer>
     <Sheet variant="dialog" open={open} title="Request Access" onClose={() => setOpen(false)}>
       <p>Approved readers must accept a confidentiality agreement before viewing restricted documents.</p>
-      <TrustAccessRequestForm documents={restrictedTitles} onSubmit={async body => {
+      <TrustAccessRequestForm documents={restricted} onSubmit={async body => {
         const { api } = await import("../api");
         const receipt = await api<{ok:boolean}>("public/request", body);
         if (receipt?.ok !== true) throw new Error();
