@@ -10,6 +10,7 @@ import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip, safeName, writeZip } from "./audit-pack.mjs";
 import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessEdit, invalidateReviews } from "./reviews.mjs";
+import { mountSchedules } from "./uplift/scheduled-collection/schedule.mjs";
 import { mountCertification, certificationStore, decisionRows, editStatus, frozen, retireRemoval } from "./uplift/access-certification/routes.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLifecycle, stampActionLifecycle, ownsRisk } from "./risk-register.mjs";
 import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
@@ -2161,6 +2162,7 @@ export async function createApi(mailDeps = {}) {
   app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
   mountCertification(app, {db,adminOnly,actorOf});
+  mountSchedules(app, {db,adminOnly,actorOf,env});
   mountReviews(app, {db: certificationStore(confirmedReviews(db)), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");

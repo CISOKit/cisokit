@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import { ScheduledCollection } from "../uplift/scheduled-collection/ScheduledCollection";
 import Surface from "@/components/primitives/Surface";
 import { RosterImport, type AccountFacts } from "../uplift/access-certification/RosterImport";
 
@@ -9,7 +10,7 @@ type Review = { members:string[]; revision:string; counts:Counts; canAttest:bool
 export type AccessEntry = {
   id:string; System:string; Account:string; Reviewer:string; Decision:string; campaign?:string; Exception?:string;
   review?:Review; revision?:string; canVerify?:boolean; campaignId?:string;
-  roster?:AccountFacts & {days:number; requireMfa:boolean};
+  roster?:AccountFacts & {days:number; requireMfa:boolean; directoryId?:string};
   reconciliation?:{verifiedBy:string; at:string; note:string};
 };
 
@@ -51,6 +52,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
   const result = (key:string) => feedback?.key === key && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>;
   return <Surface className="grid min-w-0 gap-3">
     <h2>Attestation and reconciliation</h2>
+    {admin && <ScheduledCollection refresh={refresh}/>}
     {admin && <RosterImport refresh={refresh}/>}
     {rows.length>0 && <p>{signed.size} of {rows.length} accounts signed · {rows.filter(r=>r.Decision==="Pending").length} pending decisions · {outstanding} removals awaiting verification · {removals.length-outstanding} verified</p>}
     <details><summary>Signature and removal rules</summary><p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
@@ -64,7 +66,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
       return <details key={r.id} className="border-t pt-2">
         <summary className="cursor-pointer font-medium">{r.System || "No system"} - {r.Reviewer || "Unassigned"} {r.campaign} - {attestation ? "Attested" : "Unsigned"}</summary>
         <p>{counts.approved} approved, {counts.revoked} marked for revocation ({verified} verified), {counts.exceptions} exceptions, {counts.pending} pending</p>
-        {r.roster && <p>Import checks · {r.roster.days} days of inactivity · MFA checks {r.roster.requireMfa?"on":"off"} · {members.filter(m=>m.roster?.flags.length).length} flagged</p>}
+        {r.roster?.directoryId ? <p>SCIM directory snapshot</p> : r.roster && <p>Import checks · {r.roster.days} days of inactivity · MFA checks {r.roster.requireMfa?"on":"off"} · {members.filter(m=>m.roster?.flags.length).length} flagged</p>}
         <ul className="mb-3 text-sm">
           {members.map(member => {
             const facts=member.roster;
@@ -90,6 +92,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
         <p className="whitespace-pre-wrap break-words">{r.reconciliation.note}</p>
       </> :
         r.campaignId && !signed.has(r.id) ? <p>Sign the review before verifying removal.</p> :
+        r.roster?.directoryId ? <p>Awaiting an inactive SCIM record for this account. A missing record cannot verify removal.</p> :
         r.canVerify ? form(r,false) : <p>Ask the assigned editor or an administrator to verify removal for a named account. You cannot verify your own removal.</p>}
       {result("note"+r.id)}
     </details>)}
