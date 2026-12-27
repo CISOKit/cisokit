@@ -20,8 +20,8 @@ interface Props extends DiscussionProps {
   emptyMessage: string;
 }
 
-function Attachment({id, kind}: {id:string; kind:string}) {
-  const href = "/api/auditor/"+encodeURIComponent(id)+"/file";
+function Attachment({id, kind, revision}: {id:string; kind:string; revision:string}) {
+  const href = "/api/auditor/"+encodeURIComponent(id)+"/file" + (revision ? "?revision="+encodeURIComponent(revision) : "");
   const [preview, show] = useState("");
   const [loading, setLoading] = useState(false);
   async function read() {
@@ -156,9 +156,9 @@ export function AuditorRequestList({ rows, audit, initialId, onReview, busy, set
               <dt className="font-semibold">{label}</dt><dd className="whitespace-pre-wrap">{String(value)}</dd>
             </div> : null)}
         </dl>
-        {row.file || row.objectId ? <Attachment key={id} id={id} kind={kind}/> : <p>No file attached.</p>}
+        {row.file || row.objectId ? <Attachment key={id+String(row.attachmentRevision)} revision={String(row.attachmentRevision || "")} id={id} kind={kind}/> : <p>No file attached.</p>}
         {kind === "Mapping receipt" && <p>This receipt records a mapping. The evidence file is still missing.</p>}
-        {!!(row.file || row.objectId) && <Integrity key={"hash-"+id} digest={String(row.evidenceDigest || "")}/>}
+        {!!(row.file || row.objectId) && <Integrity key={"hash-"+id+String(row.attachmentRevision)} digest={String(row.evidenceDigest || "")}/>}
         <Discussion key={"thread-"+id} row={row} role="auditor" onReview={onReview && review}
           draft={drafts[id] || ""} onDraft={value => setDrafts(old => ({...old,[id]:value}))}/>
       </article>

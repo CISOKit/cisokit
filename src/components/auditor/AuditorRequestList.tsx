@@ -38,7 +38,7 @@ function Step({ icon, label, children }: { icon: ReactNode; label: string; child
 }
 
 /** Per-request evidence thread: what was asked, what was drawn, the sealed evidence and the response. */
-function RequestThread({ row, role, onReview, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow}) {
+function RequestThread({ row, openRequest, role, onReview, onRespond, fileHref, receiptHref }: Omit<AuditorRequestListProps, "rows"> & {row: AuditorRow; openRequest: () => void}) {
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +72,8 @@ function RequestThread({ row, role, onReview, onRespond, fileHref, receiptHref }
       </Step>
       {s(row.Response) && <Step icon={<MessageSquareText size={14}/>} label="Response"><span className="whitespace-pre-wrap">{s(row.Response)}</span></Step>}
     </ol>
+    {onRespond && (role === "admin" || role === "editor") && ["Open","Returned","Submitted"].includes(requestStatus(row)) &&
+      <button type="button" className="self-start" onClick={openRequest}>{row.attachment ? "Manage response attachment" : "Attach sealed evidence"}</button>}
     <Discussion row={row} role={role} onReview={onReview}/>
     {["Open", "Returned"].includes(requestStatus(row)) && onRespond ? <form onSubmit={submit} className="grid content-start gap-2 rounded-lg border border-border bg-card p-3">
       <label className="grid gap-1 text-sm font-medium">Response<textarea className="min-h-24 w-full rounded-md border border-input bg-card p-2" name="Response" required
@@ -157,10 +159,10 @@ export function AuditorRequestList({ rows, auditTitles = {}, onCreate, statusFil
           <span data-audit-group={row.group.audit}>{row.group.title}</span> · {row.form === "attestation" && drawKind(row) === "file" ? "Written attestation" : DRAW_LABELS[drawKind(row)]}
         </span>
       </div>}
-      detail={row => <RequestThread row={row} {...thread} onRespond={canSubmit(row) ? thread.onRespond : undefined}/>}/>
+      detail={row => <RequestThread row={row} openRequest={() => setSelected(s(row.id))} {...thread} onRespond={canSubmit(row) ? thread.onRespond : undefined}/>}/>
     {current && <AuditorPortal role={thread.role} onReview={thread.onReview} key={selected} row={current} auditTitle={current.group.title}
       href={drawKind(current) === "file" ? thread.fileHref?.(current) : thread.receiptHref?.(current)}
-      onRespond={canSubmit(current) && waiting.includes(current) ? thread.onRespond : undefined} onClose={() => setSelected(undefined)}/>}
+      onRespond={canSubmit(current) && (waiting.includes(current) || (current.Status === "Responded" && ["admin","editor"].includes(thread.role || ""))) ? thread.onRespond : undefined} onClose={() => setSelected(undefined)}/>}
     {groups.length > 1 && <ul aria-label="Requests by audit" className="!m-0 grid list-none gap-0.5 !p-0 text-xs text-muted-foreground">
       {groups.map(g => <li key={g.audit}>
         {g.title} · {g.files.length} sealed {g.files.length === 1 ? "file" : "files"} · {g.receipts.length} mapping {g.receipts.length === 1 ? "receipt" : "receipts"}

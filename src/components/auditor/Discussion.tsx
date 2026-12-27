@@ -45,7 +45,7 @@ export function Discussion({row, role, onReview, draft, onDraft}: DiscussionProp
     setBusy(true);
     setError("");
     try {
-      await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message,...(action==="return" && sendEmail && {sendEmail})});
+      await onReview(String(row.id), action, action === "comment" ? {message} : {reason:message,...(action === "accept" && !!row.attachmentRevision && {attachmentRevision:String(row.attachmentRevision)}),...(action==="return" && sendEmail && {sendEmail})});
       setSendEmail(false);
       setMessage("");
       if (!onDraft || action === "comment")
