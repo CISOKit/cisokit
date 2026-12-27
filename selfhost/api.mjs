@@ -3,6 +3,7 @@
  * Public routes precede the session gate. Protected handlers still need to
  * check the requested action and any invite scope before returning records.
  */
+import { responseSource, revokeAttachment, selectAttachment, verifiedBytes } from "./auditor-attachments.mjs";
 import { ticketSample } from "./inventory-import.mjs";
 import { sendWebhook } from "./siem-audit.mjs";
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
@@ -760,15 +761,17 @@ export async function createApi(mailDeps = {}) {
         const draws = new Map(rows.some(r => r.sample)
           ? (await db.list("audit-samples")).map(draw => [draw.id,draw]) : []);
         rows = rows.map(row => {
-          const file = files.get(row.evidenceId);
+          const file = responseSource(row, files.get(row.evidenceId));
           const draw = draws.get(row.sample);
           const pinned = draw && draw.audit === row.Audit && row.evidenceDigest &&
             draw.selectedVersions?.find(v => v.id === row.evidenceId && v.sha256 === row.evidenceDigest);
-          return {...row, version:pinned?.version, uploadedAt:pinned?.uploadedAt,
+          return {...row, version:row.attachment?.version ?? pinned?.version, uploadedAt:row.attachment?.uploadedAt ?? pinned?.uploadedAt,
             canAccept:!periods.get(row.Audit).closedAt && reviewable(row,file) && independent(file,req.user)};
         });
       }
+      const revisions = new Map(rows.filter(r => r.attachment).map(r => [r.id,r.attachmentRevision]));
       return res.json(visibleRows(req.user, kind, rows).map(row => {
+        if (revisions.has(row.id)) row.attachmentRevision = revisions.get(row.id);
         const audit = periods.get(row.Audit);
         return audit ? { ...row, auditClosed:!!audit.closedAt, ownerCanSubmit:!audit.closedAt && owned.has(audit.Control), "Period start": audit["Period start"] || "", "Period end": audit["Period end"] || "" } : row;
       }));
@@ -873,6 +876,12 @@ export async function createApi(mailDeps = {}) {
       if (row.evidenceId) await store.lockRecord("evidence-vault", row.evidenceId);
       const {id, updated, ...data} = row;
       await store.put("history", {kind:"auditor", previous:row});
+      if (row.attachment) {
+        delete data.acceptedDigest;
+        delete data.acceptedBy;
+        delete data.acceptedAt;
+        data.attachmentRevision = randomUUID();
+      }
       await store.put("auditor", {...data, Status:"Responded"}, id);
       await store.put("events", {title:"unlock auditor", action:"unlock", kind:"auditor", record:id, actor:actorOf(req.user), reason:reason.trim()});
       return 200;
@@ -1121,7 +1130,8 @@ export async function createApi(mailDeps = {}) {
           if (row.objectId && files[row.objectId]) receipts[row.id + ".json"] = Buffer.from(files[row.objectId].base64, "base64");
           continue;
         }
-        const source = evidence.find(e => e.id === row.evidenceId);
+        const source = responseSource(row, evidence.find(e => e.id === row.evidenceId));
+        if (row.attachment && (!source || row.acceptedDigest !== row.evidenceDigest)) return res.sendStatus(409);
         if (!source || source.object !== row.objectId || !["file", "attestation"].includes(source.form)) { excluded.push({title:row.title, reason:"superseded"}); continue; }
         const stored = files[row.objectId], expected = row.evidenceDigest || source.digest;
         if (!stored || !expected) { excluded.push({title:row.title, reason:"unverified"}); continue; }
@@ -1138,16 +1148,17 @@ export async function createApi(mailDeps = {}) {
             found = true;
             items.push({form:source.form, status:row.Status, bytes:Buffer.from(stored.base64,"base64"), objectId:row.objectId, framework:mapping.library,
               requirementRef:mapping.ref, internalControlId:id, controlTitle:control?.title || "", owner:source.Owner,
-              uploadedAt:source.uploadedAt, filename:source.title || "evidence.bin"});
+              uploadedAt:source.uploadedAt, filename:row.attachment?.filename || source.title || "evidence.bin"});
           }
         }
-        if (!found) items.push({form:source.form, status:row.Status, bytes:Buffer.from(stored.base64,"base64"), objectId:row.objectId, framework:"Unmapped", filename:source.title || "evidence.bin"});
+        if (!found) items.push({form:source.form, status:row.Status, bytes:Buffer.from(stored.base64,"base64"), objectId:row.objectId, framework:"Unmapped", filename:row.attachment?.filename || source.title || "evidence.bin"});
       }
       const packRequests = requests.filter(r => /^(approved|accepted)$/i.test(r.Status || ""))
         .map(row => {
           const fields = ["id","Audit","title","Status","Due date","Evidence request","Sample","Method","sample",
             "mode","form","evidenceId","objectId","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest"];
-          return Object.fromEntries(fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]]));
+          return {...Object.fromEntries(fields.filter(key => Object.hasOwn(row,key)).map(key => [key,row[key]])),
+            ...(row.attachment && {version:row.attachment.version, uploadedAt:row.attachment.uploadedAt})};
         });
       const packFiles = Object.fromEntries(Object.entries(files).filter(([id]) => packRequests.some(r => r.objectId === id)).map(([id, file]) => [id, {sha256:file.sha256}]));
       const packBody = {audit, requests:packRequests, samples, policies, files:packFiles};
@@ -1171,9 +1182,10 @@ export async function createApi(mailDeps = {}) {
     if (req.user.role === "auditor" && (!assignedRequest(req.user, row) ||
         !assignedAudit(req.user, (await db.list("audits")).find(a => a.id === row.Audit))))
       return res.sendStatus(404);
+    if (req.query.revision !== undefined && req.query.revision !== row.attachmentRevision) return res.sendStatus(409);
     const bytes=await download(ring,row.objectId);
     if (row.evidenceDigest && digest(bytes).toString("hex")!==row.evidenceDigest) return res.sendStatus(409);
-    res.attachment("evidence.bin").send(bytes);
+    res.set("Cache-Control","private, no-store").attachment(safeName(row.attachment?.filename || "evidence.bin")).type("application/octet-stream").send(bytes);
   });
   app.post("/api/auditor/:id/accept", async (req, res) => {
     if (!["admin", "auditor"].includes(req.user.role)) return res.sendStatus(403);
@@ -1184,7 +1196,9 @@ export async function createApi(mailDeps = {}) {
       const audit = row.Audit && await store.lockRecord("audits",row.Audit);
       if (req.user.role === "auditor" && !assignedAudit(req.user,audit)) return 404;
       if (audit?.closedAt) return 409;
-      const evidence = row.evidenceId && await store.lockRecord("evidence-vault", row.evidenceId);
+      const evidence = responseSource(row, row.evidenceId && await store.lockRecord("evidence-vault", row.evidenceId));
+      if (row.attachment && (!audit || audit["Auditor email"] !== row["Auditor email"] || req.body?.attachmentRevision !== row.attachmentRevision ||
+          !await verifiedBytes(row, id => download(ring,id)))) return 409;
       if (await evidenceLocked(store, "auditor", row)) return 409;
       if (!reviewable(row,evidence)) return 409;
       if (!independent(evidence,req.user)) return 403;
@@ -1196,6 +1210,10 @@ export async function createApi(mailDeps = {}) {
     });
     if (result === 403) return res.status(403).json({code:"separation-of-duties", message:"The person who uploaded this evidence cannot accept it."});
     res.sendStatus(result);
+  });
+  app.post("/api/auditor/:id/revoke", async (req,res) => {
+    const status = await db.transaction(store => revokeAttachment(store,req.params.id,req.user,req.body));
+    res.sendStatus(status);
   });
   app.post("/api/auditor/:id/respond", async (req, res) => {
     if (!staff(req.user.role)) return res.sendStatus(403);
@@ -1211,11 +1229,20 @@ export async function createApi(mailDeps = {}) {
         const control = audit?.Control && await store.lockRecord("controls", audit.Control);
         if (!req.user.email || control?.Owner?.trim().toLowerCase() !== req.user.email.toLowerCase()) return 403;
       }
-      if (!["Open","Returned"].includes(row.Status)) return 409;
-      if (row.evidenceId) await store.lockRecord("evidence-vault", row.evidenceId);
+      const change = req.body.evidenceId !== undefined
+        ? await selectAttachment(store,row,audit,req.body,req.user,id => download(ring,id)) : null;
+      if (typeof change === "number") return change;
+      if (!change && !["Open","Returned"].includes(row.Status)) return 409;
+      if (!change && row.evidenceId) await store.lockRecord("evidence-vault", row.evidenceId);
       if (await evidenceLocked(store, "auditor", row)) return 409;
       const {id, updated, ...data} = row;
       await store.put("history", {kind:"auditor", previous:row});
+      if (change) {
+        Object.assign(data,change);
+        const action = row.attachment ? "replace" : "attach";
+        await store.put("events",{title:action+" auditor evidence",action,kind:"auditor",record:id,
+          actor:actorOf(req.user),digest:change.evidenceDigest,version:change.attachment.version});
+      }
       if (row.Status === "Returned") data.resubmittedAt = new Date().toISOString();
       delete data.acceptedBy;
       delete data.acceptedAt;
@@ -1490,7 +1517,7 @@ export async function createApi(mailDeps = {}) {
     actions: ["risk","access","reminder","control", "expiredObject", "evidence"],
     people: ["source"],
     access: ["campaign","campaignId"],
-    auditor: ["sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt"],
+    auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt"],
     "evidence-vault": ["uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy"],
   };
@@ -2010,7 +2037,7 @@ export async function createApi(mailDeps = {}) {
       }
       if (previous && ["access","auditor"].includes(kind)) {
         const current = await scoped.lockRecord(kind,id);
-        if (!current || current.revision !== previous.revision || current.Status !== previous.Status ||
+        if (!current || current.revision !== previous.revision || current.Status !== previous.Status || current.attachmentRevision !== previous.attachmentRevision ||
             current.comments?.length !== previous.comments?.length || current.attestation?.at !== previous.attestation?.at ||
             current.reconciliation?.at !== previous.reconciliation?.at) return false;
       }
