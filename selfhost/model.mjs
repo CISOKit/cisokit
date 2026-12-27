@@ -37,8 +37,25 @@ export const sections = {
     "Review date",
     // Optional comma separated control record IDs that reduce this risk.
     "Mitigating controls",
+    // Enterprise register fields. All optional so earlier records stay valid.
+    "Description",
+    "Category",
+    "Risk tier",
+    // Optional risk record ID on a broader tier.
+    "Parent risk",
+    "Priority",
+    "Risk source",
+    "Treatment owner",
+    // Remediation deadline, independent of the review schedule.
+    "Remediation due date",
+    "Review frequency",
+    "Acceptance rationale",
+    "Acceptance expiry",
+    "Transferred to",
+    // Optional comma separated evidence record IDs that support the assessment.
+    "Linked evidence",
   ],
-  actions: ["Remediation", "Owner", "Due date", "Status"],
+  actions: ["Remediation", "Owner", "Due date", "Status", "Verification"],
   audits: ["Audit Manager", "Auditor email", "Scope", "Control", "Frequency", "Due date", "Period start", "Period end", "prior_audit_id"],
   auditor: [
     "Auditor Portal",
@@ -99,6 +116,14 @@ export const choices = {
   Tier: ["Low", "Medium", "High", "Critical"],
   Response: ["Mitigate", "Accept", "Transfer", "Avoid"],
   Frequency: ["Annual", "Quarterly", "Monthly", "Weekly", "Daily", "Many per day"],
+  Category: ["Operational", "Information security", "Privacy", "Compliance", "Technology", "Third party",
+    "Financial", "Strategic", "Reputational", "People", "Legal", "Physical"],
+  // Risk hierarchy from the most specific record to the broadest.
+  "Risk tier": ["Finding", "Theme", "Business risk"],
+  Priority: ["Low", "Medium", "High", "Critical"],
+  "Risk source": ["Risk assessment", "Audit finding", "Control test", "Incident", "Vendor review",
+    "Business impact analysis", "Self identified"],
+  "Review frequency": ["Monthly", "Quarterly", "Semiannual", "Annual"],
 };
 // Optional choice fields accept an empty value so records saved before the field existed stay editable.
 export const optionalChoices = [
@@ -110,6 +135,11 @@ export const optionalChoices = [
   "Frequency",
   "Residual likelihood",
   "Residual impact",
+  "Category",
+  "Risk tier",
+  "Priority",
+  "Risk source",
+  "Review frequency",
 ];
 
 // Links release checks to the product routes they exercise.
