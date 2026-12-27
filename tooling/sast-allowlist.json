@@ -29,5 +29,26 @@
     "expires": "2027-03-01",
     "source": "node_modules/react-dom/cjs/react-dom.production.min.js",
     "reason": "React DOM implements the raw HTML prop internally. The application never sets it. Verify every generated occurrence against the pinned dependency and scan all application sources separately."
+  },
+  {
+    "file": "scripts/cisokit-setup.mjs",
+    "rule": "subprocess",
+    "sha256": "2fe5e2a531450c43323e508fa1c684c9d86cf6d12a73409729d2826c7b14341e",
+    "expires": "2027-03-01",
+    "reason": "Docker preflight uses fixed checks. Windows ACL setup grants only the current account access."
+  },
+  {
+    "file": "scripts/cisokit-doctor.mjs",
+    "rule": "subprocess",
+    "sha256": "75b8e2db5ff4c953e660dd26ececcebf490cea46cb8cd5e1ac1833c292d40a2e",
+    "expires": "2027-03-01",
+    "reason": "Read-only Compose status and Windows ACL checks use separate path arguments."
+  },
+  {
+    "file": "scripts/cisokit-restore-drill.mjs",
+    "rule": "subprocess",
+    "sha256": "b039eb0398b246e36e4103350c21a3008f32fdf147455200e1457f7f45fd27a4",
+    "expires": "2027-03-01",
+    "reason": "Compose invokes the fixed backup script. The passphrase travels on stdin."
   }
 ]

@@ -15,9 +15,9 @@ it("keeps the verbatim PolyForm Shield License 1.0.0 text", () => {
     .toBe("67530f8e9adfcc5d2e9d72b804500cebb7472ff84c34a6729a80a2a9be901ee6");
 });
 
-it("names a legal entity placeholder, not a brand, in the Required Notice", () => {
+it("preserves the exact legal entity and attribution line in the Required Notice", () => {
   const notice = read("NOTICE");
-  expect(notice.split("\n")[0]).toBe("Required Notice: Copyright 2026 SecurityBlox LLC (doing business as CISOKit). https://cisokit.com");
+  expect(createHash("sha256").update(notice.split("\n")[0]).digest("hex")).toBe("056d9f802bdfaec41e0870d60297586c4bf690fa231f2b0bd5bc2487f94d46e3");
   expect(notice).toContain("THIRD_PARTY_NOTICES.txt");
   expect(notice).toContain("CC-BY-4.0");
 });

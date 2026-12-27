@@ -192,7 +192,7 @@ export function TrustAccessQueue({
                   {state === "Active" && `, ${daysLeft(g, now)} days left, until ${formatDay(s(g.expires))}`}
                   {state === "Active" && Array.isArray(g.currentTitles)
                     ? <span className="block">{g.currentTitles.length
-                      ? "Current documents — " + g.currentTitles.join(", ")
+                      ? "Current documents - " + g.currentTitles.join(", ")
                       : "No current documents. Review a new request to restore access."}</span>
                     : Array.isArray(g.documents) && ` · ${g.documents.length} documents`}
                   {state === "Active" && onRevoke && (

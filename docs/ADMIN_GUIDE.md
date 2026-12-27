@@ -367,12 +367,14 @@ The export is portable, but it is not your only backup. Protect the `pg` volume 
 Rehearse the [restore drill](BACKUP_AND_DR.md#restore-drill) monthly and after schema changes, always into an isolated project:
 
 ```powershell
-$env:REVIEW_PORT=18190; docker compose -p cisokit-drill up -d --wait
+$env:REVIEW_PORT=18190
+$env:PUBLIC_ORIGIN='http://127.0.0.1:18190'
+docker compose -p cisokit-drill up -d --no-build --wait api web
 ./scripts/restore-local.ps1 -Archive .local-review/review.cskx
 docker compose -p cisokit-drill down -v
 ```
 
-The restore refuses a destination that already has records, re-seals everything with the destination's own data key and rebuilds search and contact indexes. It never imports the source key. Compare counts per register, open two evidence files and check that the public Trust Center shows the same statements.
+The restore refuses a destination that already has records, re-seals everything with the destination's own data key and rebuilds search and contact indexes. It never imports the source key. Compare counts per register, open two evidence files and review the restored statements before approving publication on the new instance.
 
 Key rotation, rewrap and crypto-shredding are offline operator actions through `selfhost/key-maintenance.mjs`, described in the [runbook](RUNBOOK.md#key-maintenance). They are not available in the web app, by design.
 

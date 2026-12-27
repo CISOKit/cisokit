@@ -302,11 +302,13 @@ A drill you have not run is a guess. These four take under an hour each on a wor
 The full procedure and the measurements to record are in [Restore drill](BACKUP_AND_DR.md#restore-drill). The short form on Windows:
 
 ```powershell
-$env:REVIEW_PORT=18190; docker compose -p cisokit-drill up -d --wait
+$env:REVIEW_PORT=18190
+$env:PUBLIC_ORIGIN='http://127.0.0.1:18190'
+docker compose -p cisokit-drill up -d --no-build --wait api web
 ./scripts/restore-local.ps1 -Archive .local-review/review.cskx
 # Verify counts, open two evidence files, try a wrong passphrase (must fail)
 docker compose -p cisokit-drill down -v
-Remove-Item Env:REVIEW_PORT
+Remove-Item Env:REVIEW_PORT, Env:PUBLIC_ORIGIN
 ```
 
 The restore script only works against the local Docker pipe and the `cisokit-drill` project, and `restore.mjs` refuses to run if `DATABASE_URL`, `EVIDENCE_BUCKET` or `KMS_KEY_ID` is set or `PUBLIC_ORIGIN` is not a loopback `http://127.0.0.1:<port>` address. It also refuses a destination that already has records. Those guards are what make it safe to run on a workstation that also hosts the real instance. The flip side: the loader runs inside the drill api container, which inherits the environment of the shell that started it. If that shell had your production HTTPS `PUBLIC_ORIGIN` loaded for SSO, the loader logs `failed` and the script stops with `Restore refused or failed`. Use a fresh shell with `PUBLIC_ORIGIN` unset or set to `http://127.0.0.1:18190`.
@@ -321,7 +323,7 @@ Run [Key maintenance](#key-maintenance) against the restored `cisokit-drill` pro
 docker compose -p cisokit-drill stop worker
 # Wait five minutes, then:
 curl.exe -s http://127.0.0.1:18190/api/public/status
-docker compose -p cisokit-drill start worker
+docker compose -p cisokit-drill up -d --no-build --wait worker
 ```
 
 Evidence storage and Evidence monitoring should show `Unknown` while the worker is stopped and return to Operational after the next run. If your monitoring did not notice, fix the monitoring.

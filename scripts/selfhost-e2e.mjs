@@ -1,3 +1,5 @@
+import { frameworkExamples, latestTests, testHealth } from "../selfhost/coverage.mjs";
+import { readZip } from "../selfhost/audit-pack.mjs";
 import { drawSample, populationDigest } from "../selfhost/sampling.mjs";
 import { testAddress } from "../selfhost/test-address.mjs";
 import { sourceDigest } from "./source-digest.mjs";
@@ -480,7 +482,7 @@ try {
     sample.charts+=charts.length;
     sample.routes.push(path);
     if (path==="/sample/evidence") {
-      await page.locator("summary").first().click();
+      await page.getByRole("button",{name:"Show details",exact:true}).first().click();
       await page.getByText(/Version 2/).first().waitFor();
     }
     await page.screenshot({path:media+"/"+path.slice(1).replace("/","-")+".png",fullPage:true});
@@ -507,6 +509,9 @@ try {
   await page.locator("form button").click();
   await page.waitForURL(origin + "/setup");
   await page.getByTestId("page-ready").waitFor();
+  const advance = () => page.getByRole("button",{name:"Continue",exact:true}).click();
+  await page.getByLabel("Company name").fill("Example workspace");
+  await advance();
   assert.deepEqual(await page.locator("select[name=provider] option").allTextContents(), [
     "Local operator",
     "Okta",
@@ -526,9 +531,11 @@ try {
   }
   report.flows.push("idp choice preview");
   await page.locator("[name=provider]").selectOption("local");
-  await page.getByLabel("Company name").fill("Example workspace");
+  await advance();
+  await advance();
   await page.getByText("Check evidence storage").click();
   await page.getByText("Evidence bucket reachable.").waitFor();
+  await advance();
   await page.getByRole("button", { name: "Run starter checks", exact: true }).click();
   await page.getByText("Evidence objects are sealed with the current data key").waitFor({ timeout: 15000 });
   assert.equal(await page.locator("[data-hosting-prompt]").count(), 0);
@@ -536,13 +543,18 @@ try {
   const stepNames=await page.locator("form h2").filter({hasText:/^[1-8]\./}).allTextContents();
   assert.deepEqual(stepNames,readFileSync("docs/guides/getting-started.md","utf8").split(/\r?\n/).filter(l=>l.startsWith("## ")).map(l=>l.slice(3)));
   assert.equal(stepNames.length,8);
-  await page.getByText("Check and finish").click();
+  await advance();
+  await page.locator("input[name=starter]").check();
+  await advance();
+  await advance();
+  await page.getByRole("button",{name:"Check and finish"}).click();
+  await page.getByRole("link",{name:"Go to Overview"}).click();
   await page.waitForURL(origin + "/");
   const starter = await (await api.get(origin + "/api/data/controls")).json();
   assert.ok(starter.length >= 18, "starter controls");
   assert.ok((await (await api.get(origin + "/api/data/policies")).json()).length >= 10, "starter policies");
   const covered = await (await api.get(origin + "/api/coverage")).json();
-  assert.equal(covered.rows.length, 18);
+  assert.equal(covered.rows.length, 20);
   report.onboarding = {provider:"local", previews:6, controls:starter.length,
     policies:(await (await api.get(origin + "/api/data/policies")).json()).length, requirements:covered.rows.length};
   assert(report.onboarding.controls && report.onboarding.policies && report.collectors.idp.ran);
@@ -652,7 +664,21 @@ try {
     assert(bars.every((width,i)=>Math.abs(width-250*Number(values[i])/(total||1))<0.01));
     return chart.getAttribute("data-chart");
   }
+  // Exercise the live status charts above their five-record display threshold.
+  for (let i=1;i<=5;i++) {
+    for (const kind of ["access","evidence-vault"]) {
+      const response = await post("/api/data/"+kind,{title:"Chart fixture "+i,
+        ...(kind==="access" ? {Decision:"Pending",System:"Chart system "+i} : {Description:"Inventory only"})});
+      assert.equal(response.status(),200,kind+" chart fixture");
+    }
+  }
+  const createLabels = {controls:"New control","evidence-vault":"New evidence","evidence-mapping":"New mapping",
+    "control-crosswalk":"Link a control",policies:"New policy",vendors:"New vendor",risks:"New risk",
+    actions:"New action",audits:"New audit",auditor:"New request",access:"New review",assets:"New asset",
+    people:"New person",trust:"New statement","trust-requests":"Log a request",integrations:"New integration"};
+  const failures = [];
   for (const route of routes) {
+    try {
     // Each route can involve several reloads, form submissions, charts and
     // authorization checks. Reserve a full route before opening its page.
     await waitForBudget(route==="help" ? guides.length+45 : 75);
@@ -661,21 +687,22 @@ try {
     assert.equal(navigation.status(), 200);
     await page.getByTestId("page-ready").waitFor();
     assert.equal(await page.locator("h1").count(), 1, route);
-    await page.locator("main h2").first().waitFor({ timeout: 8000 });
+    await page.locator("main h2:visible").first().waitFor({ timeout: 8000 });
     await checkCopy(page.locator(["public","invite","hosting"].includes(route) ? "body" : "[data-hosting-prompt]"));
     assert.ok((await page.locator("[data-hosting-prompt]").count()) <= 1, route + " prompts");
     for (const href of await page
       .locator("#root a")
       .evaluateAll((links) => links.map((a) => a.getAttribute("href")))) {
       assert.ok(
-        href === "/" || samplePaths.includes(href) ||
-          routes.includes(href.slice(1).split("#")[0]) ||
+        href === "/" || (href.startsWith("?") && routes.includes(route) && new URL(href,page.url()).pathname==="/"+route) || samplePaths.includes(href.split(/[?#]/)[0]) ||
+          (href.startsWith("/") && routes.includes(href.slice(1).split(/[?#]/)[0])) ||
+          (href.startsWith("#") && await page.evaluate(id=>!!document.getElementById(id),href.slice(1))) ||
           guides.some(g => href.split("#")[0] === "/help/" + g.slug) ||
           href.startsWith("/api/file/") ||
           href === "/api/executive-summary" ||
           href.startsWith("/api/pack/") ||
           href.startsWith("/api/auditor/"),
-        route,
+        route+" link "+href.split(/[?#]/)[0],
       );
     }
     if (route === "hosting") {
@@ -704,15 +731,18 @@ try {
       assert.equal(await page.locator("[data-chart]").count(),0,"Unverified chart on "+route);
     }
     if (route === "control-crosswalk") {
-      await page.getByText("Map once, satisfy many").waitFor();
+      await page.getByRole("group",{name:"Requirement progress"}).waitFor();
       const view = page.getByLabel("Crosswalk view");
       assert.equal(await view.locator("option").count(),7);
       report.charts.crosswalkViews=[];
       for (let index=1;index<=6;index++) {
         await view.selectOption({ index });
         await page.getByText(/is an illustrative link/).waitFor();
-        const panel = view.locator("xpath=../..");
-        assert.equal(await panel.locator("table").last().locator("tbody tr").count(),3);
+        const panel = page.locator("[data-crosswalk]");
+        const selected=await view.locator("option:checked").innerText();
+        const refs=frameworkExamples.filter(row=>row.library===selected).map(row=>row.ref);
+        assert(refs.length>=3);
+        assert.deepEqual(await panel.locator("#coverage-table tbody tr td:first-of-type").allTextContents(),refs);
         const title=await verifyChart(panel.locator("[data-chart]"));
         assert.equal(title,(await view.locator("option:checked").innerText())+" supporting evidence");
         report.charts.crosswalkViews.push(title);
@@ -721,12 +751,24 @@ try {
       report.flows.push("crosswalk views");
     }
     if (Object.hasOwn(sections, route)) {
-      await page.getByLabel("Title", { exact: true }).fill("Synthetic " + route);
+      const row = page.locator("tbody").filter({has:page.locator("article h3").filter({hasText:"Synthetic "+route})});
+      const expand = async () => {
+        const toggle=row.getByRole("button",{name:/^(Show|Hide) details$/});
+        if(await toggle.getAttribute("aria-expanded")==="false") await toggle.click();
+      };
+      const create=page.getByRole("button",{name:createLabels[route],exact:true});
+      await (await page.locator("[data-create]").count() ? page.locator("[data-create]") : create.first()).click();
+      const dialog=page.getByRole("dialog");
+      await dialog.locator('input[name="title"]').fill("Synthetic " + route);
+      if(route==="trust-requests") await dialog.locator('[name="Email"]').fill(testAddress("pending"));
+      if(route==="trust") await dialog.locator('[name="Statement"]').fill("We review access.");
+      if(route==="policies") await dialog.locator('[name="Policy text"]').fill("Original policy");
       if (["control-crosswalk", "evidence-mapping", "audits"].includes(route)) {
         await page.locator("select[name=Control]").selectOption({ label: "Synthetic controls" });
       }
       if (["audits", "auditor"].includes(route))
         await page.locator("input[name='Auditor email']").fill(testAddress("audit"));
+      if (route === "auditor") await dialog.locator('[name="Evidence request"]').fill("Review the synthetic evidence");
       if (route === "auditor")
         await page.locator("select[name=Audit]").selectOption({ label: "Synthetic audits" });
       if (route === "evidence-mapping")
@@ -734,7 +776,7 @@ try {
           .locator("select[name=Evidence]")
           .selectOption({ label: "Synthetic evidence-vault" });
       if (route === "evidence-vault")
-        await page.locator("input[type=file]").setInputFiles({
+        await dialog.locator("input[type=file]").setInputFiles({
           name: "sample.txt",
           mimeType: "text/plain",
           buffer: Buffer.from("synthetic evidence"),
@@ -748,19 +790,33 @@ try {
       }
       if (route === "trust") {
         await page.getByLabel("Audience").selectOption("Public");
-        await page.locator("select[name=Control]").selectOption({label:"Encrypt stored evidence"});
+        const controls=await (await api.get(origin+"/api/data/controls")).json();
+        const tests=latestTests(await (await api.get(origin+"/api/data/control-tests")).json());
+        const passing=controls.find(c=>tests.has(c.id) && testHealth(c,tests.get(c.id)).passed);
+        assert(passing,"Expected a current passing business control");
+        await dialog.locator("select[name=Control]").selectOption(passing.id);
       }
       if (route === "people") await page.getByLabel("Email", { exact: true }).fill(testAddress("person"));
-      await page.getByText("Save record").click();
-      await page
-        .locator("article h3")
-        .getByText("Synthetic " + route, { exact: true })
-        .or(page.locator("h3").filter({ hasText: "Synthetic " + route }))
-        .first()
-        .waitFor({ timeout: 8000 });
+      await dialog.getByText("Save record").click();
+      await dialog.waitFor({state:"hidden",timeout:8000});
+      await page.getByText("Synthetic " + route,{exact:true}).filter({visible:true}).first().waitFor({timeout:8000});
+      if (["controls","evidence-vault","policies","audits"].includes(route)) await expand();
+      if (route==="trust") {
+        await page.reload();
+        const publication = page.getByRole("group",{name:"Review public content"});
+        await publication.getByRole("checkbox",{name:/Synthetic trust/}).check();
+        await publication.getByRole("checkbox",{name:/Show service status/}).check();
+        await Promise.all([
+          page.waitForEvent("load"),
+          publication.getByRole("button",{name:/Approve and (publish|update page)/}).click(),
+        ]);
+        await page.getByTestId("page-ready").waitFor();
+        await page.waitForFunction(()=>document.fonts.status==="loaded");
+        await page.getByText("Open public page").waitFor();
+      }
       if (route === "controls") {
-        const panel = page.locator("article").filter({hasText:"Synthetic controls"}).first();
-        await panel.getByText("Control details").click();
+        const panel = row;
+        await panel.getByText("Control details").waitFor();
         await panel.getByText("Recent tests").waitFor();
         report.flows.push("control drawer history");
       }
@@ -774,7 +830,7 @@ try {
       }
       if (route === "evidence-mapping") {
         const [mapping] = await (await api.get(origin+"/api/data/evidence-mapping")).json();
-        const [file] = await (await api.get(origin+"/api/data/evidence-vault")).json();
+        const file = (await (await api.get(origin+"/api/data/evidence-vault")).json()).find(f=>f.title==="Synthetic evidence-vault");
         const controls = await (await api.get(origin+"/api/data/controls")).json();
         assert.equal(mapping.Evidence,file.id);
         assert.equal(mapping.Control,controls.find(c=>c.title==="Synthetic controls").id);
@@ -786,9 +842,9 @@ try {
         report.flows.push("audit readiness panel");
       }
       if (route === "evidence-vault") {
-        const file = await page.getByText("Download").first().getAttribute("href");
+        const file = await row.locator('a[href^="/api/file/"]').first().getAttribute("href");
         assert.equal(await (await api.get(origin + file)).text(), "synthetic evidence");
-        const [saved] = await (await api.get(origin+"/api/data/evidence-vault")).json();
+        const saved = (await (await api.get(origin+"/api/data/evidence-vault")).json()).find(f=>f.title==="Synthetic evidence-vault");
         assert.equal((await post("/api/data/evidence-vault",{...saved,file:Buffer.from("synthetic evidence").toString("base64")})).status(),200);
         const versions = (await (await api.get(origin+"/api/data/evidence-versions")).json()).filter(v=>v.Evidence===saved.id);
         assert.deepEqual(versions.map(v=>v.Version),[1,2]);
@@ -801,11 +857,17 @@ try {
         const publicNames = async()=> (await (await api.get(origin+"/api/public/status")).json()).subprocessors;
         assert.deepEqual(await publicNames(),[]);
         assert.equal((await post("/api/data/vendors",{...vendor,"Public subprocessor":"Yes"})).status(),200);
+        assert.deepEqual(await publicNames(),[]);
+        const publication = await (await api.get(origin+"/api/trust/publication")).json();
+        const vendorItem = publication.items.find(i=>i.id===vendor.id && i.type==="Subprocessor");
+        assert(vendorItem);
+        assert.equal((await post("/api/trust/publication",{revision:publication.revision,published:true,status:true,keys:[vendorItem.key]})).status(),200);
         assert.deepEqual(await publicNames(),[vendor.title]);
         assert.equal((await post("/api/data/vendors",{...vendor,"Public subprocessor":"No"})).status(),200);
         assert.deepEqual(await publicNames(),[]);
         await page.reload();
         report.flows.push("subprocessor title opt-in and withdrawal");
+        await expand();
         await page.getByText("Start questionnaire", {exact:true}).click();
         await page.getByText("Round 1", {exact:true}).waitFor();
         const download = page.waitForEvent("download");
@@ -821,7 +883,7 @@ try {
         await page.getByLabel("Reviewer comment").first().fill("Verified against the supplied file");
         for (const input of await page.getByLabel("Item status").all()) await input.selectOption("Accepted");
         await page.getByText("Save answers and review").click();
-        await page.locator("article").getByText(/Reviewed/).first().waitFor();
+        await row.getByText(/Reviewed/).first().waitFor();
         await page.getByText("Start another round").click();
         await page.getByText("Round 2", {exact:true}).waitFor();
         const [next] = await (await api.get(origin + "/api/data/vendors")).json();
@@ -838,15 +900,16 @@ try {
         report.flows.push("vendor questionnaire and incomplete review rejection");
       }
       if (route === "policies") {
-        const card = page.locator("article").filter({hasText:"Synthetic policies"});
+        const card = row;
         for (const state of ["In review", "Approved"]) {
           await card.getByRole("button",{name:"Edit", exact:true}).click();
           await page.locator('[name="Policy text"]').fill("Revised policy");
           await page.locator('[name="Review state"]').selectOption(state);
           await page.getByText("Save record").click();
+          await expand();
           await card.getByText("Review state " + state, {exact:true}).waitFor({timeout:8000});
         }
-        const id = await card.getAttribute("id");
+        const id = await card.locator("article").getAttribute("id");
         const approved = (await (await api.get(origin + "/api/data/policies")).json()).find(row=>row.id===id);
         assert.equal((await post("/api/acknowledge",{id,version:approved.version-1})).status(),409);
         await Promise.all([
@@ -855,6 +918,7 @@ try {
         ]);
         await card.getByText(/1 acknowledgement for this version/).waitFor({timeout:5000});
         await page.reload();
+        await expand();
         await card.getByText(/1 acknowledgement for this version/).waitFor({timeout:5000});
         const events = await (await api.get(origin + "/api/data/events")).json();
         assert.equal(events.filter(e=>e.record===id && e.action==="acknowledge").length,1);
@@ -878,13 +942,14 @@ try {
         report.charts.detected += await inherent.count();
         report.charts.surfaces.push({route,title:"Inherent risk"});
         report.flows.push("risk heatmap");
-        const card = page.locator("article").filter({hasText:"Synthetic risks"});
+        const card = row;
         await card.getByRole("button",{name:"Edit",exact:true}).click();
         await page.locator('[name="Treatment"]').fill("Require a second reviewer");
         await page.locator('[name="Response"]').selectOption("Mitigate");
         for (const field of ["Likelihood","Impact","Residual likelihood","Residual impact"])
           await page.locator('[name="'+field+'"]').selectOption(field.startsWith("Residual") ? "Low" : "High");
         await page.getByText("Save record").click();
+        await expand();
         await card.getByRole("link",{name:"Require a second reviewer"}).waitFor({timeout:8000});
         await card.getByText(/Illustrative score 16, residual 4/).waitFor({timeout:5000});
         await card.screenshot({path:media+"/risk-treatment.png"});
@@ -914,12 +979,14 @@ try {
         assert.equal(pending.acceptance,"Pending");
         assert(!pending.acceptedBy);
         await page.reload();
+        await expand();
         await card.getByRole("button",{name:"Approve risk acceptance"}).click();
-        await card.getByText("Acceptance status | Approved").waitFor({timeout:5000});
+        await card.getByText("Acceptance status: Approved").waitFor({timeout:5000});
         assert.equal((await post("/api/data/risks",{...acceptance,"Review date":"2001-01-01"})).status(),200);
         assert.equal((await post("/api/risks/"+risk.id+"/accept",{revision:pending.revision})).status(),409);
         await page.reload();
-        await card.getByText("Acceptance status | Expired").waitFor({timeout:5000});
+        await expand();
+        await card.getByText("Acceptance status: Expired").waitFor({timeout:5000});
         assert.equal((await post("/api/data/risks",risk)).status(),200);
         report.flows.push("risk acceptance approval and expiry");
         report.flows.push("risk treatment and residual score");
@@ -934,6 +1001,7 @@ try {
           const saved = await post("/api/data/people",{title:"Campaign "+Status,Email,Status});
           assert.equal(saved.status(),200);
         }
+        await page.getByText("Start a review campaign",{exact:true}).click();
         await page.getByLabel("System to review").fill("Synthetic system");
         await page.getByText("Start review").click();
         await page.getByText("1 review entries created").waitFor({ timeout: 5000 });
@@ -962,8 +1030,18 @@ try {
           page.waitForEvent("download"),
           page.getByText("Download audit pack").click(),
         ]);
-        assert.equal(download.suggestedFilename(), "audit.json");
-        const pack = JSON.parse(readFileSync(await download.path(), "utf8"));
+        assert.equal(download.suggestedFilename(), "audit-pack.zip");
+        const zip = readFileSync(await download.path());
+        const entries = readZip(zip);
+        const sums = Object.keys(entries).filter(name=>name!=="SHA256SUMS.txt").sort()
+          .map(name=>createHash("sha256").update(entries[name]).digest("hex")+"  "+name+"\n").join("");
+        assert.equal(entries["SHA256SUMS.txt"].toString(),sums);
+        const exported = JSON.parse(entries["manifest.json"].toString());
+        assert.equal(exported.audit.id,saved.id);
+        assert.deepEqual(exported.samples[0].selected,preview.population.map(item=>item.id));
+        const archive = await api.get(origin+"/api/pack/"+saved.id);
+        assert.match(archive.headers()["content-disposition"],/audit\.json/);
+        const pack = await archive.json();
         const {manifest, ...contents} = pack;
         const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
         assert.equal(manifest.contentSha256, sha256(JSON.stringify(contents)));
@@ -1028,11 +1106,16 @@ try {
       assert(records.length>0);
       const field={controls:"Test result",access:"Decision",policies:"Review state","evidence-vault":"freshness"}[route];
       const expected=new Map();
+      const latest=route==="controls" ? latestTests(await (await api.get(origin+"/api/data/control-tests")).json()) : null;
       for(const record of records) {
-        const label=record[field] || "Unassigned";
+        const test=latest && testHealth(record,latest.get(record.id));
+        const label=test ? (!test.result || ["Not run","Skipped"].includes(test.result) || !Number.isFinite(test.time) || test.time>Date.now()
+          ? "Not tested" : test.result==="Passed" && !test.passed ? test.reason : test.result)
+          : record[field] || ({access:"Pending",policies:"Draft","evidence-vault":"Missing"})[route];
         expected.set(label,(expected.get(label)||0)+1);
       }
-      assert.deepEqual((await chart.locator("text").allTextContents()).map(t=>t.trim()).sort(),
+      const labels=await chart.locator("xpath=../table//th").allTextContents();
+      assert.deepEqual(labels.map((label,i)=>label.replace(/, \d+ percent of \d+$/,"")+" "+counts[i]).sort(),
         [...expected].map(([label,n])=>label+" "+n).sort());
       assert.equal(counts.reduce((sum,n)=>sum+Number(n),0),records.length);
       assert.deepEqual(await chart.locator("text").evaluateAll(nodes=>nodes.map(n=>n.textContent.split(" ").pop())),counts);
@@ -1084,7 +1167,13 @@ try {
     assert.deepEqual(errors, []);
     report.routes.push({path:"/"+route, role:"admin", status:navigation.status(), consoleErrors:0, pageErrors:0, failedRequests:0, links, screenshot});
     console.log("checked", route);
+    } catch (error) {
+      failures.push(error);
+      const frame=error.stack?.match(/selfhost-e2e\.mjs:(\d+)/)?.[1];
+      console.error("Review issue", route, frame, error.name, error.code==="ERR_ASSERTION" ? error.message.split("\n")[0].slice(0,100) : "");
+    }
   }
+  if (failures.length) throw new AggregateError(failures,"Browser route checks failed");
 
   await waitForBudget(6 * kinds.length + 55);
   await verifyDataAccess("admin",api);
@@ -1100,15 +1189,17 @@ try {
   assert.equal((await failedDraw.json()).code,"after-period");
   const emptyPack = await (await api.get(origin+"/api/pack/"+otherAudit)).json();
   assert.deepEqual([emptyPack.samples,emptyPack.requests,emptyPack.manifest.files],[[],[],[]]);
-  const sibling = await post("/api/data/auditor", {title:"Other request", Audit:otherAudit,
+  const sibling = await post("/api/data/auditor", {title:"Other request", Audit:otherAudit, Status:"Open", "Evidence request":"Other evidence",
     "Auditor email":testAddress("audit")});
   assert.equal(sibling.status(),200);
   const siblingId = (await sibling.json()).id;
   const manager = await browser.newContext({storageState:await context.storageState()});
   const manage = await manager.newPage();
-  await manage.goto(origin + "/audits");
+  await manage.goto(origin + "/audits?engagement="+audit);
   const created = manage.waitForResponse(r => r.url() === origin + "/api/invite");
-  await manage.locator("article").filter({hasText:"Synthetic audits"}).getByRole("button",{name:"Invite the auditor"}).click();
+  const auditRow = manage.locator("tbody").filter({has:manage.locator("article h3").filter({hasText:"Synthetic audits"})});
+  await auditRow.getByRole("button",{name:"Show details"}).click();
+  await auditRow.getByRole("button",{name:"Invite the auditor"}).click();
   const invite = await (await created).json();
   await manage.getByLabel("Invite link").waitFor();
   await manage.getByRole("button",{name:"Revoke access"}).waitFor();
@@ -1129,7 +1220,10 @@ try {
   report.roles.auditor = 1;
   await auditorPage.screenshot({path:media+"/auditor-invite.png"});
   const visible = await (await outsider.request.get(origin + "/api/data/auditor")).json();
-  assert.ok(visible.length > 0 && visible.every((r) => r.Audit === audit && r["Auditor email"] === testAddress("audit")));
+  const assigned = (await (await api.get(origin+"/api/data/auditor")).json())
+    .filter(r=>r.Audit===audit && r["Auditor email"]===testAddress("audit"));
+  assert.ok(visible.length > 0 && visible.every(r=>r.Audit===audit && !("Auditor email" in r)));
+  assert.deepEqual(visible.map(r=>r.id).sort(),assigned.map(r=>r.id).sort());
   assert.ok(visible.every((r) => !("objectId" in r)));
   assert.equal((await outsider.request.get(origin+"/api/audits/"+audit+"/population")).status(),403);
   report.auditChecks.auditorScopeAfterFailure = true;
@@ -1148,8 +1242,9 @@ try {
   assert.equal((await post("/api/auditor/" + siblingId + "/comment",{message:"Reviewed"},outsider.request)).status(),404);
   const revoked = manage.waitForResponse(r => r.url().endsWith("/" + invite.id + "/revoke"));
   await manage.getByRole("button",{name:"Revoke access"}).click();
+  await manage.getByRole("dialog").getByRole("button",{name:"Revoke access",exact:true}).click();
   assert.equal((await revoked).status(),200);
-  await manage.getByText(/Revoked/).first().waitFor();
+  await manage.getByRole("region",{name:"Issued invitations"}).getByText("Revoked",{exact:true}).filter({visible:true}).waitFor();
   await manager.close();
   report.flows.push("audit-specific invitation and browser revocation");
   assert.equal((await outsider.request.get(origin + "/api/data/auditor")).status(), 401);
@@ -1160,25 +1255,30 @@ try {
   const visitor = await browser.newContext();
   const guestPage = await visitor.newPage();
   await guestPage.goto(origin + "/public");
+  await guestPage.getByRole("button",{name:"Request Access",exact:true}).click();
   await guestPage.getByLabel("Work email").fill(testAddress("reader"));
   await guestPage.getByLabel("Company", { exact:true }).fill("Example customer");
-  await guestPage.getByLabel("Requested documents or packs").fill("Review statements");
-  await guestPage.getByText("Send request").click();
-  await guestPage.getByText("Request sent.", {exact:false}).waitFor();
+  await guestPage.locator('textarea[name="reason"]').fill("Review statements");
+  await guestPage.getByRole("dialog").getByRole("button",{name:"Request access",exact:true}).click();
+  await guestPage.getByText(/Request received/).waitFor();
   // No recording on the approval page, which displays a one-time invite link.
   for (const [title, email] of [["General NDA", ""], ["Unassigned NDA", ""], ["Named reader", testAddress("reader")], ["Other reader", testAddress("other")]]) {
-    const saved = await post("/api/data/trust", { title, Readers: title === "General NDA" ? "Every approved reader" : "", Audience: "NDA approved", "Approved email": email, Statement: "Restricted" });
-    assert.equal(saved.status(), 200);
+    const saved = await post("/api/data/trust", { title, Readers: title === "General NDA" ? "Every approved reader" : "Named reader", Audience: "NDA approved", "Approved email": email, Statement: "Restricted" });
+    assert.equal(saved.status(), title==="Unassigned NDA" ? 400 : 200,title);
   }
   const approver = await browser.newContext({storageState: await context.storageState()});
   const approvalPage = await approver.newPage();
   await approvalPage.goto(origin + "/trust-requests");
   const outcome = approvalPage.waitForResponse(r => r.url().endsWith("/approve"));
-  await approvalPage.locator("article").filter({hasText:"Example customer"}).getByRole("button",{name:/Approve/}).click();
+  const decision = approvalPage.locator("tr").filter({hasText:testAddress("reader")}).locator("[data-trust-request]");
+  for(const name of ["General NDA","Named reader"]) await decision.getByRole("checkbox",{name:new RegExp(name)}).check();
+  await decision.getByRole("button",{name:"Approve for 30 days"}).click();
+  assert.equal((await outcome).status(),200);
   const approved = await (await outcome).json();
   await approver.close();
   assert.equal((await post(new URL((await outcome).url()).pathname, {})).status(),409);
   const later=await post("/api/data/trust",{title:"Later statement",Readers:"Every approved reader",Audience:"NDA approved",Statement:"Restricted"});
+  assert.equal(later.status(),200);
   const laterId=(await later.json()).id;
   await guestPage.goto(approved.link);
   await guestPage.waitForURL(origin + "/trust");
@@ -1304,7 +1404,8 @@ try {
   try {
     execFileSync(
       "docker",
-      [...command, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "150"],
+      // The worker writes schedule records immediately. Restore before its first run.
+      [...command, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "150", "api", "web"],
       options,
     );
     const restoreContainer = execFileSync("docker",[...command,"ps","-q","api"],{env:options.env,encoding:"utf8"}).trim();
@@ -1325,8 +1426,8 @@ try {
     });
     const manifestVerified = restoreOutput.split(/\r?\n/).includes("Attachment manifest verified");
     assert.equal(manifestVerified, true);
-    const restored = await (await api.get(dr + "/api/public")).json();
-    assert.equal(restored[0]?.title, "Synthetic trust");
+    assert.deepEqual(await (await api.get(dr + "/api/public")).json(),[]);
+    execFileSync("docker",[...command,"up","-d","--no-build","--pull","never","--wait","worker"],options);
 
     const closed = await browser.newPage();
     await closed.goto(dr+"/help");
@@ -1337,6 +1438,15 @@ try {
     const replay = await browser.newContext({ recordVideo:{dir:recordings} });
     const recovered = replay.request;
     assert.equal((await recovered.post(dr+"/api/login",{headers:{Origin:dr},data:{password}})).status(),200);
+    // A destination administrator must approve publication independently.
+    const publication=await (await recovered.get(dr+"/api/trust/publication")).json();
+    assert.equal(publication.published,false);
+    const statementToRestore=publication.items.find(item=>item.title==="Synthetic trust");
+    assert(statementToRestore);
+    assert.equal((await recovered.post(dr+"/api/trust/publication",{headers:{Origin:dr},
+      data:{revision:publication.revision,published:true,status:true,keys:[statementToRestore.key]}})).status(),200);
+    const restored=await (await api.get(dr+"/api/public")).json();
+    assert.deepEqual(restored.map(item=>item.title),["Synthetic trust"]);
     const recoveredPack=await (await recovered.get(dr+"/api/pack/"+requestAudit)).json();
     assert.deepEqual(recoveredPack.files,mixedPack.files);
     const matches = await recovered.post(dr + "/api/search", { headers:{Origin:dr}, data:{query:"Synthetic controls"} });

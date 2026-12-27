@@ -224,6 +224,14 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
           ))}
         </div>
       </div>
+      {!library && source.length >= 5 && <div className="grid gap-4 md:grid-cols-2">
+        <Chart bare heading="h3" title="Requirements by status" counts={Object.fromEntries(
+          statuses.map(name => [name, source.filter(row => label(row) === name).length]))} />
+        <Chart bare heading="h3" title="Control links by requirement" counts={{
+          Linked: source.filter(stages.Mapped).length,
+          Unlinked: source.filter(row => !stages.Mapped(row)).length,
+        }} />
+      </div>}
       <div role="group" aria-label="Requirement progress" className="grid gap-3 sm:grid-cols-3">
         {Object.entries(stages).map(([name, matches]) => {
           const count = source.filter(matches).length;

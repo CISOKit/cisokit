@@ -176,7 +176,12 @@ for (const file of shipped) {
         ((harness && /execFileSync\(\s*"docker"/.test(source.split(/\r?\n/).slice(i,i+2).join(" "))) ||
          (file==="scripts/selfhost-review.mjs" && line.includes("spawn"+"Sync(command,args,")) ||
          (file==="scripts/envelope-probe.mjs" && line.trim()==="const result = spawn"+"Sync(process.execPath, args, {"));
-      const entry = (fixedTables || localCommand) && exceptions.find(e=>e.file===file && e.rule===rule && Date.parse(e.expires)>Date.now());
+      // Operator checks are specific to the entire reviewed script, including argument construction.
+      const operatorCommand = rule==="subprocess" && /^scripts\/cisokit-(setup|doctor|restore-drill)\.mjs$/.test(file) &&
+        /spawnSync\("(docker|icacls)",/.test(line) && line.includes("shell:false,windowsHide:true");
+      const entry = exceptions.find(e=>e.file===file && e.rule===rule && Date.parse(e.expires)>Date.now() &&
+        (fixedTables || localCommand || (operatorCommand &&
+          e.sha256===createHash("sha256").update(source.replaceAll("\r\n","\n")).digest("hex"))));
       const reason = entry?.reason;
       builtin.push({file,line:i+1,rule,decision:reason?"accepted":"review",reason,expires:entry?.expires});
     }

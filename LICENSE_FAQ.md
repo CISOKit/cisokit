@@ -10,7 +10,7 @@ CISOKit Self-Hosted Edition uses the PolyForm Shield License 1.0.0, a source-ava
 
 ## Ask us first
 
-Write to licensing@cisokit.com. Depending on the facts these may or may not compete, and we are happy to confirm in writing.
+Email the licensing team using the mailbox named `licensing` at the domain `cisokit.com`. Depending on the facts these may or may not compete, and we are happy to confirm in writing.
 
 - Hosting it for paying clients as part of a managed service, consulting or vCISO practice.
 - Bundling it with a product you sell.

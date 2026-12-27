@@ -1,6 +1,6 @@
 import {spawnSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
-import {existsSync,mkdirSync,readFileSync,writeFileSync} from "node:fs";
+import {existsSync,lstatSync,mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {sourceDigest} from "./source-digest.mjs";
 
@@ -44,8 +44,11 @@ try {
   node("source","scripts/selfhost-check.mjs","--copy-report");
   const npm = process.env.npm_execpath;
   if (!npm || !/npm-cli\.js$/.test(npm)) throw Error("Use npm run review:docker");
-  step("sbom-full",process.execPath,[npm,"sbom","--offline","--sbom-format","cyclonedx"],"full.cdx.json");
-  node("unit","node_modules/vitest/vitest.mjs","run","--config","selfhost/tests.config.mjs","--reporter=json","--outputFile="+dir+"unit.json");
+  // npm treats a junction as a workspace and traverses unrelated development dependencies.
+  // The runtime inventory is still matched against the installed image.
+  const inventoryArgs = lstatSync("node_modules").isSymbolicLink() ? ["--package-lock-only"] : [];
+  step("sbom-full",process.execPath,[npm,"sbom","--offline",...inventoryArgs,"--sbom-format","cyclonedx"],"full.cdx.json");
+  node("unit","node_modules/vitest/vitest.mjs","run","--config","selfhost/tests.config.mjs","--maxWorkers=4","--reporter=json","--outputFile="+dir+"unit.json");
   step("format","terraform",["-chdir=deploy/aws","fmt","-check"]);
   for (const command of ["validate","test"])
     step(command,"terraform",["-chdir=deploy/aws",command,"-no-color"],"terraform-"+command+".log");

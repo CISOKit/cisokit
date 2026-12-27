@@ -256,7 +256,7 @@ describe("exports", () => {
     expect(html).toContain("@media print");
     expect(html).toContain(input.summary.digest);
     expect(html).toContain("Integrity check: verified");
-    expect(html).not.toMatch(/[–—]/);
+    expect(html).not.toMatch(/[\u2013\u2014]/);
     expect(reportHtml({ ...input, state: "mismatch" })).toContain("FAILED, do not rely on this report");
   });
 

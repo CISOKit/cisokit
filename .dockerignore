@@ -17,6 +17,16 @@
 **/*.test.*
 **/.env*
 
+!src/lib/evidence-upload.ts
+!src/components/ui/Density.tsx
+!src/components/ui/ActionDialog.tsx
+!src/components/auditor/Discussion.tsx
+!src/lib/auditor-portal/review.ts
+!src/components/risk-register/RiskLifecycle.tsx
+!src/components/risk-register/RiskRemediation.tsx
+!src/components/risk-register/RiskTimeline.tsx
+!src/components/risk-register/RiskHierarchy.tsx
+!src/components/risk-register/RiskFormDialog.tsx
 !src/components/primitives/Stack.tsx
 !src/components/primitives/Surface.tsx
 !src/components/primitives/Typography.tsx

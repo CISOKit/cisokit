@@ -133,18 +133,16 @@ Stop if the project or volumes belong to an earlier drill. Compare the checksum 
 ```powershell
 $env:REVIEW_PORT = '18190'
 $env:PUBLIC_ORIGIN = 'http://127.0.0.1:18190'
-docker compose -p cisokit-drill up -d --no-build --wait
+docker compose -p cisokit-drill up -d --no-build --wait api web
 if ($LASTEXITCODE) { throw 'Drill startup failed' }
-docker compose -p cisokit-drill stop worker
-if ($LASTEXITCODE) { throw 'Could not pause collection' }
 ./scripts/restore-local.ps1 -Archive .local-review/review.cskx
 ```
 
-Use the masked prompt. For a negative test first try an intentionally incorrect drill passphrase against the empty destination and require refusal. Then rerun the helper with the correct one. Never run Setup first. The loader locks `records` and refuses existing rows except `snapshot`. It rejects a configured external database, evidence bucket or KMS key and accepts only an unset or local HTTP loopback origin with a port.
+Keep the worker offline until the restore finishes. Its first scheduled run writes records that make the destination ineligible for restore. Use the masked prompt. For a negative test first try an intentionally incorrect drill passphrase against the empty destination and require refusal. Then rerun the helper with the correct one. Never run Setup first. The loader locks `records` and refuses existing rows except `snapshot`. It rejects a configured external database, evidence bucket or KMS key and accepts only an unset or local HTTP loopback origin with a port.
 
 For current archives look for `Attachment manifest verified` followed by `Restored local archive`. The first message precedes database insertion. It cannot establish completion on its own. Older archives without a manifest require an independent known-file check. Uploads occur before row insertion. A database rollback cannot undo writes to the object store, so retry a partial restore on fresh disposable storage.
 
-Open the drill origin, compare register counts and file hashes, then run `docker compose -p cisokit-drill start worker`. Confirm a new collection. The loader reseals under the destination key, restores row timestamps and recomputes lookup and search terms. Compare application data because resealing changes ciphertext.
+Open the drill origin, compare register counts and file hashes, then run `docker compose -p cisokit-drill up -d --no-build --wait worker`. Confirm a new collection. The loader reseals under the destination key, restores row timestamps and recomputes lookup and search terms. Compare application data because resealing changes ciphertext.
 
 After recording results, verify the Docker context and disposable project again. Only when its volumes are approved for destruction use `docker compose -p cisokit-drill down -v`. Close the drill shell. Dispose of temporary copies according to the recovery plan.
 

@@ -6,7 +6,9 @@ export const unsafeRole = `EXISTS (
     AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolname='cisokit_owner')
 )`;
 
+const roleQuery = `SELECT ${unsafeRole} AS unsafe`;
+
 export async function requireRestrictedRole(client) {
-  const {rows:[role]} = await client.query("SELECT " + unsafeRole + " AS unsafe");
+  const {rows:[role]} = await client.query(roleQuery);
   if (role?.unsafe !== false) throw Error("Unsafe database role");
 }

@@ -335,7 +335,7 @@ Both editions share the same core readiness and evidence workflows. The shared m
 
 ## License and support
 
-CISOKit is source-available and free to self-host under the [PolyForm Shield License 1.0.0](LICENSE). You may use, copy, modify and share it for any purpose that does not compete with CISOKit, including running it inside a for-profit business. What you may not do is use it to provide a product or service that competes with CISOKit. This summary is not the license. If it differs from [LICENSE](LICENSE), LICENSE controls. See [LICENSE_FAQ.md](LICENSE_FAQ.md) for examples, and ask us at licensing@cisokit.com if your use is not covered.
+CISOKit is source-available and free to self-host under the [PolyForm Shield License 1.0.0](LICENSE). You may use, copy, modify and share it for any purpose that does not compete with CISOKit, including running it inside a for-profit business. What you may not do is use it to provide a product or service that competes with CISOKit. This summary is not the license. If it differs from [LICENSE](LICENSE), LICENSE controls. See [LICENSE_FAQ.md](LICENSE_FAQ.md) for examples and contact instructions if your use is not covered.
 
 Required notices and third-party attributions are in [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Keep them with any copy you distribute. Third-party components stay under their own licenses.
 

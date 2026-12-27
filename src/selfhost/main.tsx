@@ -1240,6 +1240,8 @@ export function App() {
       : null;
   const records = generic ? (
     <Surface as="section" aria-label={(navLabels[route] ?? pages[route]) + " records"} className="grid gap-3" data-list-first={route}>
+      {["evidence-mapping","actions","audits","assets","integrations"].includes(route) &&
+        <h2 className="!m-0 text-base font-semibold">{({ "evidence-mapping":"Evidence links",actions:"Remediation tasks",audits:"Audit engagements",assets:"Asset inventory",integrations:"Integration inventory" } as Record<string,string>)[route]}</h2>}
       <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
         urlKey={route} exportName={exportNames[route]} savedViews
         selectable={bulk.length > 0} bulkActions={bulk}
@@ -1430,7 +1432,7 @@ export function App() {
           })}
           <div className="sidebar-foot">
             <Appearance theme={theme}/>
-            {["help", "system", "hosting"].filter(k => !sample && visible(k)).map(k => (
+            {["help", "system"].filter(k => !sample && visible(k)).map(k => (
               <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{pages[k]}</a>
             ))}
           </div>

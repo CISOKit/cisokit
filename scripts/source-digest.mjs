@@ -88,6 +88,7 @@ export const packageFiles = [
     "CLOUD_PARITY_UPGRADE_PLAN",
     "BACKUP_AND_DR",
     "GRC_INVENTORY",
+    "EMAIL_SETUP",
     "HARDENING",
     "MANAGED_HOSTING",
     "OKTA_SETUP",

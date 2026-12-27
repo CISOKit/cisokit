@@ -46,13 +46,13 @@ try {
       [["info"], "Start Docker and check docker info."],
       [["compose",...files,"config","--quiet"], "Run docker compose " + files.join(" ") + " config --quiet from the repository root and correct the reported settings."],
     ]) {
-      const p = spawnSync("docker",args,{stdio:"ignore",env:{...process.env,...env}});
+      const p = spawnSync("docker",args,{shell:false,windowsHide:true,stdio:"ignore",env:{...process.env,...env}});
       if (p.status !== 0) throw Error("Docker preflight failed. " + fix);
     }
     const ports = v.target === "docker-prod" ? [80,443] : [port];
     for (const port of ports) await new Promise((resolve,reject) => { const s=createServer(); s.once("error",e=>e.code === "EACCES" ? resolve() : reject(Error(`Port ${port} unavailable. Stop the service using it, then retry setup.`))); s.listen(port,"0.0.0.0",()=>s.close(resolve)); });
   }
-  const secure = path => { if (process.platform === "win32") { const account = process.env.USERDOMAIN + "\\" + process.env.USERNAME; const result = spawnSync("icacls",[path,"/inheritance:r","/grant:r",account + ":(F)"],{stdio:"ignore"}); if (result.status !== 0) throw Error("Unable to secure file ACL"); } else chmodSync(path,0o600); };
+  const secure = path => { if (process.platform === "win32") { const account = process.env.USERDOMAIN + "\\" + process.env.USERNAME; const result = spawnSync("icacls",[path,"/inheritance:r","/grant:r",account + ":(F)"],{shell:false,windowsHide:true,stdio:"ignore"}); if (result.status !== 0) throw Error("Unable to secure file ACL"); } else chmodSync(path,0o600); };
   const fd = openSync(v.out, v.force ? "w" : "wx", 0o600); try { secure(v.out); writeFileSync(fd,Object.entries(env).map(([k,val]) => `${k}=${JSON.stringify(val)}`).join("\n")+"\n"); } finally { closeSync(fd); }
   let passwordPath = null;
   if (!previous.ADMIN_HASH) { passwordPath = v.out + ".admin-password"; const passwordFd = openSync(passwordPath,"wx",0o600); try { secure(passwordPath); writeFileSync(passwordFd,password + "\n"); } finally { closeSync(passwordFd); } }
