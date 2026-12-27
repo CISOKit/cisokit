@@ -9,7 +9,8 @@ import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip, safeName, writeZip } from "./audit-pack.mjs";
 import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
-import { acceptanceStatus, riskAssessment, syncTreatment } from "./risk-register.mjs";
+import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLifecycle, stampActionLifecycle, ownsRisk } from "./risk-register.mjs";
+import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
 import { trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
 import { validDate, validPeriod, versionsFor, populationReader, mappingReceipt, validPriorAudit, yearOverYear } from "./audit-period.mjs";
 import { scimConfigured } from "./sso-presets.mjs";
@@ -731,7 +732,10 @@ export async function createApi(mailDeps = {}) {
       rows = rows.filter(mapping => current.has(mapping.Evidence));
     }
     if (kind === "access") return res.json(accessRows(rows, req.user, actorOf(req.user)));
-    if (kind === "risks") return res.json(rows.map(row=>({...row, ...riskAssessment(row)})));
+    if (kind === "risks") {
+      const actions = await db.list("actions");
+      return res.json(rows.map(row=>({...row, ...riskAssessment(row, actions)})));
+    }
     if (kind === "evidence-vault") {
       const files = fileDeadlines(rows.filter(row => !row.supersededBy && !!row.archivedAt === (req.query.archived === "1")), await db.list("controls"), await db.list("evidence-mapping"));
       const locked = await lockedEvidenceIds(db);
@@ -1832,7 +1836,9 @@ export async function createApi(mailDeps = {}) {
     const status = await db.transaction(async store=>{
       const risk = await store.lockRecord("risks",req.params.id);
       if (!risk) return 404;
-      if (!risk.revision || risk.revision !== req.body?.revision || acceptanceStatus(risk)!=="Pending") return 409;
+      if (!risk.revision || risk.revision !== req.body?.revision || risk.closedAt || acceptanceStatus(risk)!=="Pending") return 409;
+      // Separation of duties: the risk owner cannot approve their own acceptance. The local operator may.
+      if (!req.user.local && ownsRisk(risk, actor)) return 403;
       const {id,...data} = risk;
       await store.put("history",{kind:"risks", previous:risk});
       await store.put("risks",{...data,revision:randomUUID(),acceptedBy:actor,acceptedAt:new Date().toISOString()},id);
@@ -1874,6 +1880,10 @@ export async function createApi(mailDeps = {}) {
     if (kind === "auditor" && data.Status === "Accepted") return res.status(403).json({code:"use-accept-route", message:"Use the acceptance action to accept evidence."});
     if (kind === "auditor" && !["Open", "Responded", "Returned"].includes(data.Status)) return res.sendStatus(400);
     if (["auditor","actions"].includes(kind) && data["Due date"] && !validDate(data["Due date"])) return res.sendStatus(400);
+    if (kind==="risks") {
+      const invalid = validateRisk(data, {id:req.body.id, risks:await db.list("risks"), evidence:await db.list("evidence-vault")});
+      if (invalid) return res.status(400).json(invalid);
+    }
     if (kind==="risks") data.revision = randomUUID();
     for (const field of ["Residual likelihood", "Residual impact"])
       if (data[field] && !levels.includes(data[field])) return res.sendStatus(400);
@@ -1910,6 +1920,11 @@ export async function createApi(mailDeps = {}) {
     if (kind === "evidence-vault" && previous?.supersededBy) return res.status(409).json({code:"superseded", message:"This is an earlier version. Upload a new version of the current file instead.", fix:{href:"/evidence-vault#"+previous.supersededBy, label:"Open current version"}});
     if (await evidenceLocked(db, kind, previous)) return lockedResponse(res);
     for (const key of hidden[kind] ?? []) if (previous && key in previous) data[key] = previous[key];
+    if (kind === "risks" && previous?.closedAt)
+      return res.status(409).json({code:"closed-risk",message:"This risk is closed. Reopen it before editing.",
+        fix:{href:"/risks?risk="+id,label:"Open the risk"}});
+    if (kind === "risks") carryLifecycle(data, previous);
+    if (kind === "actions") stampActionLifecycle(data, previous, actorOf(req.user));
     if (kind === "access") {
       // Editors can record decisions but cannot take over or redefine a review.
       if (previous && !req.user.admin && ["Reviewer","Account","System"].some(key => data[key] !== (previous[key] || "")))
@@ -2090,6 +2105,7 @@ export async function createApi(mailDeps = {}) {
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
   }});
   mountInteractivity(app, { db, actorOf });
+  mountRiskRegister(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   app.use(async (err, req, res, next) => {
     log("rejected");

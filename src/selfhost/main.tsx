@@ -28,7 +28,6 @@ import {
   Building2, ClipboardCheck, FileText, Globe, Link2, ListChecks, Network, Plug, Plus, Server, ShieldAlert,
   ShieldCheck, UserCheck, Users, type LucideIcon,
 } from "lucide-react";
-import { riskScore } from "@/lib/risk-register/scoring";
 import { ControlChip } from "./pages/Evidence";
 import { Controls, ControlPlaybookHost, RECORDS_CHANGED_EVENT, playbookRoutes } from "./pages/Controls";
 import { Audits } from "./pages/Audits";
@@ -39,7 +38,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import Surface from "@/components/primitives/Surface";
 import Stack from "@/components/primitives/Stack";
-import { RiskRegister, RiskTreatment, Score, openRiskDrawer, residualScore } from "./pages/RiskRegister";
+import { RiskRegister, RiskTreatment, openRiskDrawer, riskColumns, riskFilters, riskStatusLabel } from "./pages/RiskRegister";
+import { RiskFormDialog } from "@/components/risk-register/RiskFormDialog";
 import { formatDay, isoDay } from "@/lib/format";
 import {
   sampleRoutes, providers,
@@ -714,8 +714,8 @@ export function App() {
           }
           if (route === "risks") {
             // Mitigating control chips read control titles and results. A denied read leaves them as not found.
-            const [actions, controls] = await Promise.all(["actions", "controls"].map(async k => (await optionalRows(k)) ?? []));
-            setReferences({ actions: sample ? [] : actions, controls });
+            const [actions, controls, evidence] = await Promise.all(["actions", "controls", "evidence-vault"].map(async k => (await optionalRows(k)) ?? []));
+            setReferences({ actions: sample ? [] : actions, controls, "evidence-vault": evidence });
           }
           if (route === "policies") {
             setAcks(await api<Row[]>("data/acknowledgements"));
@@ -1099,7 +1099,7 @@ export function App() {
       case "controls": return controlStatus(r, testsByControl.get(r.id));
       case "policies": return r["Review state"] || "Draft";
       case "vendors": return vendorStatus(r, today);
-      case "risks": return r.acceptance || (overdue(r["Review date"]) ? "Review overdue" : r.Response || "Open");
+      case "risks": return riskStatusLabel(r, today);
       case "actions": return r.Status || "Open";
       case "audits": return r.closedAt ? "Closed" : r.draw ? "Sample drawn" : (r.preview as unknown as { ready?: boolean })?.ready ? "Ready to sample" : "In preparation";
       case "access": return r.Decision || "Pending";
@@ -1135,10 +1135,7 @@ export function App() {
         filter: { label: "Tier", plural: "tiers", values: r => [r.Tier || "Not set"] } },
       { label: "Questionnaire", filter:r => r["Questionnaire status"] || "Not started", render: r => r["Questionnaire status"] || muted("Not started") },
     ],
-    risks: [
-      { label: "Inherent", sortValue: r => riskScore(r.Likelihood, r.Impact), render: r => <Score score={riskScore(r.Likelihood, r.Impact)}/> },
-      { label: "Residual", sortValue: r => residualScore(r) ?? undefined, render: r => <Score score={residualScore(r)}/> },
-    ],
+    risks: riskColumns(),
     actions: [{
       label: "Linked to",
       sortValue: r => linkedTo(r, linkSources)?.label ?? "",
@@ -1277,7 +1274,7 @@ export function App() {
           ? [{label:"Outcome", plural:"outcomes", values:r => [["Failed","Error"].includes(statusFor(r)) ? "Failed or in error" : "Other"]}]
           : route === "risks" ? [{label:"Review", plural:"review dates", values:r =>
           risksToReview([r], today).length ? ["due"] :
-          r.acceptance === "Approved" && Date.parse(r["Review date"]) <= Date.now() + 30 * 86400000 ? ["expiring"] : ["current"]}] : route === "actions" ?
+          r.acceptance === "Approved" && Date.parse(r["Review date"]) <= Date.now() + 30 * 86400000 ? ["expiring"] : ["current"]}, ...riskFilters] : route === "actions" ?
           [{label:"Work",plural:"work states",values:r => [openActions([r],today).open ? "Open" : "Closed"]}] : []}
         status={statusFor} columns={moduleColumns[route]} owner={!ownerless.includes(route)}
         due={dueFor} dueLabel={route in dueLabels ? dueLabels[route] : "Due date"}
@@ -1304,7 +1301,7 @@ export function App() {
         detail={recordDetail}
         actions={route === "risks" ? r => <>
           <RowButton onClick={() => openRiskDrawer(r.id)}>Details</RowButton>
-          {writable && <RowButton onClick={() => setSheet(r)}>Edit</RowButton>}
+          {writable && !r.closedAt && <RowButton onClick={() => setSheet(r)}>Edit</RowButton>}
         </> : writable ? r => route === "audits" && r.closedAt ? null : <RowButton onClick={() => setSheet(r)}>Edit</RowButton> : undefined}/>
     </Surface>
   ) : null;
@@ -1878,7 +1875,8 @@ export function App() {
                 )}
                 {route === "risks" && (
                   <RiskRegister rows={rows} actions={references.actions} controls={references.controls}
-                    controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}>{records}</RiskRegister>
+                    controlsBase={pageHref("controls")} history={!sample} href={id => pageHref("risks") + "#" + id}
+                    evidence={references["evidence-vault"]} writable={writable && !sample} admin={admin && !sample}>{records}</RiskRegister>
                 )}
                 {route === "access" && admin && !sample && <EmailBatch access/>}
                 {route === "access" && !sample && <AccessReview rows={rows as unknown as AccessEntry[]} refresh={async () => setRows(await api<Row[]>("data/access"))}/>}
@@ -1963,7 +1961,11 @@ export function App() {
                   </Surface>
                 )}
                 {statusChart}
-                {sheet && fields.length > 0 && (
+                {sheet && fields.length > 0 && route === "risks" && (
+                  <RiskFormDialog risk={sheet} risks={rows} controls={references.controls || []} evidence={references["evidence-vault"] || []}
+                    onClose={() => setSheet(null)} onSave={saveSheet}/>
+                )}
+                {sheet && fields.length > 0 && route !== "risks" && (
                   <RecordSheet title={sheet.id ? "Edit " + (nouns[route] ?? "record") : createLabels[route] ?? "New " + (nouns[route] ?? "record")}
                     onClose={() => setSheet(null)} onSave={saveSheet} description={sheetNote}>
                     {recordFields(sheet)}
