@@ -6,6 +6,11 @@ import type { SaveRecord } from "@/components/ui/sheet";
 
 type Row = Record<string,string>;
 
+export function trustAudience(row: Row) {
+  if (row.Audience === "Public" && (!row.title?.trim() || !row.Statement?.trim())) return "Incomplete";
+  return row.Audience || "Private";
+}
+
 export function QuestionnaireLink() {
   return <a href="/vendors#security-questionnaires">Security Questionnaires</a>;
 }

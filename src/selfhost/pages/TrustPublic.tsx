@@ -13,10 +13,12 @@ export type Status = {
   areas: (Monitor & { name: string })[];
   counts: Record<string, number>;
   updated: string | null;
-  components: { name: string; status: string }[];
+  generatedAt?: string;
+  snapshotState?: "Unavailable" | "Current" | "Expired";
+  components: { name: string; status: string; source?: string }[];
 };
 const known = (value?: string) => value?.trim() && value.trim().toLowerCase() !== "unknown";
-const healthy = (value: string) => /^(passing|operational|healthy)$/i.test(value.trim());
+const healthy = (value: string) => /^(passing|operational|healthy|reachable)$/i.test(value.trim());
 
 function Indicator({ value, label = "" }: { value: string; label?: string }) {
   return <span className="inline-flex items-center gap-2 text-sm">
@@ -54,18 +56,19 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
   const named = company?.trim() || "";
   const organization = named || "This organization";
   const areas = status?.areas?.filter(area => known(area.state)) ?? [];
-  const allServices = status?.components ?? [];
-  const services = allServices.filter(service => known(service.status));
-  const unreported = allServices.length - services.length;
-  const counts = Object.entries(status?.counts ?? {}).filter(([name, count]) => known(name) && count > 0);
-  const monitored = counts.reduce((total, [, count]) => total + count, 0);
-  const rows = documents ?? published ?? [];
+  const services = (status?.components ?? []).map(component =>
+    sample || component.source?.trim() ? component : { ...component, status: "Unknown" });
+  const unreported = services.filter(service => !known(service.status)).length;
+  const counts = Object.entries(status?.counts ?? {}).filter(([name, count]) => known(name) && Number.isSafeInteger(count) && count > 0);
+  const linked = counts.reduce((total, [, count]) => total + count, 0);
+  const loaded = documents ?? published;
+  const rows = loaded ?? [];
   const selected = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("monitoring");
   const monitoring = counts.find(([label]) => label === selected)?.[0];
   const shown = monitoring ? rows.filter(doc => doc.monitoring?.state === (monitoring === "Not yet tested" ? "Not tested" : monitoring)) : rows;
   // Show restricted titles and a count only when the server supplies the list.
   const restricted = restrictedTitles;
-  const operational = services.filter(service => healthy(service.status)).length;
+  const reported = services.length - unreported;
   const subprocessors = status?.subprocessors ?? [];
   const request = !sample && (() => setOpen(true));
   const categories = [
@@ -73,10 +76,10 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
       detail: "Public security statements below." },
     { target:"request-documents-title", count: restricted.length, icon: <LockKeyhole size={18}/>, title: "Confidential reports", value: String(restricted.length),
       detail: "Shared with approved readers who accept a confidentiality agreement." },
-    { target:"published-status", count: monitored, icon: <Activity size={18}/>, title: "Monitored controls", value: String(monitored),
-      detail: "Checked automatically by the workspace." },
-    { target:"service-status-title", count: services.length, icon: <Server size={18}/>, title: "Service health", value: operational + "/" + services.length,
-      detail: "Components reporting normally." },
+    { target:"published-status", count: linked, icon: <Activity size={18}/>, title: "Linked controls", value: String(linked),
+      detail: "Distinct controls linked to public statements, including untested controls." },
+    { target:"service-status-title", count: services.length, icon: <Server size={18}/>, title: "Status coverage", value: reported + "/" + services.length,
+      detail: "Components with a known result, including failures." },
     { target:"subprocessors", count: subprocessors.length, icon: <Building2 size={18}/>, title: "Subprocessors", value: String(subprocessors.length),
       detail: "Listed at the end of this page." },
   ].filter(c => c.count > 0);
@@ -91,23 +94,29 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <div className="trust-hero space-y-5 rounded-2xl bg-surface p-6 sm:p-10">
         <h1 data-page-header="">Security and compliance readiness</h1>
-        <p className="max-w-xl text-lg">Review our published controls, check service health and request confidential documents for your security assessment.</p>
+        <p className="max-w-xl text-lg">Review available statements and local check results for your security assessment.</p>
       </div>
       <div className="grid content-start gap-4">
       <section aria-labelledby="service-status-title" className="grid content-start gap-3 rounded-2xl border border-border bg-card p-6 shadow-sm">
         <h2 id="service-status-title" className="text-lg font-semibold">Service status</h2>
-        <p className="!m-0 inline-flex items-center gap-2 font-semibold">
-          <span aria-hidden="true" className={"size-2.5 rounded-full " + (services.length && operational === services.length ? "bg-success" : "bg-warning")}/>
-          {!services.length ? "Status checks are starting" : operational + " of " + allServices.length + " services reporting normally."}
-          {unreported > 0 && " " + unreported + " not reporting."}
+        <p className="!m-0 text-sm">
+          {services.length ? reported + " of " + services.length + " components have a recorded result. " : "Status unavailable. "}
+          Local checks cannot establish external availability or uptime.
         </p>
+        {status?.generatedAt && <p className="!m-0 text-xs text-muted-foreground">
+          Results as of {formatDateTime(status.generatedAt)}. <a href="/public">Refresh results</a>
+        </p>}
         {sample && <p className="!m-0 text-sm text-muted-foreground">Recorded sample, not live monitoring.</p>}
         {!!services.length && <ul className="!m-0 divide-y divide-border !p-0">
           {services.map(service => <li className="flex items-center justify-between gap-3 py-2.5 text-sm" key={service.name}>
-            {service.name}<Indicator value={service.status}/>
+            <span>{service.name}{service.source && <small className="block text-muted-foreground">{service.source}</small>}</span>
+            <Indicator value={service.status || "Unknown"}/>
           </li>)}
         </ul>}
-        {status?.updated && <p className="!m-0 text-xs text-muted-foreground">Last checked {formatDateTime(status.updated)}</p>}
+        {status?.snapshotState && <p className="!m-0 text-xs text-muted-foreground">
+          Evidence snapshot &middot; {status.snapshotState}{status.updated && " / " + formatDateTime(status.updated)}.
+          {" "}Only snapshots under five minutes old contribute results.
+        </p>}
       </section>
       <section aria-labelledby="request-documents-title" className="grid content-start gap-2 rounded-2xl border border-border bg-card p-6 shadow-sm">
         <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-surface text-primary"><LockKeyhole size={18}/></span>
@@ -115,7 +124,7 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
         <p className="!m-0 text-sm text-muted-foreground">
           {restricted.length
             ? restricted.length + " " + (restricted.length === 1 ? "report is" : "reports are") + " shared with approved readers who accept a confidentiality agreement."
-            : "Approved readers can request restricted documents after accepting a confidentiality agreement."}
+            : "You can ask the operator about document access. Availability depends on approval."}
         </p>
 
       </section>
@@ -124,9 +133,9 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     <section className="space-y-4" aria-labelledby="control-categories-title">
       <div className="grid gap-1">
         <h2 id="control-categories-title">Control categories</h2>
-        <p className="!m-0 text-sm text-muted-foreground">What you can review here, from published statements and the workspace's automated checks{sample ? " (recorded sample)" : ""}.</p>
+        <p className="!m-0 text-sm text-muted-foreground">Public statements and available check results{sample ? " (recorded sample)" : ""}.</p>
       </div>
-      {/* A public page never advertises zeros, so empty categories are left out. */}
+      {loaded && !categories.length && <p>No categories available.</p>}
       <ul className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
         {categories.map(c => <Category target={c.target} key={c.title} icon={c.icon} title={c.title} value={c.value} detail={c.detail}/>)}
       </ul>
@@ -142,7 +151,8 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
     </section>
     <section className="space-y-4" aria-labelledby="documents-title">
       <h2 id="documents-title">Documents</h2>
-      {monitoring && <p role="status">{shown.length} matching statements for {monitoring}. <a href="?#documents-title">Show all documents</a></p>}
+      {loaded && !rows.length && <p role="status">No public statements are available.</p>}
+      {loaded && monitoring && <p role="status">{shown.length} matching statements for {monitoring}. <a href="?#documents-title">Show all documents</a></p>}
       {!failed && !documents && !published && <p role="status">Loading published documents...</p>}
       {failed && !published && !documents && <p role="alert">Published documents could not be loaded. Reload to retry.</p>}
       <ul className="grid gap-3 md:grid-cols-2">
@@ -186,7 +196,8 @@ export function TrustPublic({ status, company, documents, restrictedTitles = [] 
       <p>Approved readers must accept a confidentiality agreement before viewing restricted documents.</p>
       <TrustAccessRequestForm documents={restrictedTitles} onSubmit={async body => {
         const { api } = await import("../api");
-        await api("public/request", body);
+        const receipt = await api<{ok:boolean}>("public/request", body);
+        if (receipt?.ok !== true) throw new Error();
       }}/>
     </Sheet>
   </div>;
