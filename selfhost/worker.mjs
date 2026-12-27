@@ -10,11 +10,18 @@ import { googleDirectoryReader } from "./idp-checks.mjs";
 import { reconcileGoogleSessions } from "./auth.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
+import { runDue, health } from "./uplift/scheduled-collection/schedule.mjs";
+import { verifyDirectory } from "./uplift/scheduled-collection/directory.mjs";
 
 async function runCollectionCycle(db, context, collectNow, heartbeat) {
   try {
-    const result = await collectNow(db, context);
-    log("collection", console.info, { failing: result.failing, drift: result.drift });
+    const work = async store => {
+      const result = await collectNow(store, context);
+      return {...health(result), failing:result.failing, drift:result.drift};
+    };
+    const result = db.withCollectionLock ? await runDue(db,"collection",work) : await work(db);
+    if (result?.state==="Error") log("failed", console.info, {source:"collection",error:"CollectionError"});
+    else if (result) log("collection", console.info, { failing: result.failing, drift: result.drift });
   } catch {
     // Collector exceptions may include provider credentials.
     log("failed", console.info, {source:"collection", error:"CollectionError"});
@@ -31,14 +38,21 @@ async function run() {
 }
 
 export async function workerLoop(db, context, readDirectory, {collectNow = collect, heartbeat = writeFileSync, pause = wait} = {}) {
-  let nextPoll = 0;
   for (;;) {
-    if (readDirectory && Date.now() >= nextPoll) {
+    const tasks = {
+      sessions:async store=>{
+        if (!readDirectory) return {state:"Skipped",detail:"Workspace session reader is not configured."};
+        const count=await reconcileGoogleSessions(store,readDirectory);
+        return {state:"Completed",detail:count+" accounts had sessions revoked"};
+      },
+      removals:verifyDirectory,
+    };
+    if (db.withCollectionLock) for (const [job,work] of Object.entries(tasks)) {
       try {
-        await reconcileGoogleSessions(db, readDirectory);
-        nextPoll = Date.now() + 15*60000;
+        const result=await runDue(db,job,work);
+        if (result?.state==="Error") log("failed",console.info,{source:job});
       } catch {
-        log("failed", console.info, {source:"directory"});
+        log("failed", console.info, {source:job});
       }
     }
     await runCollectionCycle(db, context, collectNow, heartbeat);
