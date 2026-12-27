@@ -67,6 +67,7 @@ import {
   requirements,
 } from "./model.mjs";
 import { check, inspect, upload, download } from "./storage.mjs";
+import { mountPortability } from "./uplift/portability/routes.mjs";
 import { log, rotationEnabled } from "./crypto.mjs";
 import { packs, packMetadata, importQuestions } from "./questionnaire-templates.mjs";
 import { mountAI } from "./ai-routes.mjs";
@@ -2179,6 +2180,7 @@ export async function createApi(mailDeps = {}) {
   mountEvidencePreview(app, { db, readObject: id => download(ring, id) });
   mountVendorExposure(app, { db, actorOf });
   mountBoardReports(app, { db, actorOf });
+  mountPortability(app, {db,adminOnly,actorOf,rateLimit,tx:work=>tx(work),repository,ring,getTenant:()=>tenant,event});
   mountConnectorReviews(app, { db, adminOnly, actorOf, seal: (row, bytes) => sealFile(ring, row, bytes),
     read: id => download(ring, id) });
   app.use(async (err, req, res, next) => {

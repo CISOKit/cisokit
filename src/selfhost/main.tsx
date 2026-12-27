@@ -8,6 +8,7 @@ import { useNavigation } from "./uplift/theme-navigation/navigation";
 import { RecordLinks } from "./uplift/theme-navigation/records";
 import { ArchiveCheck } from "./uplift/importer/ArchiveCheck";
 import { CloudExport } from "./uplift/cloud-export/CloudExport";
+import { Portability } from "./uplift/portability/Portability";
 import { trapDialogFocus } from "@/components/ui/drawer";
 import { controlDisplay, dashboardLists } from "./uplift/readiness-integrity/dashboard";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
@@ -1759,7 +1760,8 @@ export function App() {
                       <a href="#cloud-migration">Move to CISOKit Cloud</a>
                       <ExportForm onSubmit={exportInstance} />
                       <ArchiveCheck />
-                      <CloudExport saveFile={saveFile} /></>}
+                      <CloudExport saveFile={saveFile} />
+                      <Portability saveFile={saveFile} onChange={() => window.dispatchEvent(new Event(RECORDS_CHANGED_EVENT))} /></>}
                     </Surface>
                   </>
                 )}
