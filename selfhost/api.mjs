@@ -112,6 +112,7 @@ import { mountEvidencePreview } from "./uplift/evidence-preview/routes.mjs";
 import { inventoryFields } from "./uplift/evidence-preview/inventory.mjs";
 import { mountBoardReports } from "./uplift/reports/routes.mjs";
 import { mountConnectorReviews } from "./uplift/connectors/routes.mjs";
+import { mountIdentityAdmin } from "./uplift/identity-performance/routes.mjs";
 
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
@@ -2162,6 +2163,7 @@ export async function createApi(mailDeps = {}) {
   app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
   mountCertification(app, {db,adminOnly,actorOf});
+  mountIdentityAdmin(app, {db,env,adminOnly,actorOf});
   mountSchedules(app, {db,adminOnly,actorOf,env});
   mountReviews(app, {db: certificationStore(confirmedReviews(db)), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;

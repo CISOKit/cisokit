@@ -6,6 +6,7 @@ import { X509Certificate, createHash, timingSafeEqual, randomUUID } from "node:c
 import { presets, scimProviders } from "./sso-presets.mjs";
 export { presets, scimProviders, requiredConfig } from "./sso-presets.mjs";
 import { roles, groupMapping } from "./sso-presets.mjs";
+import { readState, assignmentFor, mappedGroups, highest, defaultRole } from "./uplift/identity-performance/directory.mjs";
 export { roles, groupMapping };
 export const digest = (value) => createHash("sha256").update(value).digest();
 export const equal = (a, b) => !!a && !!b && timingSafeEqual(digest(a), digest(b));
@@ -461,8 +462,9 @@ function verifiedGroups(env, claims) {
   if (groups.length > 200) throw new GroupOverage();
   return groups.filter((v) => typeof v === "string" && v.length <= 256);
 }
-// Resolution order: deactivated directory entry denies; then the highest mapped role from directory
-// groups (SCIM) or token groups; then SSO_DEFAULT_ROLE. SSO can never produce the local operator.
+// Resolution order: deactivated directory entry denies; a workspace suspension denies; then a workspace
+// role assignment; then the highest mapped role from directory groups (SCIM) or token groups; then
+// SSO_DEFAULT_ROLE. SSO can never produce the local operator.
 export async function finishSignIn(env, db, auth, flow, request, createSession) {
   const email = await auth.finish(flow, request);
   const resolved = await roleFor(env, db, email, flow.groups);
@@ -472,16 +474,17 @@ export async function finishSignIn(env, db, auth, flow, request, createSession) 
 export async function roleFor(env, db, email, groups = []) {
   const [user] = await db.list("Users", email);
   if (user ? !user.active : env.SSO_JIT !== "true") return null;
+  const entry = assignmentFor(await readState(db), email);
+  if (entry?.suspended) return null;
+  if (roles.includes(entry?.role)) return entry.role;
   const mapping = groupMapping(env) ?? {};
+  // Only mapped groups can grant a role, so read those by index instead of every directory group.
   const roles_ = user
-    ? (await db.list("Groups"))
+    ? (await mappedGroups(db, mapping))
         .filter((g) => g.active && g.members?.some((m) => m.value === user.id))
         .map((g) => mapping[g.displayName])
     : groups.map((name) => mapping[name]);
-  const mapped = roles.find((role) => roles_.includes(role));
-  if (mapped) return mapped;
-  if (env.SSO_DEFAULT_ROLE === "none") return null;
-  return env.SSO_DEFAULT_ROLE === "viewer" ? "viewer" : "guest";
+  return highest(roles_) ?? defaultRole(env);
 }
 // Outside parties (auditors and NDA guests) sign in with a scoped invite link instead of SSO.
 export async function inviteRole(db, id, now = Date.now()) {
