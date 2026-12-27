@@ -4,7 +4,7 @@
  * check access to records, including those reached through a direct URL.
  */
 import { trapDialogFocus } from "@/components/ui/drawer";
-import { lastTestOf } from "@/lib/control-gaps";
+import { controlDisplay, dashboardLists } from "./uplift/readiness-integrity/dashboard";
 import { AssignedRuns, Libraries, SignedDocuments } from "./pages/Inventory";
 import { AccessReview, type AccessEntry } from "./pages/AccessReview";
 import { InstanceLogs } from "./components/InstanceLogs";
@@ -14,7 +14,7 @@ import { TrustPublic, type Status } from "./pages/TrustPublic";
 import { EvidenceVault } from "./pages/Evidence";
 import { frameworkReadiness } from "@/components/overview/FrameworkReadiness";
 import { type WorkspaceStep } from "@/components/overview/WorkspaceProgress";
-import { Overview, controlStatus, indexTests, OVERVIEW_ACTIONS, type OverviewLists } from "./pages/Overview";
+import { Overview, OVERVIEW_ACTIONS, type OverviewLists } from "./pages/Overview";
 import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
@@ -54,7 +54,7 @@ import { CoverageTable } from "./pages/Crosswalk";
 import { ControlsFrameworkBar, FrameworkCrosswalk, FrameworkNameBadges, LoadedFrameworkReadiness } from "./components/FrameworkViews";
 import { ManageFrameworks } from "./components/FrameworkPicker";
 import { type FrameworkState, formalFrameworks, frameworksByControl, useFrameworkState } from "./components/framework-state";
-import { type CoverageRow } from "../../selfhost/coverage.mjs";
+import { needsReviewDate, snapshotResults, summarizeChecks, type CoverageRow } from "../../selfhost/coverage.mjs";
 import "../index.css";
 import "./style.css";
 
@@ -994,13 +994,7 @@ export function App() {
     }
   }
   const snapshot = rows[0] as unknown as Snapshot | undefined;
-  const snapshotChecks: Check[] = Object.entries(snapshot?.checks ?? {}).map(([id, c]) => ({
-    id,
-    label: available.find(check => check.id === id)?.label ?? id.replaceAll("-", " "),
-    collector: available.find(check => check.id === id)?.collector ?? "",
-    result: c.result,
-    detail: c.detail,
-  }));
+  const snapshotChecks = snapshotResults(snapshot?.checks, available);
   const failing = (checks.length ? checks : snapshotChecks).some((c) => c.result === "Failed" || c.result === "Error");
   const exportAge = config?.lastExport ? (Date.now() - Date.parse(config.lastExport)) / 86400000 : Infinity;
   const { controls: ownedControls, policies: policyRows, audits: auditRows } = references;
@@ -1092,11 +1086,11 @@ export function App() {
   const plain = (f: string) => (r: Row) => r[f] || <span className="text-muted-foreground">Not set</span>;
   const ackCount = (r: Row) => acks.filter(a => a.policy === r.id && String(a.version) === String(r.version)).length;
   // A control result only counts once a test is on record, so the pill never says Passed next to "Never".
-  const testsByControl = indexTests(references["control-tests"]);
-  const lastTest = (r: Row) => lastTestOf(r, testsByControl.get(r.id));
+  const displayTest = controlDisplay(references["control-tests"]);
+  const lastTest = (r: Row) => displayTest(r).date;
   const statusFor = (r: Row): string => {
     switch (route) {
-      case "controls": return controlStatus(r, testsByControl.get(r.id));
+      case "controls": return displayTest(r).status;
       case "policies": return r["Review state"] || "Draft";
       case "vendors": return vendorStatus(r, today);
       case "risks": return r.acceptance || (overdue(r["Review date"]) ? "Review overdue" : r.Response || "Open");
@@ -1232,7 +1226,7 @@ export function App() {
       <RiskTreatment risk={r} actions={references.actions || []} approve={admin?()=>void action("risks/"+r.id+"/accept",{revision:r.revision},"Risk acceptance approved.",true):undefined}/>
     )}
     {route === "controls" && !lastTest(r) && r["Test result"] && r["Test result"] !== "Not run" &&
-      <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or attach evidence to record a test.</p>}
+      <p>A result of {r["Test result"]} was entered without a test date. Run the linked check or select Record test to log a dated result.</p>}
   </>;
   const generic = ready && !login && visible(route) && fields.length > 0 && !listFirst.includes(route) && route !== "public";
   // Bulk edits go through /api/bulk/:kind, which locks every record and writes history.
@@ -1276,7 +1270,7 @@ export function App() {
         filters={route === "controls" && (rows.some(row => statusFor(row) === "Error") || new URLSearchParams(location.search).has("f.Outcome"))
           ? [{label:"Outcome", plural:"outcomes", values:r => [["Failed","Error"].includes(statusFor(r)) ? "Failed or in error" : "Other"]}]
           : route === "risks" ? [{label:"Review", plural:"review dates", values:r =>
-          risksToReview([r], today).length ? ["due"] :
+          needsReviewDate(r, today) || risksToReview([r], today).length ? ["due"] :
           r.acceptance === "Approved" && Date.parse(r["Review date"]) <= Date.now() + 30 * 86400000 ? ["expiring"] : ["current"]}] : route === "actions" ?
           [{label:"Work",plural:"work states",values:r => [openActions([r],today).open ? "Open" : "Closed"]}] : []}
         status={statusFor} columns={moduleColumns[route]} owner={!ownerless.includes(route)}
@@ -1755,8 +1749,8 @@ export function App() {
                 )}
                 {route === "overview" && (!sample || activePacks) && (
                   <Overview canDraft={canDraft} loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
-                    setupDone={!!config?.setup} summary={summary} lists={attention}
-                    checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot}
+                    setupDone={!!config?.setup} summary={summary} lists={sample ? attention : dashboardLists(attention, today)}
+                    checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot && !sample ? { ...snapshot, title: summarizeChecks(snapshotChecks).title } : snapshot}
                     trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
                 )}
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}

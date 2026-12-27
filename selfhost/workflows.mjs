@@ -2,6 +2,7 @@
  * Session scope, external reader projections and workflow decisions.
  * Request access depends on both the recipient and the current audit assignment.
  */
+import { latestTests, testHealth } from "./coverage.mjs";
 import { outside } from "./policy.mjs";
 
 export const emailPattern = /^[^@\s]{1,64}@[^@\s]{1,190}\.[a-z]{2,}$/i;
@@ -141,23 +142,19 @@ export function revocationAction(data, previous, now = Date.now()) {
 }
 
 export function publicTrust(rows, controls, tests, now = Date.now()) {
-  const latest = new Map();
-  for (const test of tests) {
-    const time = Date.parse(test.at);
-    if (Number.isFinite(time) && time > (latest.get(test.control)?.time ?? -Infinity))
-      latest.set(test.control, { time, result: test.result });
-  }
+  const latest = latestTests(tests);
   const byId = new Map(controls.map(c => [c.id, c]));
   return rows.filter(r => r.Audience === "Public").map(({title, Statement, Control}) => {
     const row = {title, Statement};
     if (!Control) return row;
     const control = byId.get(Control);
     const test = control && latest.get(Control);
-    const fresh = test && test.time <= now && now - test.time <= Number(control["Cadence days"] || 30) * 86400000;
+    const health = test && testHealth(control, test, now);
+    const attempted = health && !["Not run", "Skipped"].includes(health.result);
     row.monitoring = {
-      state: !test || test.result === "Not run" ? "Not tested" :
-        fresh && test.result === "Passed" ? "Passing" : "Needs attention",
-      checked: test ? new Date(test.time).toISOString().slice(0,10) : null,
+      state: !attempted ? "Not tested" :
+        health.passed ? "Passing" : "Needs attention",
+      checked: attempted && health.time <= now ? new Date(health.time).toISOString().slice(0,10) : null,
     };
     return row;
   });

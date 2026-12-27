@@ -1,4 +1,4 @@
-import { fileDeadlines } from "./coverage.mjs";
+import { summarizeChecks, fileDeadlines, latestTests, testHealth } from "./coverage.mjs";
 import { singleton } from "./model.mjs";
 import { vendorDue, runChecks, record, checks as allChecks } from "./collectors.mjs";
 
@@ -28,19 +28,20 @@ async function collectLocked(db, ctx, list) {
       "Due date": new Date(now).toISOString().slice(0, 10), expiredObject: file.object, evidence: file.id,
     });
   }
-  const failing = results.filter((r) => r.result === "Failed" || r.result === "Error");
+  const { counts, title } = summarizeChecks(results);
+  const latest = latestTests(await db.list("control-tests"));
+  const health = controls.map(c => testHealth(c, latest.get(c.id), now));
   const storage = results.find((r) => r.id === "instance-sealed");
   const result = {
-    title: failing.length
-      ? failing.length + (failing.length === 1 ? " automated check needs" : " automated checks need") + " attention"
-      : "All automated checks passed",
-    reachable: storage ? storage.result !== "Error" : true,
+    title,
+    checkCounts: counts,
+    reachable: storage?.result === "Passed",
     controls: controls.length,
-    untested: controls.filter((c) => !c["Test procedure"] || !c["Test result"] || c["Test result"] === "Not run").length,
-    failed: controls.filter((c) => c["Test result"] === "Failed" || c["Test result"] === "Error").length,
+    untested: health.filter(t => !t.tested && !["Failed", "Error"].includes(t.result)).length,
+    failed: health.filter(t => t.result === "Failed" || t.result === "Error").length,
     staleFiles: stale.length,
     missingFiles: files.filter((f) => !f.object).length,
-    failing: failing.length,
+    failing: counts.failed + counts.errored,
     drift,
     checks: state,
   };

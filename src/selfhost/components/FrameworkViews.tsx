@@ -38,7 +38,7 @@ export function FrameworkFilterPills({ frameworks, value, onChange, counts, allC
   );
 }
 
-/** One badge per framework with the requirement codes this control satisfies. */
+/** One badge per framework with the requirement codes linked to this control. */
 export function MappedBadges({ control, frameworks, limit = 0 }: { control: FrameworkControl; frameworks: LoadedFramework[]; limit?: number }) {
   const groups = frameworks
     .map((f) => ({ f, codes: control.requirements.filter((r) => r.frameworkId === f.id).map((r) => r.requirementCode) }))
@@ -106,7 +106,7 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
       scope === "links" ? r.controls.map(id => ({f,r,ids:[id]})) : [{f,r,ids:r.controls}]));
   const mapped = state.controls.filter((c) => c.requirements.length);
   const words = query.trim().toLowerCase();
-  const shown = mapped.filter(c => scope === "multi" ? c.frameworks.length > 1 : scope !== "ready" || c.ready).filter((c) => !words || [c.title, c.key ?? "", c.domain ?? "",
+  const shown = mapped.filter(c => scope === "multi" ? c.frameworks.length > 1 : scope === "tested" ? c.tested : scope !== "ready" || c.ready).filter((c) => !words || [c.title, c.key ?? "", c.domain ?? "",
     ...c.requirements.map((r) => r.frameworkName + " " + r.requirementCode + " " + r.requirementTitle)].join(" ").toLowerCase().includes(words));
   if (sort === "most") shown.sort((a, b) => b.frameworks.length - a.frameworks.length || a.title.localeCompare(b.title));
   if (sort === "az") shown.sort((a, b) => a.title.localeCompare(b.title));
@@ -121,7 +121,8 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
           ["requirements", state.totals.requirements, "requirements"],
           ["links", links, "requirement links"],
           ["multi", multi, "controls serving multiple frameworks"],
-          ["ready", mapped.filter(c => c.ready).length, "ready with fresh evidence"],
+          ["tested", mapped.filter(c => c.tested).length, "tested within cadence"],
+          ["ready", mapped.filter(c => c.ready).length, "verified with evidence"],
         ] as const).map(([key,count,label]) => <button type="button" key={key} className="fw-stat"
           title={"Show " + label} aria-pressed={scope === key} onClick={() => {setScope(key); setQuery(""); setFilter("");}}>
           <strong>{count}</strong><span>{label}</span>
@@ -166,7 +167,7 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
                   <span className="fw-sub">{[c.key, c.domain].filter(Boolean).join(" | ")}</span>
                   <OverlapBadge count={c.frameworks.length} />
                 </th>
-                <td><StatusPill status={c.ready ? "Covered" : c.testResult === "Failed" ? "Gap" : "Partial"} /></td>
+                <td><StatusPill status={c.ready ? "Covered" : c.testResult === "Failed" ? "Gap" : "Partial"} /><span className="fw-sub">{c.reason}</span></td>
                 <td><MappedBadges control={c} frameworks={frameworks} /></td>
               </tr>
             ))}
@@ -198,6 +199,8 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
     setQuery("");
     document.getElementById("pack-results")?.focus();
   }
+  const tested = new Set(state.controls.filter(c => c.tested).map(c => c.id));
+  const testedCount = framework.requirements.filter(r => r.controls.some(id => tested.has(id))).length;
   const domains = framework.domains;
   const domainTotals = (name: string) => {
     const rows = framework.requirements.filter((r) => r.domain === name);
@@ -215,7 +218,7 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
           <strong className="tabular-nums">{framework.readiness}%</strong>
           <span>ready</span>
           <ReadinessBar value={framework.readiness} label={framework.shortName + " readiness"} />
-          <span className="text-xs text-muted-foreground">{framework.requirementCount} requirements, {framework.controlCount} controls, {framework.readyControls} ready</span>
+          <span className="text-xs text-muted-foreground">{framework.requirementCount} requirements &middot; {framework.mappedRequirements} mapped &middot; {testedCount} tested &middot; {framework.totals.Covered} verified</span>
         </button>
         <Totals select={showStatus} totals={framework.totals} />
       </div>
@@ -302,8 +305,8 @@ export function FrameworkCrosswalk({ canLoad, enabled }: { canLoad: boolean; ena
           <h2 id="fw-crosswalk-title" className="!m-0">{selected ? selected.shortName + " requirements" : "Unified crosswalk"}</h2>
           <p className="!m-0 text-sm text-muted-foreground">
             {selected
-              ? "Every " + selected.shortName + " requirement with the shared controls that satisfy it. Pick a domain or search to narrow the list."
-              : "Each shared control with the requirement codes it satisfies in every loaded framework, side by side. Test a control once and it counts everywhere."}
+              ? "Every " + selected.shortName + " requirement and its linked controls. Pick a domain or search to narrow the list."
+              : "See where each control is mapped. A current pass and current evidence verify the control across its linked requirements."}
           </p>
         </div>
         <ManageFrameworks canLoad={canLoad} />

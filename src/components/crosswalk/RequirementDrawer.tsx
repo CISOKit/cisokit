@@ -113,7 +113,7 @@ export function RequirementDrawer({ row, onClose, onRefresh, notStarted }: {
           {!row.controls.length && <p>No control linked. Create or link a control to start coverage.</p>}
           {row.controls.map(c => <div key={c.id} className="grid gap-1 border-b border-border py-2">
             <strong>{c.title}</strong><span className={c.ready ? "text-success" : "text-muted-foreground"}>
-              {c.ready ? "Tested, evidence fresh" : c.reason}</span>
+              {c.ready ? "Verified with a current pass and current evidence" : (c.tested ? "Tested within cadence. " : "") + c.reason}</span>
             <a href={controlsPath + "#control=" + encodeURIComponent(c.id)} className="w-fit text-sm font-semibold"
               data-open-playbook={c.id}>Open compliance playbook</a>
           </div>)}

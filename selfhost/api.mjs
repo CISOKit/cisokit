@@ -67,7 +67,7 @@ import { collectorContext } from "./runtime.mjs";
 import { mailStatus, mailbox, isMailConfigured, notification, sendMail } from "./mailer.mjs";
 import { encode, verify } from "./operator.mjs";
 import { plan } from "./sampling.mjs";
-import { coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
+import { snapshotResults, summarizeChecks, coverage, frameworkRows, fileDeadlines } from "./coverage.mjs";
 import { checks as collectorChecks } from "./collectors.mjs";
 import {
   requirementCatalog,
@@ -386,7 +386,8 @@ export async function createApi(mailDeps = {}) {
   app.get("/api/public/status", async (req, res) => {
     const [snapshot] = (await db.list("snapshot")).filter((s) => s.id === singleton);
     const monitoring = await published(true);
-    const recent = snapshot && Date.now() - Date.parse(snapshot.updated) < 5 * 60000;
+    const age = Date.now() - Date.parse(snapshot?.updated);
+    const recent = age >= 0 && age < 5 * 60000;
     res.json({
       updated: snapshot?.updated ?? null,
       counts: monitoring.counts,
@@ -397,12 +398,11 @@ export async function createApi(mailDeps = {}) {
         { name: "Control monitoring", status: monitoring.status },
         {
           name: "Evidence storage",
-          status: !recent ? "Unknown" : snapshot.reachable ? "Operational" : "Degraded",
+          status: !recent ? "Unknown" : summarizeChecks([snapshot.checks?.["instance-sealed"] ?? {}]).status,
         },
         {
           name: "Evidence monitoring",
-          status: !recent ? "Unknown" : Object.values(snapshot.checks ?? {}).some(c => c.result === "Error")
-            ? "Degraded" : "Operational",
+          status: !recent ? "Unknown" : summarizeChecks(snapshotResults(snapshot.checks, collectorChecks)).status,
         },
       ],
     });
@@ -827,10 +827,10 @@ export async function createApi(mailDeps = {}) {
     res.json({id});
   });
   app.get("/api/coverage", staffOnly, async (req, res) => {
-    const [controls, crosswalk, evidence, mapping] = await Promise.all(
-      ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping"].map((k) => db.list(k)),
+    const [controls, crosswalk, evidence, mapping, tests, exceptions] = await Promise.all(
+      ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "control-tests", "exceptions"].map((k) => db.list(k)),
     );
-    const result = coverage({ requirements, controls, crosswalk, evidence, mapping, exceptions:await db.list("exceptions") });
+    const result = coverage({ requirements, controls, crosswalk, evidence, mapping, tests, exceptions });
     if (req.query.library === "*") return res.json({ ...result, examples: frameworkRows(result.rows) });
     res.json(result);
   });
@@ -1910,6 +1910,7 @@ export async function createApi(mailDeps = {}) {
     if (kind === "evidence-vault" && previous?.supersededBy) return res.status(409).json({code:"superseded", message:"This is an earlier version. Upload a new version of the current file instead.", fix:{href:"/evidence-vault#"+previous.supersededBy, label:"Open current version"}});
     if (await evidenceLocked(db, kind, previous)) return lockedResponse(res);
     for (const key of hidden[kind] ?? []) if (previous && key in previous) data[key] = previous[key];
+    if (kind === "controls" && previous && previous["Test result"] !== data["Test result"]) delete data["Last tested"];
     if (kind === "access") {
       // Editors can record decisions but cannot take over or redefine a review.
       if (previous && !req.user.admin && ["Reviewer","Account","System"].some(key => data[key] !== (previous[key] || "")))

@@ -32,7 +32,7 @@ export function StatusPill({ status, className = "", notStarted = false, inline 
   // Before any control is linked, a gap is "not started" rather than failing (same vocabulary as the Overview matrix).
   const word = notStarted && status === "Gap" ? "Not started" : status === "Covered" ? "Met" : (status as StatusWord);
   const hint = {
-    Met: "A linked control passed with fresh evidence.",
+    Met: "A linked control has a current passing test and current evidence.",
     Partial: "Check the linked tests and evidence.",
     Gap: "Check for missing controls, failed tests or expired exceptions.",
     "Not started": "No control is mapped yet.",
@@ -127,9 +127,15 @@ const CELL = "px-3 py-2 border-b border-border/60 align-top";
 
 export function OverlapBadge({ count }: { count: number }) {
   return <span className="fw-overlap" data-overlap={count}>
-    {count ? "Satisfies " + count + (count === 1 ? " framework" : " frameworks") : "No framework mapping"}
+    {count ? "Mapped to " + count + (count === 1 ? " framework" : " frameworks") : "No framework mapping"}
   </span>;
 }
+
+const stages = {
+  Mapped: (row: CoverageRow) => row.controls.length > 0,
+  Tested: (row: CoverageRow) => row.controls.some(c => c.tested || c.ready),
+  Verified: (row: CoverageRow) => row.controls.some(c => c.ready),
+};
 
 export function CoverageTable({ rows: initial, children, frameworkNames }: { frameworkNames?: Map<string, string[]>; rows: CoverageRow[]; children?: ReactNode }) {
   const [updated, setUpdated] = useState<CoverageRow[]>();
@@ -140,7 +146,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   const open = rows.find(r => r.requirement === requirement);
   const read = () => {
     const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
-    return { framework: frameworkFromLocation(), q: params.get("q") || "", status: params.get("status") || "", sort: params.get("sort") || "" };
+    return { stage: params.get("stage") || "", framework: frameworkFromLocation(), q: params.get("q") || "", status: params.get("status") || "", sort: params.get("sort") || "" };
   };
   const [view, setView] = useState(read);
   useEffect(() => {
@@ -154,7 +160,10 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   }, []);
   function change(key: keyof typeof view, value: string, resetSearch = false) {
     const url = new URL(window.location.href);
-    if (resetSearch) url.searchParams.delete("q");
+    if (resetSearch) {
+      url.searchParams.delete("q");
+      url.searchParams.delete(key === "stage" ? "status" : "stage");
+    }
     if (key === "framework") {
       const hash = new URLSearchParams(url.hash.slice(1));
       if (hash.has("framework")) {
@@ -176,7 +185,8 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   const requested = view.status === "Covered" ? "Met" : notStarted && view.status === "Gap" ? "Not started" : view.status;
   const status = statuses.includes(requested) ? requested : "";
   const query = view.q.trim().toLowerCase();
-  const shown = source.filter(r => (!status || label(r) === status) &&
+  const stage = Object.entries(stages).find(([name]) => name === view.stage);
+  const shown = source.filter(r => (!stage || stage[1](r)) && (!status || label(r) === status) &&
     [r.requirement, r.ref, r.library, ...r.controls.map(c => c.title)].join(" ").toLowerCase().includes(query));
   if (view.sort === "az") shown.sort((a, b) => a.requirement.localeCompare(b.requirement));
   if (view.sort === "za") shown.sort((a, b) => b.requirement.localeCompare(a.requirement));
@@ -185,20 +195,22 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   function exportRows(format: "csv" | "json") {
     const records = shown.map(r => ({
       framework: library || "CISOKit baseline", reference: r.ref || "", requirement: r.requirement,
-      status: label(r), controls: r.controls.map(c => c.title + " (" + c.reason + ")").join("; "),
+      status: label(r), mapped: stages.Mapped(r) ? "Yes" : "No", tested: stages.Tested(r) ? "Yes" : "No",
+      verified: stages.Verified(r) ? "Yes" : "No", controls: r.controls.map(c => c.title + " (" + c.reason + ")").join("; "),
     }));
     if (format === "json") downloadText(JSON.stringify({ disclaimer: READINESS_DISCLAIMER, rows: records }, null, 2), "application/json", "crosswalk.json");
-    else downloadCsv(csvDocument([["Framework", "Reference", "Requirement", "Status", "Controls"],
-      ...records.map(r => Object.values(r)), ["DISCLAIMER", READINESS_DISCLAIMER, "", "", ""]]), "crosswalk.csv");
+    else downloadCsv(csvDocument([["Framework", "Reference", "Requirement", "Status", "Mapped", "Current test", "Verified", "Controls"],
+      ...records.map(r => Object.values(r)), ["DISCLAIMER", READINESS_DISCLAIMER, "", "", "", "", "", ""]]), "crosswalk.csv");
   }
   return (
     <Surface id="baseline" className="grid gap-3" data-crosswalk="">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid max-w-3xl gap-1">
-          <h2 className="!m-0">{frameworkNames ? "CISOKit baseline" : "Map once, satisfy many"}</h2>
+          <h2 className="!m-0">{frameworkNames ? "CISOKit baseline" : "Requirement coverage"}</h2>
           <p className="!m-0 text-sm text-muted-foreground">
-            A requirement is covered when at least one linked control passed its last test and has fresh evidence. One
-            control counts for every requirement it is linked to. Select a row for its mapped requirements and evidence.
+            Each requirement counts once per measure. Mapped means a control is linked. Tested means a linked
+            control passed or failed within its cadence. Verified means the same control has a current pass and current
+            evidence. Select a measure to filter the table or open a requirement to inspect its controls.
           </p>
         </div>
         <div role="group" aria-label="Coverage totals" className="flex flex-wrap gap-2 text-xs">
@@ -211,6 +223,22 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
             </button>
           ))}
         </div>
+      </div>
+      <div role="group" aria-label="Requirement progress" className="grid gap-3 sm:grid-cols-3">
+        {Object.entries(stages).map(([name, matches]) => {
+          const count = source.filter(matches).length;
+          const percent = source.length ? Math.round(100 * count / source.length) : null;
+          return <button type="button" key={name} aria-pressed={stage?.[0] === name} disabled={!source.length}
+            className="grid gap-2 rounded-lg border border-border p-3 text-left aria-pressed:border-primary"
+            onClick={() => change("stage", stage?.[0] === name ? "" : name, true)}>
+            <span className="flex justify-between gap-2"><strong>{name}</strong>
+              <span className="tabular-nums">{percent === null ? "No requirements" : count + " of " + source.length + " (" + percent + "%)"}</span>
+            </span>
+            <span aria-hidden="true" className="block h-2 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-primary" style={{ width: (percent ?? 0) + "%" }} />
+            </span>
+          </button>;
+        })}
       </div>
       {notStarted && (
         <p className="!m-0 text-sm text-muted-foreground" data-crosswalk-not-started="">
@@ -236,7 +264,8 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
         <button type="button" disabled={!shown.length} onClick={() => exportRows("csv")}>Export CSV</button>
         <button type="button" disabled={!shown.length} onClick={() => exportRows("json")}>Export JSON</button>
       </div>
-      <p role="status" className="!m-0 text-sm text-muted-foreground">{shown.length} of {source.length} requirements shown</p>
+      <p role="status" className="!m-0 text-sm text-muted-foreground">{shown.length} of {source.length} requirements shown{" "}
+        {stage && <button type="button" onClick={() => change("stage", "")}>Clear {stage[0]} filter</button>}</p>
       {library && (
         <>
           <p>
@@ -299,6 +328,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
                 {library && <td className={CELL + " font-mono tabular-nums whitespace-nowrap"}>{r.ref}</td>}
                 <td className={CELL}>
                   <StatusPill status={r.status} notStarted={notStarted} />
+                  <div className="mt-1 text-xs text-muted-foreground">{stages.Verified(r) ? "Verified" : stages.Tested(r) ? "Tested" : stages.Mapped(r) ? "Mapped only" : "Unmapped"}</div>
                 </td>
                 <td className={CELL}>
                   {r.controls.length

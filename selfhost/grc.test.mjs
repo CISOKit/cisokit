@@ -29,7 +29,7 @@ function memoryDb(seed = {}) {
 
 describe("requirement coverage", () => {
   const controls = [
-    { id: "c1", title: "Review access", "Test result": "Passed", "Cadence days": "90" },
+    { id: "c1", title: "Review access", "Test result": "Passed", "Last tested": ago(1), "Cadence days": "90" },
     { id: "c2", title: "Restore backup", "Test result": "Not run" },
   ];
   const crosswalk = [
