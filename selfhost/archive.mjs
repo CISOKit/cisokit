@@ -7,6 +7,12 @@ import { COMPLIANCE_DISCLAIMER } from "./model.mjs";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { seal, open } from "./crypto.mjs";
 import { sections } from "./model.mjs";
+import { MAX_FILE_BYTES, MAX_ENCODED } from "./attachment.mjs";
+
+export const archiveLimit = 64 * 1024 * 1024;
+export const envelopeLimit = 120 * 1024 * 1024;
+export const schemaVersion = 2;
+const dictionary = value => value && typeof value === "object" && !Array.isArray(value);
 // Invites are left out on purpose: their links only work on the instance that issued them.
 export const kinds = [
   "company",
@@ -27,6 +33,8 @@ export const kinds = [
   "framework-requirements",
   "events",
 ];
+// The Cloud exporter already appends this collection to its own inventory.
+export const localKinds = [...kinds, "executive-observations", "evidence-reviews"];
 
 // An archive passphrase authenticates the bundle, not the identity of a reviewer.
 // Keep the original sign-off in the source archive and audit events only.
@@ -52,8 +60,9 @@ function derive(passphrase, salt) {
   return scryptSync(passphrase, salt, 32, { N: 65536, maxmem: 128 * 1024 * 1024 });
 }
 function digest(data) {
+  if (typeof data !== "string" || !data || data.length > MAX_ENCODED) throw Error("Invalid archive");
   const bytes = Buffer.from(data, "base64");
-  if (bytes.toString("base64") !== data) throw Error("Invalid archive");
+  if (bytes.length > MAX_FILE_BYTES || bytes.toString("base64") !== data) throw Error("Invalid archive");
   return createHash("sha256").update(bytes).digest("hex");
 }
 
@@ -63,12 +72,24 @@ function attachment(row) {
   return row?.objectId ? [row.objectId,row.evidenceDigest] : [row?.object,row?.digest];
 }
 
-export function verifyAttachments({ records, files, manifest }) {
-  const ids = new Map();
+function checkedManifest({ records, files, manifest }) {
+  if (!dictionary(records) || !dictionary(files) || (manifest !== undefined && !dictionary(manifest)))
+    throw Error("Invalid archive");
+  const ids = new Map(), hashes = Object.create(null);
+  let size = 0;
   for (const [kind, rows] of Object.entries(records)) {
+    if (!Array.isArray(rows)) throw Error("Invalid archive");
+    size += Buffer.byteLength(JSON.stringify(rows));
+    if (size > archiveLimit) throw Error("Archive limit");
     for (const row of rows) {
-      const [id,pin] = attachment(kind === "history" ? row.previous : row);
-      if (!id) continue;
+      if (!dictionary(row)) throw Error("Invalid archive");
+      const source = kind === "history" ? row.previous : row;
+      const [id,pin] = attachment(source);
+      if (id == null) continue;
+      if (typeof id !== "string" || !id || !Object.hasOwn(files,id) || typeof files[id] !== "string" ||
+          (pin !== undefined && !/^[a-f0-9]{64}$/.test(pin)) ||
+          (source.fileBytes !== undefined && source.form === "file" &&
+            source.fileBytes !== Buffer.byteLength(files[id], "base64"))) throw Error("Invalid archive");
       if (pin && ids.get(id) && ids.get(id)!==pin) throw Error("Invalid archive");
       ids.set(id,pin || ids.get(id));
     }
@@ -77,12 +98,18 @@ export function verifyAttachments({ records, files, manifest }) {
       (manifest !== undefined && (!manifest || Object.keys(manifest).length !== ids.size)))
     throw Error("Invalid archive");
   for (const [id,pin] of ids) {
-    if (!Object.hasOwn(files, id)) throw Error("Invalid archive");
-    const hash = digest(files[id]);
+    size += Buffer.byteLength(files[id], "base64");
+    if (size > archiveLimit) throw Error("Archive limit");
+    const hash = hashes[id] = digest(files[id]);
     if (pin && pin!==hash) throw Error("Invalid archive");
     if (manifest !== undefined && manifest[id] !== hash) throw Error("Invalid archive");
   }
-  return manifest !== undefined;
+  return hashes;
+}
+
+export function verifyAttachments(payload) {
+  checkedManifest(payload);
+  return payload.manifest !== undefined;
 }
 
 // Versioned notice carried inside every new archive. Importers ignore it when absent,
@@ -93,48 +120,63 @@ export const archiveNotice = Object.freeze({
 });
 
 export function pack(passphrase, records, files) {
-  const manifest = Object.fromEntries(Object.entries(files).map(([id, data]) => [id, digest(data)]));
+  const manifest = checkedManifest({records, files});
   const salt = randomBytes(16);
   const encrypted = seal(
     derive(passphrase, salt),
     ["cisokit-export", 1],
-    JSON.stringify({ notice: archiveNotice, records, files, manifest }),
+    JSON.stringify({ schemaVersion, notice: archiveNotice, records, files, manifest }),
   );
-  return "CSK1." + salt.toString("base64") + "." + encrypted;
+  const bundle = "CSK1." + salt.toString("base64") + "." + encrypted;
+  if (bundle.length > envelopeLimit) throw Error("Archive limit");
+  return bundle;
 }
 export function unpack(passphrase, bundle) {
-  const [version, salt, box, ...extra] = bundle.trim().split(".");
-  if (version !== "CSK1" || extra.length || salt.length !== 24) throw Error("Invalid archive");
+  if (typeof bundle !== "string" || bundle.length > envelopeLimit) throw Error("Invalid archive");
+  const [version, salt, box, extra] = bundle.trim().split(".", 4);
+  if (version !== "CSK1") throw Error("Unsupported archive version");
+  if (extra !== undefined || !box || salt.length !== 24 || !salt.endsWith("==") ||
+      Buffer.from(salt,"base64").toString("base64") !== salt) throw Error("Invalid archive");
   const payload = JSON.parse(
     open(derive(passphrase, Buffer.from(salt, "base64")), ["cisokit-export", 1], box),
   );
-  return { ...payload, manifestVerified: verifyAttachments(payload) };
+  if (!dictionary(payload)) throw Error("Invalid archive");
+  const revision = Object.hasOwn(payload,"schemaVersion") ? payload.schemaVersion : 1;
+  if (![1,schemaVersion].includes(revision)) throw Error("Unsupported archive version");
+  if (revision === schemaVersion && !payload.manifest) throw Error("Invalid archive");
+  return { ...payload, schemaVersion:revision, manifestVerified: verifyAttachments(payload) };
 }
 export async function exportRecords(db, get, passphrase) {
-  const { records, files } = await collectArchive(db, get);
+  const { records, files } = await readCollections(db, get, localKinds, archiveLimit);
   return pack(passphrase, records, files);
 }
 
-export async function collectArchive(db, get, collections = kinds) {
+// Preserve the separate ZIP export budget when the Cloud caller supplies its inventory.
+export async function collectArchive(db, get, collections) {
+  const result = await readCollections(db, get, collections ?? localKinds, collections ? 32 * 1024 * 1024 : archiveLimit);
+  verifyAttachments(result);
+  return result;
+}
+
+async function readCollections(db, get, collections, limit) {
   const records = {},
     files = Object.create(null);
   let size = 0;
   for (const kind of collections) {
     const rows = await db.list(kind);
     size += Buffer.byteLength(JSON.stringify(rows));
-    if (size > 32 * 1024 * 1024) throw Error("Archive limit");
+    if (size > limit) throw Error("Archive limit");
     records[kind] = rows;
     for (const row of rows) {
       const [id] = attachment(kind === "history" ? row.previous : row);
       if (id && !files[id]) {
         const data = await get(id);
         size += data.length;
-        if (size > 32 * 1024 * 1024) throw Error("Archive limit");
+        if (size > limit || data.length > MAX_FILE_BYTES) throw Error("Archive limit");
         files[id] = data.toString("base64");
       }
     }
   }
-  verifyAttachments({records,files});
   return { records, files };
 }
 

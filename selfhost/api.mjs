@@ -67,6 +67,7 @@ import { mountAI } from "./ai-routes.mjs";
 import { advisory } from "./ai-advisor.mjs";
 import { draftQuestions, polishStatus, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
 import { exportRecords } from "./archive.mjs";
+import { archiveBody, validateArchive } from "./uplift/importer/routes.mjs";
 import { migrationDownload } from "./cloud-migration.mjs";
 import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
@@ -1281,6 +1282,7 @@ export async function createApi(mailDeps = {}) {
     res.set("X-Migration-Protection", result.encrypted ? "CSKM1" : "unencrypted");
     res.attachment(`cisokit-migration-${new Date().toISOString().slice(0,10)}.${result.encrypted ? "cskm" : "zip"}`).send(result.bytes);
   });
+  app.post("/api/archive/validate", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), archiveBody, validateArchive);
   app.post("/api/export", adminOnly, rateLimit({ windowMs: 60000, limit: 3 }), async (req, res) => {
     const bundle = await exportRecords(db, (id) => download(ring, id), req.body.passphrase);
     await event(req.user, "export", "instance", singleton);
