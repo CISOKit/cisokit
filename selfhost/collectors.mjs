@@ -1,5 +1,6 @@
 // Continuous evidence collectors. Each check reads state, never changes it, and returns
 // { result: "Passed" | "Failed" | "Error" | "Not run", detail }. Details hold counts only, never record values.
+import { needsReviewDate } from "./coverage.mjs";
 import { awsChecks } from "./aws-checks.mjs";
 import { idpChecks } from "./idp-checks.mjs";
 import { githubChecks } from "./github-checks.mjs";
@@ -206,7 +207,7 @@ export const checks = [
     async run(ctx) {
       const rows = await ctx.list("risks");
       if (!rows.length) return notRun("No risks recorded");
-      const stale = rows.filter((r) => !r["Review date"] || r["Review date"] < today(ctx.now)).length;
+      const stale = rows.filter((r) => needsReviewDate(r, today(ctx.now))).length;
       return stale ? failed(plural(stale, "risk") + " without a current review date") : passed(plural(rows.length, "risk") + " reviewed on schedule");
     },
   },
@@ -243,14 +244,16 @@ export async function record(db, results, now = Date.now()) {
   for (const r of results) {
     const before = previous[r.id];
     const changed = !before || before.result !== r.result;
-    const stale = !before || now - Date.parse(before.at) > DAY;
+    const age = now - Date.parse(before?.at);
+    const stale = !Number.isFinite(age) || age < 0 || age >= DAY;
     state[r.id] = { result: r.result, detail: r.detail, at: changed || stale ? new Date(now).toISOString() : before.at };
     for (const control of controls.filter((c) => c.check === r.id)) {
       // A check may already have a snapshot before setup binds the first control.
-      const recordTest = changed || stale || !control["Last tested"] || control["Test result"] !== r.result;
+      const skipped = r.result === "Not run" || r.result === "Skipped";
+      const recordTest = changed || stale || (!skipped && !control["Last tested"]) || control["Test result"] !== r.result;
       if (recordTest) {
         const { id, updated, ...data } = control;
-        await db.put("controls", { ...data, "Test result": r.result, "Last tested": new Date(now).toISOString() }, id);
+        await db.put("controls", { ...data, "Test result": r.result, "Last tested": skipped ? "" : new Date(now).toISOString() }, id);
       }
       if (recordTest)
         await db.put("control-tests", { title: r.label, control: control.id, check: r.id, result: r.result, detail: r.detail, at: new Date(now).toISOString() });

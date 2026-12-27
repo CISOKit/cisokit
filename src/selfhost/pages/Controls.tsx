@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ClipboardCheck, FileUp, ListChecks } from "lucide-react";
 import type { LoadedFramework } from "../components/framework-state";
-import { frameworkExamples } from "../../../selfhost/coverage.mjs";
+import { coverage, frameworkExamples } from "../../../selfhost/coverage.mjs";
 import Surface from "@/components/primitives/Surface";
 import { formatDateTime, formatDay } from "@/lib/format";
 import { controlGaps } from "@/lib/control-gaps";
@@ -48,19 +48,22 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
   const requirements = new Set(linked("control-crosswalk").map(m=>m.Requirement));
   const examples = frameworkCount !== undefined ? [] : frameworkExamples.filter(e=>requirements.has(e.requirement));
   const tests = (data["control-tests"]||[]).filter(t=>t.control===control.id).slice(0,10);
+  const assessment = coverage({ controls: [control], tests: data["control-tests"], evidence: files,
+    mapping: linked("evidence-mapping"), exceptions: linked("exceptions") }).controls[0];
   const { playbook } = resolvePlaybook({ key: control.key, check: control.check, title: control.title,
     procedure: control["Test procedure"], requirements: [...requirements] });
   const report = controlGaps({ control, tests: data["control-tests"], evidence: data["evidence-vault"],
     mappings: data["evidence-mapping"], suggestedCadenceDays: playbook.cadenceDays });
+  const health = !assessment.ready && report.health === "Healthy" ? "Attention" : report.health;
   const subject = { key: control.key, check: control.check, title: control.title, requirements: [...requirements] };
   const summary = report.gaps.length
     ? report.gaps.length + (report.gaps.length === 1 ? " thing" : " things") + " to fix: " +
       report.gaps.slice(0, 2).map(g => g.title.toLowerCase()).join(", ") + (report.gaps.length > 2 ? ", and more" : "")
-    : "Nothing missing. " + (report.nextDue ? "Next test due " + formatDay(report.nextDue) + "." : "Keep testing on schedule.");
+    : !assessment.ready ? assessment.reason : "Nothing missing. " + (report.nextDue ? "Next test due " + formatDay(report.nextDue) + "." : "Keep testing on schedule.");
   return <>
-    <div data-control-gaps={report.health} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5">
+    <div data-control-gaps={health} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5">
       {frameworkCount !== undefined && <OverlapBadge count={frameworkCount} />}
-      <StatusChip label={report.health} tone={healthTone[report.health]}/>
+      <StatusChip label={health} tone={healthTone[health]}/>
       <span className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{summary}</span>
       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
         {playbook.label}
@@ -81,6 +84,9 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
       </span>
     </div>
     <details open className="grid gap-2"><summary className="cursor-pointer text-sm font-semibold">Control details</summary><Surface>
+    <h4>Control effectiveness</h4>
+    <p>{assessment.tested ? "Tested within cadence" : "No current pass or fail"} &middot; {assessment.ready
+      ? "Verified with current evidence" : "Unverified (" + assessment.reason + ")"}</p>
     <h4>Recent tests</h4>
     {!tests.length && <p>No test history yet.</p>}
     {tests.map(t=>!sample && t.source === "assigned" ?

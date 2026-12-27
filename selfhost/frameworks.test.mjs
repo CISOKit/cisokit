@@ -421,7 +421,7 @@ describe("framework API", () => {
     await call("frameworks/load", {body:{frameworks:["essentials"]}});
     const id = stableId("CTL-ACC-01");
     const control = bucket("controls").get(id);
-    bucket("controls").set(id, {...control, "Test result":"Passed"});
+    bucket("controls").set(id, {...control, "Test result":"Passed", "Last tested":new Date().toISOString()});
     await db.put("evidence-vault", {title:"Approvals", Control:id, object:randomUUID(), uploadedAt:new Date().toISOString()});
     const [essentials] = (await call("frameworks/state")).loadedFrameworks;
     expect(essentials.totals.Covered).toBe(1);

@@ -100,9 +100,9 @@ export async function loadFrameworks(store, ids, actor) {
 // Loaded framework metadata, the catalog, and every control with its mapped requirements.
 export async function frameworkState(store, now = Date.now()) {
   const ids = await loadedIds(store);
-  const [controls, crosswalk, evidence, mapping, exceptions] = await Promise.all(
-    ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "exceptions"].map((k) => store.list(k)));
-  const result = coverage({ requirements: baselineRequirements, controls, crosswalk, evidence, mapping, exceptions, now });
+  const [controls, crosswalk, evidence, mapping, exceptions, tests] = await Promise.all(
+    ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "exceptions", "control-tests"].map((k) => store.list(k)));
+  const result = coverage({ requirements: baselineRequirements, controls, crosswalk, evidence, mapping, exceptions, tests, now });
   const imported = (await store.list("frameworks")).filter((p) => p.custom);
   const saved = imported.length ? await store.list("framework-requirements") : [];
   const custom = imported.map((p) => {

@@ -38,6 +38,7 @@ export interface FrameworkControl {
   domain: string | null;
   status: string;
   testResult: string;
+  tested?: boolean;
   ready: boolean;
   reason: string;
   frameworks: string[];
