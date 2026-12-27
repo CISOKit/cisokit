@@ -9,7 +9,8 @@ import { sendWebhook } from "./siem-audit.mjs";
 import { createInstanceLogger, requestId, redact } from "./instance-logs.mjs";
 import { buildAuditPack, readZip, safeName, writeZip } from "./audit-pack.mjs";
 import { mountProgram, emailOwners } from "./program.mjs";
-import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
+import { mountReviews, accessEdit, invalidateReviews } from "./reviews.mjs";
+import { mountCertification, certificationStore, decisionRows, editStatus, frozen, retireRemoval } from "./uplift/access-certification/routes.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLifecycle, stampActionLifecycle, ownsRisk } from "./risk-register.mjs";
 import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
 import { mountPolicyLifecycle, stampPolicy, syncPublication } from "./uplift/policies/routes.mjs";
@@ -711,7 +712,7 @@ export async function createApi(mailDeps = {}) {
       const current = new Set((await db.list("evidence-vault")).filter(file => !file.supersededBy && !!file.archivedAt === (req.query.archived === "1")).map(file => file.id));
       rows = rows.filter(mapping => current.has(mapping.Evidence));
     }
-    if (kind === "access") return res.json(accessRows(rows, req.user, actorOf(req.user)));
+    if (kind === "access") return res.json(decisionRows(rows, req.user, actorOf(req.user)));
     if (kind === "risks") {
       const actions = await db.list("actions");
       return res.json(rows.map(row=>({...row, ...riskAssessment(row, actions)})));
@@ -1518,7 +1519,7 @@ export async function createApi(mailDeps = {}) {
     controls: ["check", "key", "Last tested"],
     actions: ["risk","access","reminder","control", "expiredObject", "evidence"],
     people: ["source"],
-    access: ["campaign","campaignId"],
+    access: ["campaign","campaignId","roster"],
     auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt","assignee","Control","withdrawnAt","withdrawnBy","withdrawnReason"],
     "evidence-vault": ["fileBytes","uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy","engagement","closure"],
@@ -1964,6 +1965,9 @@ export async function createApi(mailDeps = {}) {
         return res.status(403).json({message:"Only an administrator can change the assigned reviewer, account or system."});
       if (previous && !Object.hasOwn(req.body,"Exception")) data.Exception = previous.Exception || "";
       accessEdit(data, previous);
+      const status = editStatus(previous,data,req.user,actorOf(req.user),
+        Object.hasOwn(req.body,"expectedRevision") ? req.body.expectedRevision : req.body.revision);
+      if (status) return res.sendStatus(status);
     }
     if (kind === "policies" && previous && !Object.hasOwn(req.body,"Review date"))
       data["Review date"] = previous["Review date"] || "";
@@ -2062,6 +2066,7 @@ export async function createApi(mailDeps = {}) {
       const scoped = repository(ring, fn => fn(c));
       // Match bulk access edits in interactivity.mjs by taking the tenant lock before the row lock.
       if (kind === "access") await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [tenant]);
+      if (kind === "access" && frozen(await scoped.list("access"),previous,data)) return false;
       if (kind === "audits" && data.prior_audit_id !== (previous?.prior_audit_id || "")) {
         await c.query("SELECT pg_advisory_xact_lock(hashtext(current_setting('app.tenant')), hashtext('audit-links'))");
         if (!validPriorAudit(id, data.prior_audit_id, await scoped.list("audits"))) return false;
@@ -2129,7 +2134,8 @@ export async function createApi(mailDeps = {}) {
       }
       if (kind === "access" && (!previous || previous.revision !== data.revision))
         await invalidateReviews(scoped, previous ? [previous, data] : [data], actorOf(req.user));
-      const revocation = kind === "access" && revocationAction(data, previous);
+      const replaced = kind === "access" && await retireRemoval(scoped,previous,data,actorOf(req.user));
+      const revocation = kind === "access" && revocationAction(data, replaced ? null : previous);
       if (revocation) {
         const record = await scoped.put("actions", {...revocation, access:id});
         await scoped.put("events", {title:"Access remediation",action:"create",kind:"actions",
@@ -2148,7 +2154,8 @@ export async function createApi(mailDeps = {}) {
   });
   app.post("/api/reminders/send",adminOnly,rateLimit({windowMs:600000,limit:5,skip:req=>req.body?.sendEmail !== true}));
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
-  mountReviews(app, {db: confirmedReviews(db), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
+  mountCertification(app, {db,adminOnly,actorOf});
+  mountReviews(app, {db: certificationStore(confirmedReviews(db)), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
   }});

@@ -1,21 +1,26 @@
 import { useState } from "react";
 import { api } from "../api";
 import Surface from "@/components/primitives/Surface";
+import { RosterImport, type AccountFacts } from "../uplift/access-certification/RosterImport";
 
 type Counts = { approved:number; revoked:number; exceptions:number; pending:number };
 type Signature = { reviewer:string; statement:string; at:string; counts:Counts };
 type Review = { members:string[]; revision:string; counts:Counts; canAttest:boolean; attestation?:Signature };
 export type AccessEntry = {
   id:string; System:string; Account:string; Reviewer:string; Decision:string; campaign?:string; Exception?:string;
-  review?:Review; revision?:string; canVerify?:boolean;
+  review?:Review; revision?:string; canVerify?:boolean; campaignId?:string;
+  roster?:AccountFacts & {days:number; requireMfa:boolean};
   reconciliation?:{verifiedBy:string; at:string; note:string};
 };
 
-export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Promise<void>}) {
+export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; refresh:()=>Promise<void>; admin?:boolean}) {
   const [feedback,setFeedback] = useState<{key:string; error?:boolean; text:string}>();
   const [busy,setBusy] = useState(false);
-  if (!rows.some(r => r.review || r.Decision === "Rejected")) return null;
+  if (!admin && !rows.some(r => r.review || r.Decision === "Rejected")) return null;
   const accounts = new Map(rows.map(r => [r.id,r]));
+  const signed = new Set(rows.flatMap(r=>r.review?.attestation ? r.review.members : []));
+  const removals = rows.filter(r=>r.Decision==="Rejected");
+  const outstanding = removals.filter(r=>!r.reconciliation).length;
   function form(row:AccessEntry, attest:boolean) {
     const field = attest ? "statement" : "note";
     const key = field+row.id;
@@ -44,23 +49,30 @@ export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Pr
     </form>;
   }
   const result = (key:string) => feedback?.key === key && <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>;
-  if (!rows.length) return null;
-  return <Surface className="grid gap-3">
+  return <Surface className="grid min-w-0 gap-3">
     <h2>Attestation and reconciliation</h2>
+    {admin && <RosterImport refresh={refresh}/>}
+    {rows.length>0 && <p>{signed.size} of {rows.length} accounts signed · {rows.filter(r=>r.Decision==="Pending").length} pending decisions · {outstanding} removals awaiting verification · {removals.length-outstanding} verified</p>}
     <details><summary>Signature and removal rules</summary><p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
-      Changing the accounts, system, reviewer, decisions or exceptions requires a new signature.
-      A revocation decision still needs separate confirmation of removal.</p></details>
+      Signing locks campaign decisions. Start another campaign for changes.
+      Remove rejected accounts in the source system, then record what you checked. Verification closes linked removal tasks.</p></details>
     {rows.map(r => {
       if (!r.review) return null;
       const {attestation, counts, canAttest} = r.review;
+      const members = r.review.members.flatMap(id=>accounts.get(id) ?? []).sort((a,b)=>(b.roster?.flags.length ?? 0)-(a.roster?.flags.length ?? 0));
+      const verified = members.filter(m=>m.Decision==="Rejected" && m.reconciliation).length;
       return <details key={r.id} className="border-t pt-2">
         <summary className="cursor-pointer font-medium">{r.System || "No system"} - {r.Reviewer || "Unassigned"} {r.campaign} - {attestation ? "Attested" : "Unsigned"}</summary>
-        <p>{counts.approved} approved, {counts.revoked} marked for revocation, {counts.exceptions} exceptions, {counts.pending} pending</p>
+        <p>{counts.approved} approved, {counts.revoked} marked for revocation ({verified} verified), {counts.exceptions} exceptions, {counts.pending} pending</p>
+        {r.roster && <p>Import checks · {r.roster.days} days of inactivity · MFA checks {r.roster.requireMfa?"on":"off"} · {members.filter(m=>m.roster?.flags.length).length} flagged</p>}
         <ul className="mb-3 text-sm">
-          {r.review.members.map(id => {
-            const member = accounts.get(id);
-            return member && <li key={id}>{member.Account || "Missing account"} - {member.Decision}
-              {member.Exception && " - " + member.Exception}</li>;
+          {members.map(member => {
+            const facts=member.roster;
+            return <li key={member.id} className="border-b py-2 break-words">{member.Account || "Missing account"} - {member.Decision}
+              {member.Exception && " - " + member.Exception}
+              {facts && <div>{[facts.name,facts.role,facts.department,"Last login "+(facts.login||"unknown"),"MFA "+(facts.mfa||"unknown")].filter(Boolean).join(" · ")}
+                {!!facts.flags.length && <strong className="block">{facts.flags.join(" · ")}</strong>}</div>}
+            </li>;
           })}
         </ul>
         {attestation ? <>
@@ -71,12 +83,13 @@ export function AccessReview({rows, refresh}:{rows:AccessEntry[]; refresh:()=>Pr
         {result("statement"+r.id)}
       </details>;
     })}
-    {rows.filter(r => r.Decision === "Rejected").map(r => <details key={"verify"+r.id} className="border-t pt-2">
-      <summary className="cursor-pointer">{r.Account} - {r.System} - {r.reconciliation ? "Removal verified" : "Awaiting verification"}</summary>
+    {removals.map(r => <details key={"verify"+r.id} className="border-t pt-2">
+      <summary className="cursor-pointer">{r.Account} - {r.System} {r.campaign} - {r.reconciliation ? "Removal verified" : "Awaiting verification"}</summary>
       {r.reconciliation ? <>
         <p>Removal verified by <strong>{r.reconciliation.verifiedBy}</strong> on <time dateTime={r.reconciliation.at}>{new Date(r.reconciliation.at).toLocaleString()}</time></p>
         <p className="whitespace-pre-wrap break-words">{r.reconciliation.note}</p>
       </> :
+        r.campaignId && !signed.has(r.id) ? <p>Sign the review before verifying removal.</p> :
         r.canVerify ? form(r,false) : <p>Ask the assigned editor or an administrator to verify removal for a named account. You cannot verify your own removal.</p>}
       {result("note"+r.id)}
     </details>)}
