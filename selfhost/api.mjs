@@ -12,6 +12,8 @@ import { mountProgram, emailOwners } from "./program.mjs";
 import { mountReviews, accessRows, accessEdit, invalidateReviews } from "./reviews.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLifecycle, stampActionLifecycle, ownsRisk } from "./risk-register.mjs";
 import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
+import { mountPolicyLifecycle, stampPolicy, syncPublication } from "./uplift/policies/routes.mjs";
+import { effectivePolicies } from "./uplift/policies/lifecycle.mjs";
 import { confirmedReviews, publication, publicStatus, publishable, trustRule, matchRule, crmMatch, approvalScope, revokeInvite } from "./trust-access.mjs";
 import { validDate, validPeriod, versionsFor, populationReader, mappingReceipt, validPriorAudit, yearOverYear } from "./audit-period.mjs";
 import { scimConfigured } from "./sso-presets.mjs";
@@ -1511,6 +1513,8 @@ export async function createApi(mailDeps = {}) {
     auditor: ["attachment","attachmentRevision","sample","mode","form","evidenceDigest","acceptedBy","acceptedAt","acceptedDigest","comments","resubmittedAt","assignee","Control","withdrawnAt","withdrawnBy","withdrawnReason"],
     "evidence-vault": ["fileBytes","uploadedBy","filename","practice","source","supersedesId","supersededBy","version","previousDigest","versionedAt"],
     audits: ["practice","closedAt","closedBy","engagement","closure"],
+    policies: ["createdBy","createdAt","submittedAt","submittedBy","returnNote","returnedBy","returnedAt","publishedAt",
+      "publishedVersion","lastReviewedAt","lastReviewedBy","renewals","changeNote"],
   };
   const evidenceKind = "evidence-vault";
   const validCadence = row => !row["Cadence days"] || (/^[1-9]\d{0,3}$/.test(row["Cadence days"]) && Number(row["Cadence days"]) <= 3660);
@@ -1747,8 +1751,9 @@ export async function createApi(mailDeps = {}) {
       return res.status(error instanceof RangeError ? 413 : 400).json({code:"invalid-questionnaire",message:error.message,
         fix:{href:"/vendors",label:"Check the CSV"}});
     }
-    const [controls, policies, evidence, mappings] = await Promise.all(
-      ["controls","policies","evidence-vault","evidence-mapping"].map(kind => db.list(kind)));
+    const [controls, working, evidence, mappings, versions] = await Promise.all(
+      ["controls","policies","evidence-vault","evidence-mapping","policy-versions"].map(kind => db.list(kind)));
+    const policies = effectivePolicies(working, versions);
     const now = Date.now();
     const run = {title:pack?.title || "Customer CSV", createdAt:new Date(now).toISOString(), revision:1,
       rows:draftQuestions(questions, {controls, policies, evidence, mappings}, now)};
@@ -1953,6 +1958,10 @@ export async function createApi(mailDeps = {}) {
     }
     if (kind === "policies" && previous && !Object.hasOwn(req.body,"Review date"))
       data["Review date"] = previous["Review date"] || "";
+    // Lifecycle fields added later keep their saved values when an older client leaves them out.
+    if (kind === "policies" && previous)
+      for (const key of ["Approver","Classification","Policy type","Review frequency"])
+        if (!Object.hasOwn(req.body,key)) data[key] = previous[key] || "";
     if (kind === "auditor" && (data.Status !== (previous?.Status || "Open") ||
         data.Response !== (previous?.Response || "") || (previous && data.Audit !== previous.Audit))) return res.sendStatus(409);
     if (kind === "auditor" && previous?.objectId) {
@@ -2005,6 +2014,8 @@ export async function createApi(mailDeps = {}) {
         if (previous["Review state"] === "Approved") data.approvedBy = previous.approvedBy;
         else Object.assign(data, approvalState(previous, actorOf(req.user), required, req.user.local));
       }
+      stampPolicy(data, previous, req.user.local);
+      data.revision = randomUUID();
     }
     let pendingFile;
     if (kind === "evidence-vault") {
@@ -2099,6 +2110,7 @@ export async function createApi(mailDeps = {}) {
         if (req.body.file === undefined) data.uploadedAt = previous.uploadedAt || previous.updated;
       }
       await scoped.put(kind, data, id);
+      if (kind === "policies") await syncPublication(scoped, {...data, id}, previous, actorOf(req.user));
       if (kind === evidenceKind) {
         if (req.body.links !== undefined) await syncLinks(scoped, {...data,id}, req.body.links);
         if (previous && data.object && previous.object !== data.object) {
@@ -2133,6 +2145,7 @@ export async function createApi(mailDeps = {}) {
   }});
   mountInteractivity(app, { db, actorOf });
   mountRiskRegister(app, { db, actorOf });
+  mountPolicyLifecycle(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });
   mountAuditEngagement(app, { db, actorOf, lockedEvidenceIds, readObject: id => download(ring, id) });

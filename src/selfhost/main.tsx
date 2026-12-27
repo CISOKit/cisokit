@@ -418,7 +418,7 @@ type Monitor = { state: string; checked: string | null };
 function Monitoring({ value }: { value: Monitor }) {
   return <p>Monitoring: {value.state}{value.checked && ". Last checked " + value.checked}</p>;
 }
-import { AcknowledgedCount, PolicyHistory, PolicyAcknowledgements } from "./pages/Policies";
+import { AcknowledgedCount, PolicyHistory, PolicyAcknowledgements, PolicyWorkspace } from "./pages/Policies";
 function ExportForm({onSubmit}: {onSubmit: React.FormEventHandler<HTMLFormElement>}) {
   return (
     <form id="export" tabIndex={-1} onSubmit={onSubmit} className="export-form">
@@ -1146,6 +1146,7 @@ export function App() {
       <>
         <PolicyAcknowledgements policy={r} rows={acks} people={references.people} />
         <PolicyHistory id={r.id} />
+        {!sample && staff && <a href={"/policies?policy=" + encodeURIComponent(r.id)}>Open in the policy lifecycle</a>}
         {sample && Number(r.version)===2 && <p>Version 1 was approved with {acks.filter(a=>a.policy===r.id && Number(a.version)===1).length} of 9 acknowledgements. Version 2 is awaiting review.</p>}
         {!sample && r["Review state"] === "Approved" && (
           <RowButton primary onClick={() =>
@@ -1880,6 +1881,10 @@ export function App() {
                 )}
                 {route === "controls" && !sample && <AssignedRuns controls={rows} tests={references["control-tests"] || []} files={references["evidence-vault"] || []} writable={writable}/>}
                 {route === "controls" && <ControlsFrameworkBar canLoad={admin && !sample} enabled={frameworkEnabled} total={rows.length} />}
+                {route === "policies" && staff && !sample && <PolicyWorkspace role={role} onChanged={() => {
+                  void api<Row[]>("data/policies").then(setRows).catch(() => undefined);
+                  void api<Row[]>("data/acknowledgements").then(setAcks).catch(() => undefined);
+                }}/>}
                 {records && !["risks", "control-crosswalk"].includes(route) && records}
                 {route === "audits" && !sample && admin && invites.some(i => i.role === "auditor" && (!engagement || i.audit === engagement.id)) && (
                   <Surface as="section" aria-label="Issued invitations">

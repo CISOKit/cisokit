@@ -4,6 +4,7 @@
  * in the UI. Stored field names also travel in portable archives.
  */
 import { questionnaireTemplate, requirementTitles } from "./catalog.mjs";
+import { policyTypes } from "./libraries.mjs";
 
 // Field keys are part of the CSK1 export format. Add new keys; never rename existing ones.
 export const sections = {
@@ -11,7 +12,9 @@ export const sections = {
   "evidence-vault": ["Evidence Vault", "Owner", "Description", "Control", "Tags", "Cadence days"],
   "evidence-mapping": ["Evidence Mapping", "Evidence", "Control", "Rationale"],
   "control-crosswalk": ["Control Crosswalk", "Control", "Requirement", "Rationale"],
-  policies: ["Policies", "Owner", "Policy text", "Review state", "Review date"],
+  policies: ["Policies", "Owner", "Policy text", "Review state", "Review date",
+    // Lifecycle fields. All optional so earlier records stay valid. Approver is the named sign off email.
+    "Approver", "Classification", "Policy type", "Review frequency"],
   vendors: [
     "Vendor risk",
     "Public subprocessor",
@@ -77,7 +80,9 @@ export const sections = {
   integrations: ["Integrations", "Owner", "System", "Review date"],
 };
 // Records the worker and API write that people read but never edit through the generic form.
-export const derived = ["evidence-versions", "snapshot", "observations", "control-tests", "acknowledgements", "events", "collection-playbooks"];
+export const derived = ["evidence-versions", "snapshot", "observations", "control-tests", "acknowledgements", "events", "collection-playbooks",
+  // Immutable published policy versions and acknowledgement campaigns, written only by the policy routes.
+  "policy-versions", "policy-campaigns"];
 // Kinds an editor may not change. Admins only.
 export const adminKinds = ["audits", "auditor", "trust", "trust-requests", "integrations"];
 export { presets as providers, requiredConfig } from "./sso-presets.mjs";
@@ -124,6 +129,9 @@ export const choices = {
   "Risk source": ["Risk assessment", "Audit finding", "Control test", "Incident", "Vendor review",
     "Business impact analysis", "Self identified"],
   "Review frequency": ["Monthly", "Quarterly", "Semiannual", "Annual"],
+  // Policy document handling label and the type that links a policy to baseline requirements.
+  Classification: ["Public", "Internal", "Confidential", "Restricted"],
+  "Policy type": policyTypes.map(t => t.type),
 };
 // Optional choice fields accept an empty value so records saved before the field existed stay editable.
 export const optionalChoices = [
@@ -140,6 +148,8 @@ export const optionalChoices = [
   "Priority",
   "Risk source",
   "Review frequency",
+  "Classification",
+  "Policy type",
 ];
 
 // Links release checks to the product routes they exercise.
