@@ -4,7 +4,8 @@ import { TicketDraw } from "./Inventory";
 import { auditPeriodCoverage } from "@/lib/audit-period-coverage";
 import { AuditorPacketButton } from "@/components/audit/AuditorPacketButton";
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, sample } from "../api";
+import { EngagementPanel } from "../uplift/audits/EngagementPanel";
 import { choices } from "../../../selfhost/model.mjs";
 import { EmptyState, RecordTable } from "@/components/ui/empty-state";
 import { RecordSheet, type SaveRecord } from "@/components/ui/sheet";
@@ -117,6 +118,7 @@ export function Audits({audit,data,action,downloadPack}:{audit:Row;data:Record<s
   const control = (data.controls||[]).find(c=>c.id===audit.Control);
   const exceptions = (data.exceptions||[]).filter(e=>scope(e)&&e.State==="Approved"&&Date.parse(e.Expires)+86400000>Date.now());
   return <Surface><h3>Audit readiness</h3>
+    {!sample && <EngagementPanel auditId={audit.id} admin={!!action} controls={data.controls || []}/>}
     {action && !audit.closedAt && (data.auditor || []).filter(r => r.Audit === audit.id && r.Status === "Responded" && r.mode !== "requests" && r.form !== "receipt" && (r.file || r.objectId)).map(request => <form key={request.id} className="grid gap-2" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); setAcceptError(""); fetch(`/api/auditor/${encodeURIComponent(request.id)}/accept`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:form.get("reason")})}).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw Error(body.message || "Could not accept evidence."); } setAcceptNotice("Evidence accepted."); window.dispatchEvent(new Event("cisokit:records-changed")); }).catch(error => setAcceptError(error.message)); }}><strong>{request.title}</strong><label>Reason for acceptance<input name="reason" required/></label><button type="submit">Accept evidence</button></form>)}
     {acceptError && <p role="alert">{acceptError}</p>}{acceptNotice && <p role="status">{acceptNotice}</p>}
     <ComparisonPanel audit={audit} controls={data.controls || []} writable={!!action && !audit.closedAt}/>
