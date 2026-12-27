@@ -3,6 +3,9 @@
  * Route and role checks here guide the user. The API must independently
  * check access to records, including those reached through a direct URL.
  */
+import { Appearance, createTheme } from "./uplift/theme-navigation/Appearance";
+import { useNavigation } from "./uplift/theme-navigation/navigation";
+import { RecordLinks } from "./uplift/theme-navigation/records";
 import { ArchiveCheck } from "./uplift/importer/ArchiveCheck";
 import { CloudExport } from "./uplift/cloud-export/CloudExport";
 import { trapDialogFocus } from "@/components/ui/drawer";
@@ -502,6 +505,7 @@ export function App() {
   const [creating, setCreating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  useNavigation(menuButton, ready, menuOpen, setMenuOpen);
   const [starterSelected, setStarterSelected] = useState(true);
   const [campaign, setCampaign] = useState(false);
   // Overview queue inputs. Each list loads on its own so one denied read never blanks the page.
@@ -1335,7 +1339,7 @@ export function App() {
         {ready && <TrustPublic status={status} company={config?.company || undefined}
           documents={rows as unknown as React.ComponentProps<typeof TrustPublic>["documents"]} />}
       </main>
-      <footer className="app-footer"><p>{LICENSE_NOTE}</p></footer>
+      <footer className="app-footer"><Appearance theme={theme}/><p>{LICENSE_NOTE}</p></footer>
     </div>
   );
   if (role === "auditor" && route === "auditor" && (!ready || reviewRefreshFailed)) return (
@@ -1356,6 +1360,7 @@ export function App() {
       <AuditorShell key={engagement?.id} audit={engagement || {id:"", title:"No assigned engagement"}} initialId={selectedEngagement}
         rows={rows} role="auditor" onReview={reviewRequest} onSignOut={signOut} />
       <div className="auditor-tools">
+        <Appearance theme={theme}/>
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
       </div>
@@ -1404,6 +1409,7 @@ export function App() {
             );
           })}
           <div className="sidebar-foot">
+            <Appearance theme={theme}/>
             {["help", "system", "hosting"].filter(k => !sample && visible(k)).map(k => (
               <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{pages[k]}</a>
             ))}
@@ -1424,6 +1430,7 @@ export function App() {
         </header>
       <main id="workspace-content" tabIndex={-1} data-testid={ready ? "page-ready" : undefined} aria-busy={!ready && !error}>
         <Stack gap="lg">
+          <RecordLinks ready={ready}/>
           {sample && <p data-sample="" className="sample-banner">Sample workspace. Read only. These examples stay separate from your own records. Choose Leave sample to return.</p>}
           {/* The sample Trust Center renders its own public heading. */}
           {!(ready && route === "public") && <div className="page-header">
@@ -1931,6 +1938,7 @@ function reportClientError(message: string, stack = "") {
   void fetch("/api/client-errors", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: message.slice(0, 500), stack: stack.slice(0, 1000), route: location.pathname, requestId: lastRequestId }) }).catch(() => {});
 }
+const theme = createTheme(window);
 const root = createRoot(document.getElementById("root")!);
 if (route === "reset-password") {
   let revision = 0;
