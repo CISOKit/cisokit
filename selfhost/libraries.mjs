@@ -27,3 +27,57 @@ export function validateLibrary({library, links}) {
   }
 }
 libraries.forEach(validateLibrary);
+
+// Policy types. Classifying a policy links it to the baseline requirements it supports.
+// Illustrative links only, like the libraries above. "Other" links to nothing.
+export const policyTypes = [
+  ["Information security", "REQ-14", "REQ-15"],
+  ["Acceptable use", "REQ-13", "REQ-09"],
+  ["Access control", "REQ-01", "REQ-02", "REQ-07", "REQ-08"],
+  ["Authentication", "REQ-07", "REQ-01"],
+  ["Asset management", "REQ-09"],
+  ["Backup and recovery", "REQ-03", "REQ-18"],
+  ["Business continuity", "REQ-18", "REQ-03"],
+  ["Change management", "REQ-10", "REQ-17"],
+  ["Data handling and retention", "REQ-04", "REQ-16"],
+  ["Encryption", "REQ-04", "REQ-16"],
+  ["Incident response", "REQ-06", "REQ-12"],
+  ["Logging and monitoring", "REQ-12"],
+  ["Risk management", "REQ-15", "REQ-11"],
+  ["Security awareness", "REQ-13"],
+  ["Vendor management", "REQ-05"],
+  ["Other"],
+].map(([type, ...requirements]) => ({ type, requirements }));
+
+// Title words that suggest a type for an unclassified policy. First match wins.
+const typeHints = [
+  ["Authentication", /\b(password|sign-in|login|authentication)\b/i],
+  ["Access control", /\baccess\b/i],
+  ["Acceptable use", /\bacceptable use\b/i],
+  ["Asset management", /\basset/i],
+  ["Backup and recovery", /\bbackup|recovery\b/i],
+  ["Business continuity", /\bcontinuity\b/i],
+  ["Change management", /\bchange\b/i],
+  ["Data handling and retention", /\b(retention|data handling|classification)\b/i],
+  ["Encryption", /\b(encryption|cryptograph)/i],
+  ["Incident response", /\bincident/i],
+  ["Logging and monitoring", /\b(logging|monitoring)\b/i],
+  ["Risk management", /\brisk\b/i],
+  ["Security awareness", /\b(awareness|training)\b/i],
+  ["Vendor management", /\b(vendor|supplier|third party)\b/i],
+  ["Information security", /\binformation security\b/i],
+];
+export function suggestPolicyType(title) {
+  return typeHints.find(([, pattern]) => pattern.test(String(title || "")))?.[0] ?? "";
+}
+
+export function validatePolicyTypes(types) {
+  const names = new Set();
+  for (const { type, requirements } of types) {
+    if (!type || names.has(type) || !Array.isArray(requirements)) throw Error("Invalid policy type");
+    names.add(type);
+    for (const id of requirements)
+      if (!requirementCatalog.some(r => r.id === id)) throw Error("Invalid baseline");
+  }
+}
+validatePolicyTypes(policyTypes);

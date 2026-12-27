@@ -4,6 +4,8 @@ import { formatDay } from "@/lib/format";
 import { csvDocument, downloadCsv } from "@/lib/csv-cell";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DISCLAIMER } from "../components/HostingPrompt";
+// Policy lifecycle workspace: authoring, approval, publication, campaigns and renewal.
+export { PolicyWorkspace } from "../uplift/policies/PolicyWorkspace";
 type Row = Record<string,string>;
 const day = (value?: string | null) => (value ? formatDay(value) : "Not yet");
 import { lineDiff } from "../diff";
