@@ -118,6 +118,8 @@ import { mountBoardReports } from "./uplift/reports/routes.mjs";
 import { mountConnectorReviews } from "./uplift/connectors/routes.mjs";
 import { mountTabletop } from "./uplift/tabletop/routes.mjs";
 import { mountIdentityAdmin } from "./uplift/identity-performance/routes.mjs";
+import { mountMachineCredentials, mountMachineIngest, ingestPath } from "./machine-credentials.mjs";
+import { mountCollectionAccess, collectionSample, collectionPack } from "./collection-access.mjs";
 
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
@@ -236,12 +238,14 @@ export async function createApi(mailDeps = {}) {
     res.json({ ok: true });
   });
   const parseJson = express.json({ type: ["application/json", "application/scim+json"], limit: "6mb" });
+  const urlencoded = express.urlencoded({ extended: false, limit: "512kb" });
   app.use(
     rateLimit({ windowMs: 60000, limit: 300 }),
     cookieParser(),
     (req, res, next) => { if (req.path !== "/api/client-errors") return next(); if (!req.is("application/json")) return res.sendStatus(415); return express.json({ limit: "8kb" })(req, res, next); },
-    (req,res,next) => vaultPost(req) ? next() : parseJson(req,res,next),
-    express.urlencoded({ extended: false, limit: "512kb" }),
+    // Machine ingest authenticates the bearer token before it reads any body.
+    (req,res,next) => vaultPost(req) || ingestPath(req) ? next() : parseJson(req,res,next),
+    (req,res,next) => ingestPath(req) ? next() : urlencoded(req,res,next),
   );
   const sample = env.SAMPLE_WORKSPACE === "on" ? await sampleSeed(Date.now(), replayChecks) : null;
   app.use("/api/sample", (req,res) => {
@@ -251,6 +255,8 @@ export async function createApi(mailDeps = {}) {
     return result ? res.json(result) : res.sendStatus(404);
   });
   app.all("/scim/v2/:kind{/:id}", scim(env, db));
+  // Scoped machine credentials: evidence and test result pushes only. No session, no Origin header.
+  mountMachineIngest(app, {db, rateLimit, seal:(row, bytes) => sealFile(ring, row, bytes)});
   app.get("/sso/start", async (req, res) => {
     const test = req.query.test === "1";
     if (test) {
@@ -753,7 +759,7 @@ export async function createApi(mailDeps = {}) {
       const samples = await db.list("audit-samples");
       return res.json(rows.map(audit => {
         const { preview } = population(audit);
-        const draw = samples.find(s => s.audit === audit.id);
+        const draw = samples.find(s => s.audit === audit.id && s.mode !== "collection");
         return { ...audit, preview, eligible: preview.population.length, blocked: preview.code, guidance: preview.message, draw };
       }));
     }
@@ -1012,6 +1018,16 @@ export async function createApi(mailDeps = {}) {
       const audit = await store.lockRecord("audits", req.params.id);
       if (!audit) return {status:404, code:"missing-audit", message:"Audit unavailable.", fix:{href:"/audits",label:"Open audits"}};
       if (audit.closedAt) return {status:409, code:"closed-audit", message:"This audit is closed."};
+      if (req.body?.mode === "collection") {
+        // Seeded draw from a sealed collection population. Identifiers stay in the sealed file.
+        const drawn = await collectionSample(store, audit, req.body);
+        if (drawn.status !== 200) return {status:drawn.status, code:drawn.code || "invalid-population", message:"The collection population is unavailable or changed."};
+        const id = await store.put("audit-samples", drawn.sample);
+        await store.put("events", {title:"Sample collection population", action:"sample", kind:"audits", record:audit.id,
+          actor:actorOf(req.user), period:drawn.sample.period, rule:drawn.sample.rule});
+        const {seed, size, mode, populationSha256, population, period, rule} = drawn.sample;
+        return {status:200, id, seed, size, mode, populationSha256, population, period, rule};
+      }
       if (req.body?.mode === "tickets") {
         // The audit lock serializes all draws with closure. No raw upload is persisted.
         let draw;
@@ -1170,7 +1186,9 @@ export async function createApi(mailDeps = {}) {
       const packFiles = Object.fromEntries(Object.entries(files).filter(([id]) => packRequests.some(r => r.objectId === id)).map(([id, file]) => [id, {sha256:file.sha256}]));
       const packBody = {audit, requests:packRequests, samples, policies, files:packFiles};
       const packManifest = {...manifest, files:entries.filter(e => packFiles[e.id]), contentSha256:digest(JSON.stringify(packBody)).toString("hex")};
-      const zip = buildAuditPack(audit, items, {manifest:{manifest:packManifest, ...packBody}, samples, receipts, excluded});
+      const collection = await collectionPack(db, audit, samples);
+      if (collection.status) return res.sendStatus(collection.status);
+      const zip = buildAuditPack(audit, items, {manifest:{manifest:packManifest, ...packBody}, samples, receipts, excluded, collection:collection.entries});
       if (zip.length > 32 * 1024 * 1024) return res.sendStatus(413);
       const packSha256 = digest(zip).toString("hex");
       const sumsSha256 = digest(readZip(zip)["SHA256SUMS.txt"]).toString("hex");
@@ -2194,6 +2212,8 @@ export async function createApi(mailDeps = {}) {
   mountProgram(app, {db, env, staffOnly, adminOnly, actorOf, notify, origin});
   mountCertification(app, {db,adminOnly,actorOf});
   mountIdentityAdmin(app, {db,env,adminOnly,actorOf});
+  mountMachineCredentials(app, {db, adminOnly, actorOf, rateLimit});
+  mountCollectionAccess(app, {db, actorOf});
   mountSchedules(app, {db,adminOnly,actorOf,env});
   mountReviews(app, {db: certificationStore(confirmedReviews(db)), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;

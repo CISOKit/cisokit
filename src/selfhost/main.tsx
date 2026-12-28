@@ -4,6 +4,7 @@
  * check access to records, including those reached through a direct URL.
  */
 import { Appearance, createTheme } from "./uplift/theme-navigation/Appearance";
+import { CollectionReceipts } from "./uplift/collection-receipts/CollectionReceipts";
 import { useNavigation } from "./uplift/theme-navigation/navigation";
 import { RecordLinks } from "./uplift/theme-navigation/records";
 import { groupNavigation } from "./uplift/theme-navigation/nav-groups";
@@ -1385,6 +1386,7 @@ export function App() {
       <AuditorShell key={engagement?.id} audit={engagement || {id:"", title:"No assigned engagement"}} initialId={selectedEngagement}
         rows={rows} role="auditor" onReview={reviewRequest} onSignOut={signOut} />
       <div className="auditor-tools">
+        {engagement?.id && <CollectionReceipts auditId={engagement.id}/>}
         <Appearance theme={theme}/>
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}

@@ -284,7 +284,11 @@ These never go through the generic form. They are stored in the same `records` t
 | `control-tests` | collectors, manual tests | One row per recorded test result |
 | `observations` | collectors | Pass to fail or error regressions (drift) |
 | `acknowledgements` | `POST /api/acknowledge` | Who acknowledged which policy version |
-| `audit-samples` | `POST /api/audits/:id/sample` | Seed, population digest and ids, method, selected ids |
+| `audit-samples` | `POST /api/audits/:id/sample` | Seed, population digest and ids, method, selected ids. Collection samples (`mode: collection`) retain the original count-only receipt and digests: period, rule, receipt SHA-256, population file SHA-256, population SHA-256, seed, size and the SHA-256 of the selected ids |
+| `collection-receipts` | collectors | One row per UTC day: the latest provider receipt per control. Each receipt references its population file by digest and holds counts only |
+| `collection-runs` | collectors | Singleton. The last 12 provider runs with fixed diagnostics, plus declared and unavailable AWS account IDs for multi-account scope |
+| `collection-populations` | collectors | Sealed population file per rule per UTC day: every evaluated item ID with Pass or Fail, its canonical JSON SHA-256, CSV SHA-256 and population SHA-256. Item IDs are provider object IDs, repository names, AWS resource IDs or IAM user names, which may contain addresses. Explicit samples pin a separate copy by file digest. Rewritten only when the population changes; rows older than `COLLECTION_POPULATION_DAYS` (default 400) are deleted |
+| `machine-credentials` | `POST /api/machine-credentials` | Scoped machine credential: name, scopes, optional control list, SHA-256 of the token, expiry, rotation, revocation and last use. The token itself is never stored |
 | `exceptions` | `POST /api/data/exceptions` | Control exceptions with reason, expiry and approver |
 | `trust-rules` | `POST /api/trust/rules` | Email, domain or company allowlist rules |
 | `invites` | `POST /api/invite` | Auditor and guest invites, scope, revocation |

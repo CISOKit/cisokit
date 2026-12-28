@@ -138,6 +138,7 @@ services:
       - GITHUB_ORG
       - GITHUB_REPOS
       - GITHUB_TOKEN
+      - COLLECTION_POPULATION_DAYS
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(+!r.ok))"]
       interval: 4s
@@ -146,7 +147,7 @@ services:
     networks: [outbound, database, evidence]
     <<: *node
     command: [node, selfhost/worker.mjs]
-    environment: [SSO_PROVIDER, SSO_DOMAIN, GOOGLE_DIRECTORY_TOKEN, OKTA_ISSUER, OKTA_CHECKS_TOKEN, IDP_MAX_ADMINS, GITHUB_ORG, GITHUB_REPOS, GITHUB_TOKEN]
+    environment: [SSO_PROVIDER, SSO_DOMAIN, GOOGLE_DIRECTORY_TOKEN, OKTA_ISSUER, OKTA_CHECKS_TOKEN, IDP_MAX_ADMINS, GITHUB_ORG, GITHUB_REPOS, GITHUB_TOKEN, COLLECTION_POPULATION_DAYS]
     depends_on:
       api: {condition: service_healthy}
     volumes: [local:/run/local:ro]

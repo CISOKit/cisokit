@@ -72,6 +72,7 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | GET | `/api/public/status` | Y | Y | Y | Y | Component health, published counts, public subprocessor names. No check details |
 | POST | `/api/public/request` | Y | Y | Y | Y | Trust Center request. 5 per minute. Origin checked. Optional CRM lookup sends only the email domain |
 | POST | `/api/invite/accept` | Y | Y | Y | Y | 64-hex token; 401 if unknown, revoked or expired. 10 per minute. Origin checked. Redeemable until expiry |
+| POST | `/api/machine/v1/evidence`, `/api/machine/v1/controls/:id/test` | N | N | N | N | Machine credential only (`Authorization: Bearer cskm_...`), no session and no Origin check. Token hash compared in constant time; revoked or expired gives 401; missing scope or control outside the credential's list gives 403; a control bound to an automated check gives 409. 60 per minute per address before authentication and 30 per minute per credential after it. Token in the query string is 400. Bodies are read only after authentication: evidence is the vault framing (one JSON line, then the file, 25 MB), test results are JSON up to 16 KB. Logs `create` or `test` events with `actorRole: machine` |
 | GET | `/api/config` | Y | Y | Y | Y | Role and public flags for everyone. Admin also gets missing setting names, group mapping, default role, callback, SCIM base, key version and provider, last export |
 
 ### Authenticated routes (401 without a session)
@@ -100,8 +101,12 @@ Legend: **Y** allowed, **N** refused, **S** scoped (see notes). "Guest" is an in
 | POST | `/api/identity/check` | N | N | N | Y | adminOnly. OIDC discovery and key count, or SAML certificate dates |
 | POST | `/api/cloud/check` | N | N | N | Y | adminOnly. Runs every collector now |
 | GET | `/api/audits/:id/population` | N | N | N | Y | staffOnly. Sampling preview |
-| POST | `/api/audits/:id/sample` | N | N | N | Y | adminOnly. `mode` `files` or `requests`; verifies digests before saving |
-| GET | `/api/pack/:id` | N | N | N | Y | adminOnly. 32 MB limit (413), digest mismatch 409. Logs `pack` |
+| POST | `/api/audits/:id/sample` | N | N | N | Y | adminOnly. `mode` `files`, `requests`, `tickets` or `collection`; verifies digests before saving. `collection` draws from the sealed population of one in-period receipt and stores the receipt and digests with a sealed snapshot |
+| GET | `/api/audits/:id/collection` | N | N | S | Y | Staff, or the assigned auditor (else 404). Receipts for the audit's control and period with digests and counts, no item IDs |
+| GET | `/api/audits/:id/collection/:period/population` | N | N | S | Y | Admin, or the assigned auditor (else 404). Editors and viewers get 403. `?format=csv` for CSV. File no longer matching its receipt gives 409. Logs `population` |
+| GET | `/api/audits/:id/collection/samples/:sample` | N | N | S | Y | Admin, or the assigned auditor. Recomputes the selected items from the sealed file and checks both digests (409 on mismatch). Logs `population` |
+| GET, POST | `/api/machine-credentials`, `/api/machine-credentials/:id/rotate`, `/api/machine-credentials/:id/revoke` | N | N | N | Y | adminOnly. Create returns the token once. 20 writes per minute. Logs `create`, `rotate`, `revoke` |
+| GET | `/api/pack/:id` | N | N | N | Y | adminOnly. 32 MB limit (413), digest mismatch 409, including a population file that no longer matches its receipt. Logs `pack` |
 | GET | `/api/auditor/:id/file` | N | N | S | Y | Staff, or the assigned auditor (else 404). Digest mismatch 409 |
 | POST | `/api/auditor/:id/respond` | N | N | N | Y | Admin, editor or the linked control owner. Submit or resubmit up to 16,000 characters |
 | POST | `/api/auditor/:id/comment` | N | N | S | Y | Staff or assigned auditor |
@@ -249,7 +254,8 @@ There are two separate records, and it helps to know which answers which questio
 | Vendors | `open`, `review` on questionnaire rounds |
 | Access | `campaign`, `attest`, `verify`, `invalidate` and `create` for automatic remediation actions |
 | Remediation | `create` with `source: gap` for gap actions |
-| Audits | `sample`, `pack` |
+| Audits | `sample`, `pack`, `population` (population file or sample selection read, with actor role) |
+| Machine credentials | `create`, `rotate`, `revoke`; each push writes `create` (evidence) or `test` (control) with `actorRole: machine` and the credential id |
 | Auditor requests | `comment`, `respond`, `return`, `resubmit`, `accept` and `unlock` |
 | Invites | `invite`, `revoke` |
 | Trust Center | `request`, `approve`, `decline`, `revoke`, rule `create` and `revoke`, guest `acknowledge` (with agreement version, text SHA-256, documents and time), `view`, `download` |

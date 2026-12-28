@@ -309,6 +309,11 @@ export function repository(ring, txFor = tx) {
     async pruneAnonymousLogs(cap) {
       await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));
     },
+    // Sealed population files are rewritten only within their UTC day, so the last write
+    // time bounds retention without decrypting any row.
+    async prunePopulations(before) {
+      await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='collection-populations' AND updated < $2::timestamptz", [tenant, before]));
+    },
     async pruneInstanceLogs(cap) {
       await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-logs' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-logs' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));
     },

@@ -1,3 +1,5 @@
+import { withPopulation } from "./collectors-receipts.mjs";
+
 // One bounded snapshot per collection. Never persist provider identities or raw errors.
 export function idpReader(env, request = fetch) {
   if (env.SSO_PROVIDER !== "okta" || !env.OKTA_CHECKS_TOKEN) return null;
@@ -33,38 +35,49 @@ export function idpReader(env, request = fetch) {
     }
     const users = await pages('/api/v1/users?limit=200&filter=status%20eq%20%22ACTIVE%22');
     const inDomain = value => typeof value === "string" && value.toLowerCase().endsWith("@"+domain);
-    const accounts = new Set(), active = [];
+    // Population items use the provider's opaque user ID, never an email address.
+    const accounts = new Map(), active = [], staleItems = [];
     let stale = 0;
     for (const u of users) {
       if (!/^[a-zA-Z0-9_-]+$/.test(u.id || "") || u.status !== "ACTIVE" || !u.profile?.email)
         throw Error("Response");
       if (!inDomain(u.profile.email)) continue;
       active.push(u);
-      accounts.add(u.profile.email.toLowerCase());
+      accounts.set(u.profile.email.toLowerCase(), u.id);
       const last = Date.parse(u.lastLogin ?? u.created);
       if (!Number.isFinite(last)) throw Error("Response");
-      if (now - last >= 90*86400000) stale++;
+      const old = now - last >= 90*86400000;
+      if (old) stale++;
+      staleItems.push({id:"user/"+u.id, result:old ? "Fail" : "Pass"});
     }
     if (accounts.size !== active.length) throw Error("Duplicate");
-    const local = new Set((await list("Users")).filter(u=>u.active && inDomain(u.userName))
-      .map(u=>u.userName.toLowerCase()));
-    const drift = [...accounts].filter(a=>!local.has(a)).length + [...local].filter(a=>!accounts.has(a)).length;
+    const local = new Map((await list("Users")).filter(u=>u.active && inDomain(u.userName))
+      .map(u=>[u.userName.toLowerCase(), u.id]));
+    const drift = [...accounts.keys()].filter(a=>!local.has(a)).length + [...local.keys()].filter(a=>!accounts.has(a)).length;
+    const driftItems = [...new Set([...accounts.keys(),...local.keys()])].map(email => ({
+      id:accounts.has(email) ? "user/"+accounts.get(email) : "provisioned/"+local.get(email),
+      result:accounts.has(email) && local.has(email) ? "Pass" : "Fail"}));
     const total = active.length;
     const result = {
-      drift:[drift === 0, drift+" unmatched accounts",new Set([...accounts,...local]).size,drift],
-      stale:[stale === 0, stale+" of "+total+" inactive for at least 90 days",total,stale],
+      drift:[drift === 0, drift+" unmatched accounts",driftItems.length,drift,driftItems],
+      stale:[stale === 0, stale+" of "+total+" inactive for at least 90 days",total,stale,staleItems],
     };
     // Keep activity and reconciliation available if factor or role permissions are narrower.
     for (const kind of ["factors","roles"]) {
-      let count = 0;
+      const matched = [];
       try {
         for (let i=0; i<total; i+=4) {
-          const batch = await Promise.all(active.slice(i,i+4).map(u=>pages("/api/v1/users/"+u.id+"/"+kind)));
-          count += batch.filter(rows=>rows.some(r=>r.status === "ACTIVE" && (kind==="roles" ||
-            ["push","sms","call","webauthn","u2f","token","token:software:totp","token:hardware"].includes(r.factorType)))).length;
+          const slice = active.slice(i,i+4);
+          const batch = await Promise.all(slice.map(u=>pages("/api/v1/users/"+u.id+"/"+kind)));
+          batch.forEach((rows,n)=>matched.push([slice[n].id, rows.some(r=>r.status === "ACTIVE" && (kind==="roles" ||
+            ["push","sms","call","webauthn","u2f","token","token:software:totp","token:hardware"].includes(r.factorType)))]));
         }
-        result[kind] = kind === "roles" ? [count >= 1 && count <= max, count+" administrators, limit "+max] :
-          [count === total, count+" of "+total+" with an enrolled second factor",total,total-count];
+        const count = matched.filter(([,ok])=>ok).length;
+        const pass = count >= 1 && count <= max;
+        result[kind] = kind === "roles" ? [pass, count+" administrators, limit "+max,1,Number(!pass),
+          [{id:"admin-policy", result:pass ? "Pass" : "Fail", members:matched.filter(([,ok])=>ok).map(([id])=>"user/"+id)}]] :
+          [count === total, count+" of "+total+" with an enrolled second factor",total,total-count,
+            matched.map(([id,ok])=>({id:"user/"+id, result:ok ? "Pass" : "Fail"}))];
       } catch (error) { result[kind] = error; }
     }
     return {total, result};
@@ -86,11 +99,11 @@ export const idpChecks = [
       const {total,result} = await idp();
       if (!total && (key !== "drift" || result.drift[0])) return {result:"Not run",detail:"No active accounts in domain"};
       if (result[key] instanceof Error) throw result[key];
-      const [pass,detail,size,failures] = result[key];
+      const [pass,detail,size,failures,items] = result[key];
       if (typeof pass!=="boolean" || typeof detail!=="string" ||
           !/^(?:\d+ administrators, limit \d+|\d+ unmatched accounts|\d+ of \d+ (?:with an enrolled second factor|inactive for at least 90 days))$/.test(detail))
         throw Error("Response");
-      return {result:pass?"Passed":"Failed",detail,...(size ? {total:size,failures} : {})};
+      return withPopulation({result:pass?"Passed":"Failed",detail,...(size ? {total:size,failures} : {})}, size ? items : null);
     } catch (error) {
       if (error.message === "Limit") return {result:"Not run",detail:"Directory larger than this check reads"};
       return {result:"Error",detail:error.message === "Permission"?"Permission missing for this check":"Check could not complete"};

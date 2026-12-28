@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { checks, runChecks, record } from "./collectors.mjs";
-import { canonical, digest, receipt, recordReceipts, incomplete } from "./collectors-receipts.mjs";
+import { buildPopulation, canonical, digest, receipt, recordReceipts, incomplete } from "./collectors-receipts.mjs";
 import { directoryChecks, entraReader, googleReader } from "./collectors-adapters.mjs";
 import { testConnection } from "./collectors-connections.mjs";
 import { runDue } from "./uplift/scheduled-collection/schedule.mjs";
@@ -66,12 +66,12 @@ function fixture(ok) {
     const principalId="private-person";
     const responses={
       policies:{value:[{state:ok?"enabled":"disabled"}]},
-      userRegistrationDetails:{value:[{isMfaRegistered:ok,principalId}]},
+      userRegistrationDetails:{value:[{id:"synthetic-user-1",isMfaRegistered:ok,principalId}]},
       roleAssignments:{value:ok?[{principalId,roleDefinitionId:"62e90394-69f5-4237-9190-012177145e10"}]:[]},
       identitySecurityDefaultsEnforcementPolicy:{isEnabled:ok},
       authorizationPolicy:{guestUserRoleId:ok?"2af84b1e-32c8-42b7-82bc-daa82404023b":"10dae51f-b6af-4016-8d66-8c2a99b929b3"},
-      users:{users:[{suspended:true},{suspended:false,isAdmin:false,isDelegatedAdmin:ok,isEnrolledIn2Sv:ok}]},
-      mobile:{mobiledevices:[{lastSync:new Date(now-(ok?1:31)*86400000).toISOString()}]},
+      users:{users:[{suspended:true},{id:"synthetic-user-2",suspended:false,isAdmin:false,isDelegatedAdmin:ok,isEnrolledIn2Sv:ok}]},
+      mobile:{mobiledevices:[{resourceId:"synthetic-device-1",lastSync:new Date(now-(ok?1:31)*86400000).toISOString()}]},
     };
     return Response.json(responses[u.pathname.split("/").pop()]);
   });
@@ -80,6 +80,11 @@ const run = (request,list=directoryChecks)=>runChecks({now,entra:entraReader(env
 it.each([true,false])("evaluates all eight directory rules with safe results (%s)",async ok=>{
   const rows=await run(fixture(ok));
   expect(rows.map(r=>r.result)).toEqual(Array(8).fill(ok?"Passed":"Failed"));
+  for (const row of rows) {
+    const file=buildPopulation(row,"2026-11-08",new Date(now).toISOString());
+    expect(file.items).toHaveLength(row.total);
+    expect(file.failures).toBe(ok ? 0 : 1);
+  }
   expect(JSON.stringify(rows)).not.toContain("private");
 });
 it("keeps absent connections and empty populations distinct from passing policies",async()=>{
@@ -113,7 +118,7 @@ it("validates continuations before forwarding authorization and rejects repeated
   }
 });
 it("includes second page violations and bounds unique continuations",async()=>{
-  const request=vi.fn(async url=>Response.json({value:[{isMfaRegistered:!url.includes("skip=")}],
+  const request=vi.fn(async url=>Response.json({value:[{id:url.includes("skip=")?"second":"first",isMfaRegistered:!url.includes("skip=")}],
     ...(!url.includes("skip=")?{"@odata.nextLink":url+"&skip=1"}:{})}));
   expect((await run(request,[directoryChecks[1]]))[0]).toMatchObject({result:"Failed",total:2,failures:1});
   const short=async()=>Response.json({"@odata.count":2,value:[{isMfaRegistered:true}]});

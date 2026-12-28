@@ -1,7 +1,7 @@
 // Continuous evidence collectors. Each check reads state, never changes it, and returns
 // { result: "Passed" | "Failed" | "Error" | "Not run", detail }. Details hold counts only, never record values.
 import { directoryChecks } from "./collectors-adapters.mjs";
-import { recordReceipts } from "./collectors-receipts.mjs";
+import { recordReceipts, sealPopulations, POPULATION, AWS_SCOPE } from "./collectors-receipts.mjs";
 import { needsReviewDate } from "./coverage.mjs";
 import { awsChecks } from "./aws-checks.mjs";
 import { idpChecks } from "./idp-checks.mjs";
@@ -42,10 +42,16 @@ export function defineCheck(check, registered) {
       !check.label || typeof check.run !== "function") throw Error("Invalid check");
   registered.add(check.id);
   return {...check, async run(ctx) {
-    const {result, detail, total, failures} = await check.run(ctx);
+    const outcome = await check.run(ctx);
+    const {result, detail, total, failures, accounts} = outcome;
+    const items = outcome[POPULATION] ?? outcome.items;
     if (!choices["Test result"].includes(result) || typeof detail !== "string" || detail.length > 200 ||
         redact(detail) !== detail) throw Error("Invalid result");
-    return {result, detail, ...(total == null ? {} : {total, failures})};
+    const row = {result, detail, ...(total == null ? {} : {total, failures}), ...(accounts ? {accounts} : {})};
+    // Item identifiers stay off every serialized view of the row. Only the sealing step reads them.
+    if (Array.isArray(items) && total != null) row[POPULATION] = items;
+    if (outcome[AWS_SCOPE]) row[AWS_SCOPE] = outcome[AWS_SCOPE];
+    return row;
   }};
 }
 const registered = new Set();
@@ -226,6 +232,14 @@ export async function runChecks(ctx, list = checks) {
     const read = ctx.idp;
     ctx = {...ctx, idp: () => snapshot ??= read(ctx)};
   }
+  if (ctx.aws?.session) {
+    // Assume each declared role at most once per collection run. Credentials are dropped with ctx.
+    const sessions = new Map(), aws = ctx.aws;
+    ctx = {...ctx, aws:{...aws, session:account => {
+      if (!sessions.has(account)) sessions.set(account, aws.session(account));
+      return sessions.get(account);
+    }}};
+  }
   for (const check of list) {
     let outcome;
     try {
@@ -233,13 +247,20 @@ export async function runChecks(ctx, list = checks) {
     } catch {
       outcome = { result: "Error", detail: "Check could not complete" };
     }
-    results.push({ id: check.id, collector: check.collector, label: check.label, ...(check.scope ? {scope:check.scope} : {}), ...outcome });
+    // Never let item identifiers become a plain, serializable property of a result row.
+    const { items, ...summary } = outcome;
+    const row = { id: check.id, collector: check.collector, label: check.label, ...(check.scope ? {scope:check.scope} : {}), ...summary };
+    const population = outcome[POPULATION] ?? items;
+    if (Array.isArray(population) && summary.total != null) row[POPULATION] = population;
+    results.push(row);
   }
   return results;
 }
 
 // Applies results to bound controls, keeps a daily test history and raises drift on a pass to fail change.
 export async function record(db, results, now = Date.now()) {
+  // Seal populations first so a row that cannot be sealed is recorded as Error, never as a pass.
+  const files = await sealPopulations(db, results, now);
   const [controls, snapshots, actions] = await Promise.all([db.list("controls"), db.list("snapshot"), db.list("actions")]);
   const previous = snapshots.find((s) => s.id === singleton)?.checks ?? {};
   const state = {};
@@ -279,6 +300,6 @@ export async function record(db, results, now = Date.now()) {
       }
     }
   }
-  await recordReceipts(db,results,controls,now);
+  await recordReceipts(db,results,controls,now,files);
   return { state, drift };
 }

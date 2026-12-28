@@ -121,6 +121,57 @@ The instance checks add bucket-scoped `s3:GetBucketPublicAccessBlock`, `s3:GetBu
 
 Gotcha: the collector never generates a credential report, and the task role is not granted `iam:GenerateCredentialReport`. Something you control has to generate one at least daily (for example a scheduled job in your own tooling with its own role). Without a fresh report, `aws-credential-report` shows `Error`. The [automated check catalog](guides/automated-checks.md#credential-report) notes the same rule.
 
+### AWS multi-account scope
+
+By default the AWS checks read the deployment account through the task role. To cover other accounts, declare them. A declared list replaces the default scope completely: the deployment account is read only if you declare it too, with a role in it.
+
+| Setting | Rule |
+| --- | --- |
+| `AWS_CHECK_ACCOUNTS` | Comma-separated `<account id>=<role ARN>` pairs, up to 50. The account ID is 12 digits. The ARN must be an IAM role in that same account (`arn:aws:iam::<account>:role/<optional path/><name>`), and every ARN must use one partition |
+| `AWS_CHECK_EXTERNAL_ID` | Required with a declared list. 2 to 1224 characters from letters, digits and `+=,.@:/-`. Sent as the STS external ID. Keep it in Secrets Manager rather than a plain environment value |
+| `AWS_CHECK_REGIONS` | Optional, up to 10 comma-separated regions. Defaults to `AWS_REGION`. Regional checks run in each one |
+| `AWS_REGION` | Required. STS is called in this region |
+
+The API and worker validate the declared scope before contacting AWS. Deployment and check regions must be listed in the regional endpoint catalog in `selfhost/aws-checks.mjs` and belong to the role partition. Configure all multi-account settings together. An invalid declaration makes every AWS check `Error`; it never falls back to the deployment account. With all three multi-account settings unset, the single-account behavior above is unchanged.
+
+For each declared account, once per collection run:
+
+1. `sts:AssumeRole` on the declared role with `ExternalId`, `RoleSessionName` `cisokit-evidence` and `DurationSeconds` 900.
+2. `sts:GetCallerIdentity` with the new session. The returned `Account` must equal the declared account and the `Arn` must equal `arn:<partition>:sts::<account>:assumed-role/<role name>/cisokit-evidence`. Anything else marks the account unavailable.
+3. The twelve checks read with that session. Account-level checks (IAM, CloudTrail, account storage settings) run once in the first region. Regional checks (`aws-ebs-default-encryption`, `aws-guardduty`, `aws-admin-ports`, `aws-rds-encrypted`) run in every declared region.
+
+The session credentials live only in memory for that run and are then dropped. They are never written to the database, logs, receipts or population files. SDK clients use the standard AWS endpoints (`ignoreConfiguredEndpointUrls`), two attempts and a 6 second timeout per call, and the same bounded paging as the single-account checks.
+
+Results are aggregated across accounts. Totals and failures are summed and the detail reads `<n> exceptions across <m> accounts`. If any declared account cannot be assumed, fails the identity check, refuses a call or returns a partial page, the check is `Error` for the whole scope ("Permission missing for this check" when a call was refused, otherwise "Check could not complete"), even when the other accounts pass. The **Recent provider runs** list on the Scheduled collection panel (admins only) shows how many accounts were declared and which account IDs were unavailable. Incomplete runs also identify accounts with observed failures. The sealed JSON includes the account scope and applicable regions, including targets with no matching items. An empty aggregate inventory returns `Not run`. Account IDs never appear in the check detail, control tests or public status.
+
+**Role in each target account.** Trust policy, with your deployment account's runtime role as the only principal and the external ID required:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111122223333:role/cisokit-runtime" },
+      "Action": "sts:AssumeRole",
+      "Condition": { "StringEquals": { "sts:ExternalId": "<your external ID>" } }
+    }
+  ]
+}
+```
+
+Permissions: attach exactly the read-only statement shown above for the deployment account (the fifteen `Describe`, `Get` and `List` actions). That is the least-privilege set. A broad managed audit policy also works but grants far more read access than these checks use. Do not grant `iam:GenerateCredentialReport`; schedule credential report generation in each account yourself, as the gotcha above describes. Keep the role's maximum session duration at its default; CISOKit asks for 15 minutes.
+
+**Grant in the deployment account.** Add one statement to the runtime role, listing the declared role ARNs and nothing wider:
+
+```json
+{ "Effect": "Allow", "Action": "sts:AssumeRole", "Resource": ["arn:aws:iam::444455556666:role/CISOKitEvidenceRead"] }
+```
+
+The `deploy/aws` module does not pass these settings or this grant by default. Add `AWS_CHECK_ACCOUNTS` and `AWS_CHECK_REGIONS` to the `api` and `worker` container environment, `AWS_CHECK_EXTERNAL_ID` as a Secrets Manager reference for both, and the statement above to the runtime role policy, in your reviewed fork of `deploy/aws/service.tf`. Then use **Test AWS** on the Scheduled collection panel; it reads without saving evidence.
+
+The account IDs above (`111122223333`, `444455556666`) are documentation examples.
+
 ### Identity provider checks (Okta)
 
 Enabled when `SSO_PROVIDER=okta` and `OKTA_CHECKS_TOKEN` is set. This connection is separate from sign-in and from SCIM: it uses its own token, and you can turn it off without touching how people sign in.
@@ -200,12 +251,70 @@ Watch the request budget too: with 20 repositories, one collection makes roughly
 | `OKTA_CHECKS_TOKEN`, `IDP_MAX_ADMINS` | yes | yes | not passed by default |
 | `GOOGLE_DIRECTORY_TOKEN` | no | yes | not passed by default |
 | `AWS_REGION`, `KMS_KEY_ID` | n/a | n/a | both containers |
+| `AWS_CHECK_ACCOUNTS`, `AWS_CHECK_REGIONS`, `AWS_CHECK_EXTERNAL_ID` | not passed | not passed | not passed by default, see [AWS multi-account scope](#aws-multi-account-scope) |
+| `COLLECTION_POPULATION_DAYS` | yes | yes | not passed by default (400 days applies) |
 
 In `deploy/aws/service.tf`, the `identity` variable is merged into the `api` container only, the worker receives the common settings plus `DATABASE_URL`, and only a fixed list of names comes from Secrets Manager. If you add GitHub or Okta checks on AWS, extend the task definition deliberately and keep tokens in Secrets Manager rather than plain environment values. Without that, only **Run checks now** in the API sees those connections, and the scheduled worker reports them as `Not run`. See [TERRAFORM.md](TERRAFORM.md).
 
+## Collection receipts and sealed population files
+
+Every provider check (`aws`, `github`, `idp`, `entra`, `google`) writes one receipt per bound control per UTC day to `collection-receipts`, with scope, assertion, a one-line summary, Pass, Fail and Exception counts, a manifest of artifact hashes and its own SHA-256. Receipts carry counts only.
+
+Behind each Passed or Failed receipt is a sealed population file: every item the rule evaluated, with `Pass` or `Fail`, so an auditor can re-perform the check or draw a sample. Item IDs use the least identifying value that still lets someone find the item at the source:
+
+| Collector | Item IDs |
+| --- | --- |
+| `aws` | `user/<IAM user name>`, `key/<IAM user name>/<access key ID>`, `security-group/<group ID>`, `db-instance/<identifier>`, `public-access-block/<setting>`, `root/access_key_1`, or the rule name for account policies. Regional items start with the region; multi-account items start with the account ID |
+| `github` | `org/<org>` or `repo/<org>/<repo>` |
+| `idp` (Okta) | `user/<Okta user ID>`; drift adds `provisioned/<SCIM record ID>` for local accounts Okta does not list. Administrator count is one `admin-policy` item listing the administrators' user IDs |
+| `entra`, `google` | The provider's opaque user or device ID. Tenant policies are one item each; administrator counts are one `admin-policy` item listing principal IDs |
+
+Directory checks use opaque IDs. IAM user names can contain personal information, including email addresses. Protect downloaded files accordingly.
+
+**Sealing.** Each file is a `collection-populations` record, sealed like every record with the tenant data key (AES-256-GCM, bound to tenant, kind, record ID and key version), so key rotation, rewrap and shredding cover it. The file has a canonical JSON form (`"format": "cisokit-population/1"`) and a CSV view (`id,result,members`; a cell starting with a formula character gets a leading apostrophe, and the JSON stays authoritative). Three digests are recorded: the SHA-256 of the JSON bytes, the SHA-256 of the CSV bytes, and the population SHA-256, which is the SHA-256 of the sorted item IDs joined by newlines. That is the same digest the audit sampler records, so a population can be sampled directly.
+
+The receipt's `populationFile` names the status and digests, never the items:
+
+| Status | Meaning |
+| --- | --- |
+| `Sealed` | File written, read back and matched before the receipt was recorded |
+| `Not provided` | A custom reader returned counts without item IDs |
+| `Not collected` | The receipt is `Not run`, so nothing was evaluated |
+
+Not run is never a pass. If a population fails validation (counts that do not match, duplicate or malformed IDs) or does not read back byte for byte, the check is recorded as `Error` with "Population file could not be sealed" before any control is updated, and its receipt is `Not run`. A database error while writing rolls back the whole collection run.
+
+**Bounded storage.** There is one current file per rule per UTC day. An explicit sample pins a separate sealed copy by file digest so later runs cannot change the draw. Identical draws share the same file and retention applies to both kinds of file. The worker runs about every minute but rewrites a file only when its population changes. When the first file of a new day is written, files whose last write is older than `COLLECTION_POPULATION_DAYS` (default 400, accepted range 30 to 3650, anything else falls back to 400) are deleted. Receipts keep their digests after that, and an audit pack lists such a file as "Pruned by retention". Collection samples keep their receipt and digests, so set the retention to outlast your audit periods.
+
+**Who can see what.**
+
+| Reader | Receipts and digests | Population items |
+| --- | --- | --- |
+| Admin | Yes | Yes, download JSON or CSV |
+| Editor, viewer | Yes, in the audit's Collection receipts panel | No (403) |
+| Assigned auditor | Yes, for their audit's control and period | Yes, download, plus the selected items of each recorded sample |
+| Other auditors, guests, machine credentials | No | No |
+
+Summaries, control tests, the snapshot, the run history, public status and logs stay free of item IDs. Every download writes a `population` event with the actor and role.
+
+**Sampling and re-performance.** On an audit whose control is bound to a provider check, the **Collection receipts** panel lists each in-period day. An admin can **Draw a sample from this population**; the sample stores the seed, size, receipt SHA-256, population file SHA-256, population SHA-256 and a SHA-256 of the selected IDs, not the IDs. When the assigned auditor opens the sample, CISOKit redraws it from the sealed file and refuses (409) if any digest no longer matches. To check a downloaded file yourself, print its population SHA-256 and, given a recorded seed and size, the selected IDs:
+
+```js
+// check-population.mjs: node check-population.mjs <file.json> [seed] [size]
+import { createHash, createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+const [path, seed, size] = process.argv.slice(2);
+const ids = JSON.parse(readFileSync(path)).items.map(item => item.id);
+console.log(createHash("sha256").update([...ids].sort().join("\n")).digest("hex"));
+if (seed) console.log(ids
+  .map(id => [createHmac("sha256", Buffer.from(seed, "hex")).update(id).digest("hex"), id])
+  .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, Number(size)).map(([, id]) => id));
+```
+
+**Audit pack.** The ZIP adds `collection/receipts.json` (every in-period receipt for the audit's control), `collection/index.csv` (period, rule, result, receipt SHA-256, whether the receipt digest still matches, population status and all three population digests), `collection/populations/<day>-<rule>.json` and `.csv` for the latest sealed day and every sampled day, and `collection/samples/<sample id>.json` with the selected items, original receipt and path to the sampled file. Superseded sampled files use the file digest as their base name. All of them are listed in `SHA256SUMS.txt`, so `verify-pack.sh` and `verify-pack.ps1` cover them. Earlier sealed days are listed in the index and can be downloaded from the panel. A population file that no longer matches its receipt stops the pack with 409, like a mismatched evidence file.
+
 ## Inbound HTTP: what you can call
 
-There is no inbound webhook receiver and no API key mechanism in this release. Every write to the workspace is made by a signed-in session, through the same routes the SPA uses, and checked by the same role rules in `policy.mjs`. The one machine-to-machine inbound route is SCIM, which has its own bearer token.
+There is no inbound webhook receiver. Every workspace write is made by a signed-in session, through the same routes the SPA uses and checked by the same role rules in `policy.mjs`, with two machine-to-machine exceptions that have their own bearer tokens: SCIM provisioning, and [machine credentials](#machine-credentials) that can only push evidence and control test results.
 
 ### Authentication and request rules
 
@@ -213,7 +322,7 @@ There is no inbound webhook receiver and no API key mechanism in this release. E
 | --- | --- |
 | Session | `sid` cookie, `HttpOnly`, `SameSite=Lax`, `Secure` when `PUBLIC_ORIGIN` is https |
 | Session lifetime | 30 minutes idle, 12 hours maximum |
-| Origin | Every non-GET request outside SCIM must send `Origin` exactly equal to `PUBLIC_ORIGIN`, or it gets 403 |
+| Origin | Every non-GET request outside SCIM and the machine credential routes must send `Origin` exactly equal to `PUBLIC_ORIGIN`, or it gets 403 |
 | Body | JSON (`application/json` or `application/scim+json`) up to 6 MB; URL-encoded up to 512 KB |
 | Form fields | Strings only, at most 16000 characters each |
 | Errors | After sign-in, 4xx responses under `/api` are fixed JSON: `{"code","message","fix"}`. Submitted values are never echoed |
@@ -233,11 +342,16 @@ All limits are per client IP per minute unless stated. The API trusts exactly on
 | `POST /api/search` | 60 |
 | `POST /api/export` | 3 |
 | `/scim/v2/*` | 60 per source network address, 600 per tenant |
+| `/api/machine/v1/*` | 60 per client address, then 30 per machine credential |
+| `/api/machine-credentials` writes | 20 |
 
 ### Routes useful for automation
 
 | Method and path | Role | Body | Returns |
 | --- | --- | --- | --- |
+| `POST /api/machine/v1/evidence` | machine credential, `evidence:write` | Metadata line plus file bytes, see [Machine credentials](#machine-credentials) | `{"id","digest"}` |
+| `POST /api/machine/v1/controls/:id/test` | machine credential, `tests:write` | `{"result","note","evidenceId"}` | `{"id","at"}` |
+| `GET /api/audits/:id/collection` | staff, assigned auditor | none | Collection receipts and digests for the audit |
 | `POST /api/login` | none | `{"password": "..."}` | `{"ok":true}` and `sid` cookie (local operator, admin role) |
 | `POST /api/logout` | any | none | `{"ok":true}` |
 | `GET /api/data/:kind` | per kind | none | Array of records |
@@ -251,6 +365,34 @@ All limits are per client IP per minute unless stated. The API trusts exactly on
 | `GET /api/public/status` | none | none | Component status, counts, public subprocessors |
 
 Updates to an existing record must send its `id`. The API compares the stored `updated` time under a row lock and returns 409 if the record changed since you read it. Risks use `revision` instead. Read, then write promptly.
+
+### Machine credentials
+
+A machine credential lets a script push evidence and control test results without the break-glass operator login. It is a bearer token with fixed, narrow scopes.
+
+**Create one (admins only).** Open **Access review**, then **Attestation and reconciliation**, then **Machine credentials**. Give it a name, pick the permissions and an expiry, and optionally limit it to specific controls.
+
+| Field | Rule |
+| --- | --- |
+| Name | 1 to 80 characters, shown in the actor of every event the token writes (`Machine credential: <name>`) |
+| Permissions | `evidence:write` (upload evidence), `tests:write` (record a Passed or Failed control test), or both |
+| Expires after | 1 to 365 days. The UI offers 30, 90, 180 and 365 |
+| Controls | Optional. Up to 200 controls; empty means every control without an automated check |
+
+The token, `cskm_<credential id>_<43 random characters>` (256 random bits), is shown once. Only its SHA-256 is stored. The list displays the first 12 hex characters of that hash as a fingerprint. **Rotate** issues a new token for the same credential and the old token stops working when the change commits; **Revoke** deletes the hash immediately. Up to 50 credentials can be active. Creation, rotation and revocation write events, and the list shows the last use time.
+
+**What a token can never do.** It cannot sign in or create a session, read any record (including the evidence it uploaded), call `/api/data/*` or any other workspace route, manage people, invites or credentials, approve exceptions, download packs, or change settings. It cannot upload evidence or record a result on a control bound to an automated check (409), so collector results stay authoritative. A test result may only point at evidence the same credential uploaded for the same control.
+
+**Calls.** Send the token as `Authorization: Bearer <token>`. Never put it in a URL: a token in the query string gives 400. No `Origin` header or cookie is needed.
+
+| Method and path | Scope | Body | Returns |
+| --- | --- | --- | --- |
+| `POST /api/machine/v1/evidence` | `evidence:write` | `application/octet-stream`: one JSON line `{"title","Control","filename","size","sha256","Description"?,"Owner"?,"Cadence days"?}`, a newline, then the original file bytes | 201 `{"id","digest"}` |
+| `POST /api/machine/v1/controls/:id/test` | `tests:write` | `application/json`: `{"result":"Passed" or "Failed","note","evidenceId"?}` | 201 `{"id","at"}` |
+
+Rules: the metadata line is at most 64 KB and the file at most 25 MB with the same file type checks as Evidence Vault; `size` and `sha256` must match the bytes; title up to 200 characters, description and note up to 2000, owner and filename up to 200. Test bodies are JSON up to 16 KB. The token is checked before any body is read. Responses: 401 for a missing, unknown, revoked, expired or rotated token; 403 for a missing scope or a control outside the credential's list; 404 for an unknown control; 409 for a control bound to a check; 413 for an oversized body; 415 for the wrong content type; 429 over the rate limit. Pushed evidence is sealed like any upload, tagged `machine`, with `source: machine` and the credential ID. The test is recorded with `source: machine`.
+
+Rate limits: 60 requests per minute per client address before authentication, then 30 per minute per credential. The limiter is per API process; with several API tasks each has its own window.
 
 ### SCIM 2.0
 
@@ -271,7 +413,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$SCIM_TOKEN" |
 
 | Destination | When | Sends | Never sends |
 | --- | --- | --- | --- |
-| AWS APIs | AWS deployment, every collection | Signed read-only SDK calls | Workspace records |
+| AWS APIs | AWS deployment, every collection | Signed read-only SDK calls; with a declared account list, also `sts:AssumeRole` and `sts:GetCallerIdentity` per account | Workspace records, population items |
 | Okta org | Okta checks configured | `GET` requests with the checks token | Workspace records |
 | `admin.googleapis.com` | Google directory token configured, every 15 minutes | Domain, page token, field mask | Workspace records |
 | `api.github.com` | GitHub checks configured | `GET` requests for the org and listed repos | Workspace records |
@@ -323,20 +465,21 @@ You have two routes. Pick based on whether the thing you want to test can be rea
 
 ### Route 1: external script, evidence upload, manual test result
 
-Best for anything CISOKit cannot or should not reach: an on-premises backup appliance, a vulnerability scanner export, a quarterly report from another team. Your script runs the check where the data lives, uploads the result as sealed evidence, and records a control test that points at it. The result shows up in the control timeline with `source: "manual"` and the signing-in actor, which is honest: CISOKit did not run this test, it holds the evidence for it.
+Best for anything CISOKit cannot or should not reach: an on-premises backup appliance, a vulnerability scanner export, a quarterly report from another team. Your script runs the check where the data lives, uploads the result as sealed evidence, and records a control test that points at it. The result shows up in the control timeline with `source: "machine"` and the credential's name as the actor, which is honest: CISOKit did not run this test, it holds the evidence for it.
 
 Worked example: a nightly backup report. All values are synthetic.
 
-**Once, in the UI:** create a control called "Nightly backups complete" with a test procedure that describes what your script checks. Copy its id from the address bar (`/controls#<id>`).
+**Once, in the UI:** create a control called "Nightly backups complete" with a test procedure that describes what your script checks. Do not bind it to an automated check. Copy its id from the address bar (`/controls#<id>`). Then create a [machine credential](#machine-credentials) with both permissions, limited to that control, and store the token in the job's secret store.
 
 **Each night, from a host that can reach the instance:**
 
 ```sh
 #!/usr/bin/env bash
 set -eu
-BASE=https://cisokit.example.com          # must equal PUBLIC_ORIGIN exactly
+umask 077
+BASE=https://cisokit.example.com
 CONTROL=3f0c2a9e-1b7d-4c55-9e1a-2d4b6f8a0c11   # synthetic control id
-JAR=$(mktemp); trap 'rm -f "$JAR" report.json' EXIT
+trap 'rm -f report.json upload.bin test.json' EXIT
 
 # 1. Run your own check and write a small, data-minimal report. No names or emails.
 cat > report.json <<'JSON'
@@ -345,34 +488,34 @@ JSON
 FAILED=$(jq .failed report.json)
 RESULT=$([ "$FAILED" -eq 0 ] && echo Passed || echo Failed)
 
-# 2. Sign in. jq reads the password from the environment, so it never appears in
-#    process arguments. CISOKIT_OPERATOR_PASSWORD is a variable in your own job
-#    environment, loaded from your secret store; it is not a CISOKit setting.
-jq -n '{password: env.CISOKIT_OPERATOR_PASSWORD}' |
-  curl -sf -c "$JAR" -H "Origin: $BASE" -H "Content-Type: application/json" \
-       --data-binary @- "$BASE/api/login" > /dev/null
+# 2. Frame the upload: one JSON metadata line, then the original bytes.
+SIZE=$(wc -c < report.json | tr -d ' ')
+SHA=$(sha256sum report.json | cut -d' ' -f1)
+jq -cn --arg c "$CONTROL" --arg sha "$SHA" --argjson size "$SIZE" \
+  '{title:"Backup report 2026-12-22", Owner:"Infrastructure", Description:"Nightly job summary",
+    Control:$c, filename:"report.json", size:$size, sha256:$sha}' > upload.bin
+cat report.json >> upload.bin
 
-# 3. Upload the report as sealed evidence linked to the control.
-EVIDENCE=$(jq -n --rawfile b64 <(base64 -w0 report.json) --arg c "$CONTROL" \
-  '{title:"Backup report 2026-12-22", Owner:"Infrastructure", Description:"Nightly job summary", Control:$c, file:$b64}' |
-  curl -sf -b "$JAR" -H "Origin: $BASE" -H "Content-Type: application/json" \
-       --data-binary @- "$BASE/api/data/evidence-vault" | jq -r .id)
+# 3. Upload it as sealed evidence. CISOKIT_MACHINE_TOKEN is a variable in your own job
+#    environment, loaded from your secret store. printf is a shell builtin, so the token
+#    never appears in process arguments.
+EVIDENCE=$(printf 'header = "Authorization: Bearer %s"\n' "$CISOKIT_MACHINE_TOKEN" |
+  curl -sf --config - -H "Content-Type: application/octet-stream" --data-binary @upload.bin \
+       "$BASE/api/machine/v1/evidence" | jq -er --arg sha "$SHA" 'select(.digest == $sha) | .id | select(type == "string" and length > 0)')
 
 # 4. Record the test result against the control, pointing at the evidence.
 jq -n --arg r "$RESULT" --arg e "$EVIDENCE" \
-  '{result:$r, note:"Nightly backup job: see attached report", evidenceId:$e}' |
-  curl -sf -b "$JAR" -H "Origin: $BASE" -H "Content-Type: application/json" \
-       --data-binary @- "$BASE/api/controls/$CONTROL/test"
-
-# 5. End the session.
-curl -sf -b "$JAR" -X POST -H "Origin: $BASE" "$BASE/api/logout" > /dev/null
+  '{result:$r, note:"Nightly backup job: see attached report", evidenceId:$e}' > test.json
+printf 'header = "Authorization: Bearer %s"\n' "$CISOKIT_MACHINE_TOKEN" |
+  curl -sf --config - -H "Content-Type: application/json" --data-binary @test.json \
+       "$BASE/api/machine/v1/controls/$CONTROL/test"
 ```
 
-Step 3 uses `bash` process substitution (`<(...)`), so run the script with `bash`, or write the base64 to a temporary file instead. `CISOKIT_OPERATOR_PASSWORD` must be exported for `jq` to see it. `base64 -w0` is GNU coreutils; on macOS use `base64 -i report.json`.
+`sha256sum` is GNU coreutils; on macOS use `shasum -a 256`.
 
-On the server, the upload is sealed with the tenant data key and the response returns its SHA-256 `digest` (worth keeping in your job log). The test call locks the control, writes a `control-tests` row with your note, result, `evidenceId` and actor, saves the prior control to `history`, updates `Test result` and `Last tested`, and writes a `Manual control test` event. To count the evidence toward requirement coverage, add one `evidence-mapping` row with `title`, `Evidence`, `Control` and `Rationale`.
+On the server, the upload is sealed with the tenant data key and the response returns its SHA-256 `digest` (worth keeping in your job log). The test call locks the control, writes a `control-tests` row with your note, result, `evidenceId`, `source: machine` and the credential, saves the prior control to `history`, updates `Test result` and `Last tested`, and writes a `Machine control test` event. To count the evidence toward requirement coverage, add one `evidence-mapping` row in the UI.
 
-Be clear-eyed about step 2. The only non-interactive sign-in in this release is the local operator account, the break-glass admin, so the script holds full admin rights. Run it on a host you already trust with the instance, keep the password in a secret store readable only by that job (never in the script, a crontab line or CI logs), log out at the end, and rotate `ADMIN_HASH` and the password if the host is ever in doubt. If that trade is not acceptable, make the same calls from a signed-in editor's browser session, or upload by hand in Evidence Vault. Both give the same records.
+The older pattern, signing in as the local operator and calling `/api/data/evidence-vault` and `/api/controls/:id/test`, still works, but that account is the break-glass admin and the script would hold full admin rights. Prefer a machine credential. If the host is ever in doubt, revoke the credential; there is no admin password to rotate.
 
 ### Route 2: a built-in check in source
 

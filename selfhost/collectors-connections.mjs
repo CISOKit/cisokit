@@ -1,6 +1,6 @@
 import { idpReader } from "./idp-checks.mjs";
 import { githubReader } from "./github-checks.mjs";
-import { awsReader } from "./aws-checks.mjs";
+import { awsReader, awsAccounts } from "./aws-checks.mjs";
 import { entraReader, googleReader } from "./collectors-adapters.mjs";
 import { checks, runChecks } from "./collectors.mjs";
 import { permission, incomplete } from "./collectors-receipts.mjs";
@@ -10,7 +10,8 @@ export function providerReaders(env,request=fetch) {
   return {
     entra:entraReader(env,request), google:googleReader(env,request),
     github:githubReader(env,request), idp:idpReader(env,request),
-    aws:env.AWS_REGION && env.KMS_KEY_ID ? awsReader(env.AWS_REGION) : null,
+    // A declared account list replaces the single deployment account scope entirely.
+    aws:awsAccounts(env) ?? (env.AWS_REGION && env.KMS_KEY_ID ? awsReader(env.AWS_REGION) : null),
   };
 }
 

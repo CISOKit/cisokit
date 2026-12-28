@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { ScheduledCollection } from "../uplift/scheduled-collection/ScheduledCollection";
+import { MachineCredentials } from "../uplift/machine-credentials/MachineCredentials";
 import { MetricDetails, MetricValue } from "../uplift/vendors/MetricDetails";
 import Surface from "@/components/primitives/Surface";
 import { RosterImport, type AccountFacts } from "../uplift/access-certification/RosterImport";
@@ -59,6 +60,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
   return <Surface className="grid min-w-0 gap-3">
     <h2>Attestation and reconciliation</h2>
     {admin && <ScheduledCollection refresh={refresh}/>}
+    {admin && <MachineCredentials/>}
     {admin && <RosterImport refresh={refresh}/>}
     {rows.length > 0 && <div className="admin-metrics">{metrics.map(([label, entries]) =>
       <MetricDetails tile key={label} title={label}

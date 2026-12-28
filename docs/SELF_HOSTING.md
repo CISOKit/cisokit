@@ -171,6 +171,8 @@ Why no `.env`: Compose would read it automatically, which puts secrets in a file
 | `TRUST_CRM_PROVIDER`, `TRUST_CRM_URL`, `TRUST_CRM_TOKEN`, `TRUST_QUALIFIED_STAGE` | unset | Optional Trust Center CRM label. `salesforce` or `webhook`. Only the requester's email domain is sent. See [Trust Center](guides/trust-center.md) |
 | `GITHUB_ORG`, `GITHUB_REPOS`, `GITHUB_TOKEN` | unset | Optional read-only code hosting checks |
 | `OKTA_CHECKS_TOKEN`, `IDP_MAX_ADMINS` | unset, 5 | Optional read-only Okta inventory checks, separate from sign-in. See [Okta directory checks](SSO_SETUP.md#optional-okta-directory-checks) |
+| `AWS_CHECK_ACCOUNTS`, `AWS_CHECK_REGIONS`, `AWS_CHECK_EXTERNAL_ID` | unset | Optional multi-account AWS checks through assumed read-only roles. See [AWS multi-account scope](INTEGRATIONS.md#aws-multi-account-scope) |
+| `COLLECTION_POPULATION_DAYS` | 400 | Days to keep sealed collection population files, 30 to 3650. See [population files](INTEGRATIONS.md#collection-receipts-and-sealed-population-files) |
 | `PUBLIC_GUIDES` | on | `false` hides signed-out guide links and guide search |
 | `SAMPLE_WORKSPACE` | on in Compose, off in the image and on AWS | `off` on both web and API removes the synthetic sample tour |
 | `TRUST_ALB` | `true` on AWS web tasks only | Trusts the last client address appended by the load balancer. Never set it on a web task reachable another way |
@@ -208,8 +210,9 @@ The table above is the summary. This one is what each setting does in code, whic
 | `TRUST_QUALIFIED_STAGE` | api | Salesforce only: an open opportunity in this exact stage name is labelled `Qualified prospect` |
 | `GITHUB_ORG`, `GITHUB_REPOS`, `GITHUB_TOKEN` | api, worker | `GITHUB_REPOS` is a comma list of up to 20 repository names inside the org (names only, no `owner/` prefix). Use a read-only token |
 | `OKTA_CHECKS_TOKEN`, `IDP_MAX_ADMINS` | api, worker | Okta API token sent as `SSWS`, read-only. Active only with `SSO_PROVIDER=okta`. `IDP_MAX_ADMINS` defaults to 5 |
+| `COLLECTION_POPULATION_DAYS` | api, worker | Retention for sealed population files. Out of range values fall back to 400 |
 | `GOOGLE_DIRECTORY_TOKEN` | worker | Active only with `SSO_PROVIDER=google_workspace`. If the variable is present but blank, config-check reports it |
-| `DATABASE_URL`, `TENANT_ID`, `KMS_KEY_ID`, `EVIDENCE_BUCKET`, `AWS_REGION` | not passed | These are for the AWS module or your own orchestration. In Compose the API always uses the bundled Postgres, the `local` volume and SeaweedFS. With `DATABASE_URL`, use a role that is not a superuser, has no BYPASSRLS, and is not a member of the table owner role, or the API refuses to start. The cloud checks turn on only when both `AWS_REGION` and `KMS_KEY_ID` are set |
+| `DATABASE_URL`, `TENANT_ID`, `KMS_KEY_ID`, `EVIDENCE_BUCKET`, `AWS_REGION` | not passed | These are for the AWS module or your own orchestration. In Compose the API always uses the bundled Postgres, the `local` volume and SeaweedFS. With `DATABASE_URL`, use a role that is not a superuser, has no BYPASSRLS, and is not a member of the table owner role, or the API refuses to start. Single-account AWS checks require both `AWS_REGION` and `KMS_KEY_ID`. A declared multi-account scope uses `AWS_REGION` and the role settings above |
 | `TRUST_ALB` | not passed | AWS web task only. Exact value `true` |
 | `API_HOST` | not passed | web defaults to `api`, which is right for Compose. The AWS task sets `127.0.0.1` because the containers share a task |
 

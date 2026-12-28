@@ -1,4 +1,4 @@
-import { permission, incomplete } from "./collectors-receipts.mjs";
+import { permission, incomplete, withPopulation } from "./collectors-receipts.mjs";
 
 const graph = "https://graph.microsoft.com/v1.0/";
 const workspace = "https://admin.googleapis.com/admin/directory/v1/";
@@ -54,12 +54,20 @@ async function read(request, token, path, field) {
   return rows;
 }
 
-const policy = (pass,detail) => ({total:1,failures:Number(!pass),detail});
-const items = values => ({total:values.length,failures:values.filter(v=>!flag(v)).length});
-function admins(count,env) {
+// Population items carry the provider's opaque object ID only, never a name or address.
+const opaque = value => {
+  requireValue(typeof value==="string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value));
+  return value;
+};
+const policy = (pass,detail,key,members) => ({total:1,failures:Number(!pass),detail,
+  items:[{id:key,result:pass?"Pass":"Fail",...(members ? {members} : {})}]});
+const items = rows => ({total:rows.length,failures:rows.filter(([,v])=>!flag(v)).length,
+  items:rows.map(([id,v])=>({id:opaque(id),result:v?"Pass":"Fail"}))});
+function admins(ids,env) {
   const max = Number(env.IDP_MAX_ADMINS || 5);
   requireValue(Number.isSafeInteger(max) && max>0);
-  return policy(count>0 && count<=max,count+" administrators, limit "+max);
+  const count = ids.length;
+  return policy(count>0 && count<=max,count+" administrators, limit "+max,"admin-policy",ids.map(opaque));
 }
 
 export function entraReader(env,request=fetch) {
@@ -70,10 +78,10 @@ export function entraReader(env,request=fetch) {
       case "conditional-access": {
         const rows = await get("identity/conditionalAccess/policies?$select=state");
         requireValue(rows.every(r=>["enabled","disabled","enabledForReportingButNotEnforced"].includes(r.state)));
-        return policy(rows.some(r=>r.state==="enabled"));
+        return policy(rows.some(r=>r.state==="enabled"),undefined,"tenant/conditional-access");
       }
       case "mfa-registration":
-        return items((await get("reports/authenticationMethods/userRegistrationDetails?$select=isMfaRegistered")).map(r=>r.isMfaRegistered));
+        return items((await get("reports/authenticationMethods/userRegistrationDetails?$select=id,isMfaRegistered")).map(r=>[r.id,r.isMfaRegistered]));
       case "privileged-roles": {
         const rows = await get("roleManagement/directory/roleAssignments?$select=roleDefinitionId,principalId");
         const global = new Set();
@@ -81,14 +89,14 @@ export function entraReader(env,request=fetch) {
           requireValue(typeof r.roleDefinitionId==="string" && r.roleDefinitionId && typeof r.principalId==="string" && r.principalId);
           if (r.roleDefinitionId.toLowerCase()==="62e90394-69f5-4237-9190-012177145e10") global.add(r.principalId);
         }
-        return admins(global.size,env);
+        return admins([...global].sort(),env);
       }
       case "security-defaults":
-        return policy(flag((await get("policies/identitySecurityDefaultsEnforcementPolicy",null)).isEnabled));
+        return policy(flag((await get("policies/identitySecurityDefaultsEnforcementPolicy",null)).isEnabled),undefined,"tenant/security-defaults");
       case "guest-access": {
         const role = (await get("policies/authorizationPolicy",null)).guestUserRoleId?.toLowerCase();
         requireValue(["a0b1b346-4d3e-4e8b-98f8-753987be4970","10dae51f-b6af-4016-8d66-8c2a99b929b3","2af84b1e-32c8-42b7-82bc-daa82404023b"].includes(role));
-        return policy(role==="2af84b1e-32c8-42b7-82bc-daa82404023b");
+        return policy(role==="2af84b1e-32c8-42b7-82bc-daa82404023b",undefined,"tenant/guest-access");
       }
       default: throw Error("Unknown check");
     }
@@ -101,19 +109,19 @@ export function googleReader(env,request=fetch) {
   const get = (path,field)=>read(request,env.GOOGLE_CHECKS_TOKEN,workspace+path,field);
   return async (key,now)=>{
     if (key==="devices") {
-      const rows = await get("customer/my_customer/devices/mobile?fields=nextPageToken,mobiledevices(lastSync)","mobiledevices");
+      const rows = await get("customer/my_customer/devices/mobile?fields=nextPageToken,mobiledevices(resourceId,lastSync)","mobiledevices");
       return items(rows.map(row=>{
         const sync = Date.parse(row.lastSync);
         requireValue(typeof row.lastSync==="string" && Number.isFinite(sync) && sync<=now);
-        return now-sync<=30*86400000;
+        return [row.resourceId,now-sync<=30*86400000];
       }));
     }
     requireValue(["2sv","admin-roles"].includes(key));
     const fields = key==="2sv" ? "isEnrolledIn2Sv" : "isAdmin,isDelegatedAdmin";
-    const rows = await get("users?customer=my_customer&maxResults=500&fields=nextPageToken,users(suspended,"+fields+")","users");
+    const rows = await get("users?customer=my_customer&maxResults=500&fields=nextPageToken,users(id,suspended,"+fields+")","users");
     const active = rows.filter(row=>!flag(row.suspended));
-    if (key==="2sv" || !active.length) return items(active.map(row=>row.isEnrolledIn2Sv));
-    return admins(active.filter(row=>flag(row.isAdmin) || flag(row.isDelegatedAdmin)).length,env);
+    if (key==="2sv" || !active.length) return items(active.map(row=>[row.id,row.isEnrolledIn2Sv]));
+    return admins(active.filter(row=>flag(row.isAdmin) || flag(row.isDelegatedAdmin)).map(row=>row.id).sort(),env);
   };
 }
 
@@ -121,11 +129,11 @@ function check(collector,key,label,scope) {
   return {collector,id:collector+"-"+key,label,scope,async run(ctx) {
     if (!ctx[collector]) return {result:"Not run",detail:"Connection not configured"};
     try {
-      const {total,failures,detail} = await ctx[collector](key,ctx.now ?? Date.now());
+      const {total,failures,detail,items} = await ctx[collector](key,ctx.now ?? Date.now());
       requireValue([total,failures].every(n=>Number.isSafeInteger(n) && n>=0) && failures<=total);
       if (!total) return {result:"Not run",detail:"No records reported"};
-      return {result:failures?"Failed":"Passed",total,failures,
-        detail:typeof detail==="string" && /^\d+ administrators, limit \d+$/.test(detail) ? detail : failures+" of "+total+" need review"};
+      return withPopulation({result:failures?"Failed":"Passed",total,failures,
+        detail:typeof detail==="string" && /^\d+ administrators, limit \d+$/.test(detail) ? detail : failures+" of "+total+" need review"}, items);
     } catch (error) {
       return {result:"Error",detail:error===denied ? permission : incomplete};
     }

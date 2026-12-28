@@ -1,4 +1,6 @@
-﻿// Explicit opt-in. No operator or provider supplied URL, redirects or response text.
+﻿import { withPopulation } from "./collectors-receipts.mjs";
+
+// Explicit opt-in. No operator or provider supplied URL, redirects or response text.
 export function githubReader(env, request = fetch) {
   if (!env.GITHUB_ORG && !env.GITHUB_REPOS) return null;
   const org = env.GITHUB_ORG || "";
@@ -15,18 +17,20 @@ export function githubReader(env, request = fetch) {
     return response;
   }
   return async id => {
-    if (id === "mfa") return [(await (await read("orgs/"+org)).json()).two_factor_requirement_enabled];
+    // Each value names the declared item it describes, for the sealed population file.
+    if (id === "mfa") return [{id:"org/"+org, ok:(await (await read("orgs/"+org)).json()).two_factor_requirement_enabled}];
     return Promise.all(repos.map(async repo => {
       const path = "repos/"+org+"/"+repo;
-      if (id === "alerts") return (await read(path+"/vulnerability-alerts")).status === 204;
+      const value = ok => ({id:"repo/"+org+"/"+repo, ok});
+      if (id === "alerts") return value((await read(path+"/vulnerability-alerts")).status === 204);
       const info = await (await read(path)).json();
       if (id === "scanning") {
         const state = info.security_and_analysis?.secret_scanning?.status;
-        return state === undefined ? undefined : state === "enabled";
+        return value(state === undefined ? undefined : state === "enabled");
       }
       if (typeof info.default_branch!=="string" || !info.default_branch || [".",".."].includes(info.default_branch)) throw Error("Branch");
       const policy = await (await read(path+"/branches/"+encodeURIComponent(info.default_branch)+"/protection")).json();
-      return policy.required_pull_request_reviews?.required_approving_review_count >= 1;
+      return value(policy.required_pull_request_reviews?.required_approving_review_count >= 1);
     }));
   };
 }
@@ -41,10 +45,14 @@ export const githubChecks = [
   async run({github}) {
     if (!github) return {result:"Not run",detail:"Add a GitHub connection to run this check"};
     try {
-      const values = await github(key);
+      const raw = await github(key);
+      // Readers name each item. A bare boolean list (custom readers) yields counts without a population file.
+      const named = raw.length && raw.every(v=>v && typeof v === "object");
+      const values = named ? raw.map(v=>v.ok) : raw;
       if (!values.length || values.some(v=>typeof v !== "boolean")) throw Error("Permission");
       const failures = values.filter(v=>!v).length;
-      return {result:failures?"Failed":"Passed",total:values.length,failures,detail:failures+" of "+values.length+" need review"};
+      return withPopulation({result:failures?"Failed":"Passed",total:values.length,failures,detail:failures+" of "+values.length+" need review"},
+        named ? raw.map(v=>({id:v.id,result:v.ok?"Pass":"Fail"})) : null);
     } catch (error) {
       return {result:"Error",detail:error.message==="Permission"?"Permission missing for this check":"Check could not complete"};
     }

@@ -12,17 +12,17 @@ export const awsFixture = (now, ok) => async (op, input) => ({
   ListUsers: {Users:[{UserName:"synthetic"}]},
   GetLoginProfile: {LoginProfile:{UserName:"synthetic"}},
   ListMFADevices: {MFADevices:ok?[{SerialNumber:"synthetic"}]:[]},
-  ListAccessKeys: {AccessKeyMetadata:[{Status:"Active",CreateDate:new Date(now-(ok?90:91)*86400000)}]},
+  ListAccessKeys: {AccessKeyMetadata:[{AccessKeyId:"synthetic-key-1",Status:"Active",CreateDate:new Date(now-(ok?90:91)*86400000)}]},
   GetCallerIdentity: {Account:"111111111111"},
   GetPublicAccessBlock: {PublicAccessBlockConfiguration:{
     BlockPublicAcls:true,IgnorePublicAcls:true,BlockPublicPolicy:true,RestrictPublicBuckets:ok}},
   GetEbsEncryptionByDefault: {EbsEncryptionByDefault:ok},
   ListDetectors: {DetectorIds:["synthetic"]},
   GetDetector: {Status:ok?"ENABLED":"DISABLED"},
-  DescribeSecurityGroups: input?.NextToken ? {SecurityGroups:[{IpPermissions:[
+  DescribeSecurityGroups: input?.NextToken ? {SecurityGroups:[{GroupId:"sg-0synthetic",IpPermissions:[
     {IpProtocol:"tcp",FromPort:20,ToPort:23,Ipv6Ranges:[{CidrIpv6:ok?"::1/128":"::/0"}]}
   ]}]} : {SecurityGroups:[],NextToken:"page2"},
-  DescribeDBInstances: {DBInstances:[{StorageEncrypted:ok}]},
+  DescribeDBInstances: {DBInstances:[{DBInstanceIdentifier:"synthetic-db",StorageEncrypted:ok}]},
 })[op];
 
 export async function replayChecks(now, rows) {
