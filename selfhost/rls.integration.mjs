@@ -77,6 +77,18 @@ const sql=`
     EXCEPTION WHEN raise_exception THEN
       IF SQLERRM <> 'Lifecycle event requires an exception transition' THEN RAISE; END IF;
     END;
+    FOREACH command IN ARRAY ARRAY['UPDATE policy_exceptions SET status=''active''',
+      'UPDATE policy_exceptions SET subject=''other''','UPDATE policy_exceptions SET starts_at=starts_at-interval ''1 day''',
+      'UPDATE policy_exceptions SET expires_at=expires_at+interval ''1 day'',status=''active'''] LOOP
+      BEGIN
+        EXECUTE command;
+        RAISE EXCEPTION 'Unaudited exception change';
+      EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM NOT IN ('Invalid exception status change','Exception terms are immutable',
+          'Exception terms change only through renewal','Expiry must be in the future',
+          'Renewal must extend the term and record the previous expiry') THEN RAISE; END IF;
+      END;
+    END LOOP;
     FOREACH command IN ARRAY ARRAY['UPDATE policy_check_audit_log SET reason=''changed''',
       'DELETE FROM policy_check_audit_log','TRUNCATE policy_check_audit_log'] LOOP
       BEGIN

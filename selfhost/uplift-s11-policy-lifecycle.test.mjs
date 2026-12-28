@@ -139,7 +139,7 @@ describe("lifecycle rules", () => {
 const tenant = randomUUID(), key = randomBytes(32), objects = new Map(), rows = new Map(), sessions = new Map();
 const bucket = kind => rows.get(kind) ?? rows.set(kind, new Map()).get(kind);
 const db = {
-  policies: {list:async () => [],history:async () => [],change:vi.fn(async () => ({ok:true}))},
+  policies: {lock:async () => {},list:async () => [],history:async () => [],change:vi.fn(async () => ({ok:true}))},
   reserveLogin: async () => true,
   resetLogin: async () => {},
   list: async kind => [...bucket(kind).values()].map(r => structuredClone(r)),

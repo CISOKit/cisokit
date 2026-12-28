@@ -29,7 +29,7 @@ const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
 const mailFetch = vi.fn();
 let reset;
 const db={
-  policies:{evaluate:vi.fn(async ([row])=>[{decision:row.result==="Passed"?"pass":"fail"}])},
+  policies:{lock:async()=>{},evaluate:vi.fn(async ([row])=>[{decision:row.result==="Passed"?"pass":"fail"}])},
   reserveReset:async action=>{
     const count=(sessions.get("reset-limit:"+action) || 0)+1;
     sessions.set("reset-limit:"+action,count);

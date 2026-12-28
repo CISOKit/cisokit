@@ -75,6 +75,30 @@ CREATE OR REPLACE FUNCTION policy_transition() RETURNS trigger LANGUAGE plpgsql
 DECLARE event text; actor text := NEW.approver; note text := NEW.rationale;
 BEGIN
  IF TG_OP='UPDATE' AND OLD.status='revoked' THEN RAISE EXCEPTION 'Revocation is final'; END IF;
+ -- Every change is one of the audited transitions below. Nothing else can alter a grant.
+ IF TG_OP='INSERT' AND NEW.status NOT IN ('pending','active') THEN
+   RAISE EXCEPTION 'A new exception must be pending or active';
+ END IF;
+ IF NEW.status='active' AND NEW.starts_at > clock_timestamp() THEN RAISE EXCEPTION 'Exception has not started'; END IF;
+ IF NEW.status='expired' AND NEW.expires_at > clock_timestamp() THEN RAISE EXCEPTION 'Exception has not expired'; END IF;
+ IF TG_OP='UPDATE' THEN
+   IF (NEW.tenant,NEW.id,NEW.policy_key,NEW.control_id,NEW.subject,NEW.rationale,NEW.compensating_controls,NEW.owner)
+      IS DISTINCT FROM (OLD.tenant,OLD.id,OLD.policy_key,OLD.control_id,OLD.subject,OLD.rationale,OLD.compensating_controls,OLD.owner) THEN
+     RAISE EXCEPTION 'Exception terms are immutable';
+   END IF;
+   IF NEW.expires_at IS DISTINCT FROM OLD.expires_at THEN
+     IF NEW.expires_at <= OLD.expires_at OR NEW.previous_expiry IS DISTINCT FROM OLD.expires_at
+        OR NEW.renewals <> OLD.renewals + 1 OR NEW.status NOT IN ('pending','active') THEN
+       RAISE EXCEPTION 'Renewal must extend the term and record the previous expiry';
+     END IF;
+   ELSIF (NEW.starts_at,NEW.approver,NEW.renewals,NEW.previous_expiry)
+         IS DISTINCT FROM (OLD.starts_at,OLD.approver,OLD.renewals,OLD.previous_expiry) THEN
+     RAISE EXCEPTION 'Exception terms change only through renewal';
+   ELSIF NEW.status IS DISTINCT FROM OLD.status AND NOT (OLD.status IN ('pending','active') AND
+         (NEW.status IN ('expired','revoked') OR (OLD.status='pending' AND NEW.status='active'))) THEN
+     RAISE EXCEPTION 'Invalid exception status change';
+   END IF;
+ END IF;
  IF TG_OP='INSERT' OR NEW.expires_at IS DISTINCT FROM OLD.expires_at THEN
    IF NEW.expires_at <= clock_timestamp() THEN RAISE EXCEPTION 'Expiry must be in the future'; END IF;
    event := CASE WHEN TG_OP='INSERT' THEN 'exception_granted' ELSE 'exception_renewed' END;

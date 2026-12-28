@@ -47,13 +47,19 @@ export async function manualDecision(store,control,result,actor) {
 
 export function policyStore(tx, tenant, ring) {
   const fields = policyFields(tenant,ring);
-  const run = work => tx(async c => {
-    // Serialize decisions with renewals and revocations, even across worker replicas.
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 2))", [tenant]);
+  // Lifecycle changes hold the tenant lock exclusively and decisions share it, so a decision never
+  // interleaves with a renewal or revocation, even across worker replicas. Concurrent shared sweeps
+  // stay exactly once because each row transition re-checks its status under the row lock.
+  // Callers that also lock records take the exclusive lock first (see lock()) to keep one lock order.
+  const lock = (c, exclusive) => c.query(exclusive ? "SELECT pg_advisory_xact_lock(hashtextextended($1, 2))"
+    : "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 2))", [tenant]);
+  const run = (work, exclusive = false) => tx(async c => {
+    await lock(c, exclusive);
     await c.query("SELECT sweep_policy_exceptions()");
     return work(c);
   });
   return {
+    lock: () => tx(c => lock(c, true)),
     sweep: () => run(() => undefined),
     list: () => run(async c => (await c.query(`
       SELECT e.*, CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
@@ -105,7 +111,7 @@ export function policyStore(tx, tenant, ring) {
         }
       }
       return {ok:true};
-    }),
+    }, true),
     evaluate: (checks, actor) => run(async c => {
       // Recheck the time window in the INSERT itself. Never treat an error or missing evidence as a bypass.
       const {rows} = await c.query(`

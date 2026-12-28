@@ -8,7 +8,7 @@ import { singleton } from "./model.mjs";
 
 const records = new Map(), objects = new Map(), sessions = new Map();
 const db = {
-  policies: {change:vi.fn(async () => ({ok:true})),evaluate:vi.fn(async rows => rows.map(r => ({policy_key:r.policy_key, control_id:r.control_id,
+  policies: {lock:async () => {},change:vi.fn(async () => ({ok:true})),evaluate:vi.fn(async rows => rows.map(r => ({policy_key:r.policy_key, control_id:r.control_id,
     decision:r.result === "Passed" ? "pass" : "fail"})))},
   async list(kind) { return [...(records.get(kind)?.values() || [])]; },
   async lockRecord(kind,id) { return structuredClone(records.get(kind)?.get(id)); },

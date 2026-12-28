@@ -107,6 +107,7 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
         typeof note !== "string" || !note.trim() || note.length > 2000) return res.sendStatus(400);
     const actor = actorOf(req.user);
     const status = await db.withCollectionLock(async store => {
+      if (decision === "Approved") await store.policies?.lock();
       const request = await store.lockRecord("exceptions",id);
       if (!request?.testId) return 404;
       const test = await store.lockRecord("control-tests",request.testId);

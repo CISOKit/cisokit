@@ -29,6 +29,8 @@ export function mountExceptions(app,{db,staffOnly,adminOnly,actorOf}) {
       const actor = actorOf(req.user);
       const result = await db.transaction(async store => {
         // Older control and connector approvals share the grant ID. Keep their coverage display in sync.
+        // The policy lock comes before any record lock, matching every other lifecycle path.
+        await store.policies.lock();
         const legacy = action !== "grant" && await store.lockRecord("exceptions",input.id);
         const saved = await store.policies.change(action,input,actor,target);
         if (saved.ok && legacy) {

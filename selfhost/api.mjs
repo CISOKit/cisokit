@@ -838,6 +838,8 @@ export async function createApi(mailDeps = {}) {
         Date.parse(Expires)+86400000 > Date.now()+365*86400000 || !validId(Control)) return res.sendStatus(400);
     const actor = actorOf(req.user);
     const id = await db.transaction(async store=>{
+      // Take the policy lock before any record lock so grants cannot deadlock with checks.
+      if (State==="Approved") await store.policies.lock();
       const control = await store.lockRecord("controls",Control);
       if (!control) return null;
       const id = randomUUID();
