@@ -1,7 +1,7 @@
 import { sortRows, type Direction, type SortValue } from "@/lib/table-state";
 
 export interface RecordOrder<T> {
-  groups: { label: string; name: (row: T) => string; order?: readonly string[] }[];
+  groups: { label: string; name: (row: T) => string; order?: readonly string[]; last?: string }[];
   sorts: { label: string; key: string; value: (row: T) => SortValue; dir?: Direction }[];
 }
 
@@ -39,7 +39,9 @@ export function groupRecords<T>(rows: T[], group?: RecordOrder<T>["groups"][numb
     if (!buckets.has(name)) buckets.set(name, []);
     buckets.get(name)!.push(row);
   }
-  const names = sortRows([...buckets.keys()], name => group.order?.indexOf(name) ?? name, "asc");
+  // Known orders rank first; unknown names and the catch-all bucket sort after them.
+  const rank = (name: string) => group.order ? (group.order.indexOf(name) + 1 || group.order.length + 1) : name;
+  const names = sortRows([...buckets.keys()], rank, "asc").sort((a, b) => Number(a === group.last) - Number(b === group.last));
   const shown: T[] = [];
   for (const name of names) {
     const members = buckets.get(name)!;

@@ -7,7 +7,8 @@ import { githubControls } from "./github-checks.mjs";
 import { idpControls } from "./idp-checks.mjs";
 import { projectFrameworks } from "./framework-state.mjs";
 import { sharedControls } from "./catalog.mjs";
-import { controlDomain, controlReadiness } from "../src/selfhost/components/control-order";
+import { controlDomain, controlOrder, controlReadiness } from "../src/selfhost/components/control-order";
+import { groupRecords } from "../src/components/ui/RecordOrder";
 
 it("uses every catalog domain, with key fallback and a separate unknown category", () => {
   for (const c of sharedControls) {
@@ -22,6 +23,14 @@ it("uses every catalog domain, with key fallback and a separate unknown category
   expect([{ ready: true }, { testResult: "Passed" }, { testResult: "Error" }, { testResult: "Failed" },
     { testResult: "Not run" }, { status: "Not applicable" }].map(controlReadiness))
     .toEqual(["Ready", "Needs attention", "Failed", "Failed", "Test required", "Not applicable"]);
+});
+
+it("orders domain groups alphabetically with Other last and readiness groups by status order", () => {
+  const order = controlOrder(c => c);
+  const rows = [{ key: "x-1" }, { key: "CTL-PRV-01" }, { key: "CTL-ACC-01", ready: true }, { key: "CTL-DAT-01", testResult: "Failed" }];
+  const headings = group => [...groupRecords(rows, order.groups.find(g => g.label === group)).headings.values()];
+  expect(headings("Domain / Category")).toEqual(["Access (1)", "Data (1)", "Privacy (1)", "Other (1)"]);
+  expect(headings("Readiness status")).toEqual(["Ready (1)", "Failed (1)", "Test required (2)"]);
 });
 
 const controls = [

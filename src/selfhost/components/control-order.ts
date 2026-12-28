@@ -26,7 +26,7 @@ export function controlReadiness(c: Control) {
 export function controlOrder<T>(control: (row: T) => Control): RecordOrder<T> {
   return {
     groups: [
-      { label: "Domain / Category", name: row => controlDomain(control(row)) },
+      { label: "Domain / Category", name: row => controlDomain(control(row)), last: "Other" },
       { label: "Readiness status", name: row => controlReadiness(control(row)), order: readiness },
     ],
     sorts: [

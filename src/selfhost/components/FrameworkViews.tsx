@@ -96,7 +96,7 @@ function Totals({ totals, select }: { select:(value:string)=>void; totals: Recor
   return (
     <div role="group" className="fw-totals" aria-label="Requirement status">
       {STATUSES.map((s) => (
-        <button key={s} type="button" className="metric-count inline-flex items-center gap-1.5" aria-label={"Show " + countText(totals[s], s.toLowerCase() + " requirements")} title={"Show " + s.toLowerCase() + " requirements"} onClick={() => select(s)}><StatusPill inline status={s} />{totals[s] ?? 0}</button>
+        <button key={s} type="button" className="metric-count inline-flex items-center gap-1.5" aria-label={"Show " + countText(totals[s] ?? 0, s.toLowerCase() + " requirements")} title={"Show " + s.toLowerCase() + " requirements"} onClick={() => select(s)}><StatusPill inline status={s} />{totals[s] ?? 0}</button>
       ))}
     </div>
   );
