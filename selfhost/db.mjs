@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createSiemEmitter } from "./siem-audit.mjs";
 import { indexMarker, recordTerms, queryTerms, searchable } from "./search.mjs";
 import pg from "pg";
+import { policyStore } from "./policy-exceptions.mjs";
 import { requireRestrictedRole } from "./database-role.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from "node:crypto";
@@ -67,14 +68,20 @@ export async function initialize() {
     }
     const { rows: [tables] } = await c.query(
       `SELECT count(*)::int AS secured FROM pg_class
-       WHERE relnamespace='public'::regnamespace AND relname IN ('records','tenant_keys','transient')
+       WHERE relnamespace='public'::regnamespace AND relname IN ('records','tenant_keys','transient','policy_exceptions','policy_check_audit_log')
          AND relrowsecurity AND relforcerowsecurity AND row_security_active(pg_class.oid)
          AND EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=pg_class.oid AND polname='tenant_scope'
                      AND polpermissive AND polcmd='*' AND polqual IS NOT NULL AND polwithcheck IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=pg_class.oid
                          AND polpermissive AND polname<>'tenant_scope')`,
     );
-    if (tables.secured !== 3) throw Error("Database migration required");
+    if (tables.secured !== 5) throw Error("Database migration required");
+    const {rows:[audit]} = await c.query(`
+      SELECT count(*)::int AS enabled FROM pg_trigger
+      WHERE tgenabled IN ('O','A') AND (
+        (tgrelid='policy_exceptions'::regclass AND tgname='audit_policy_transition') OR
+        (tgrelid='policy_check_audit_log'::regclass AND tgname IN ('immutable_policy_history','require_transition')))`);
+    if (audit.enabled !== 3) throw Error("Policy audit triggers required");
     const { rows } = await c.query(
       "SELECT version,wrapped,created FROM tenant_keys WHERE tenant=$1 ORDER BY version DESC",
       [tenant],
@@ -128,6 +135,7 @@ export function repository(ring, txFor = tx) {
   const { key, keys, version: v } = ring;
   const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
   return {
+    policies: policyStore(txFor,tenant,ring),
     migrationSourceId: () => createHash("sha256").update("cisokit-cloud-migration-source:" + tenant).digest("hex"),
     async transaction(work) {
       return txFor(c => work(repository(ring, fn => fn(c))));

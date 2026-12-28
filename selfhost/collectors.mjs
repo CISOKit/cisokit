@@ -1,5 +1,6 @@
 // Continuous evidence collectors. Each check reads state, never changes it, and returns
 // { result: "Passed" | "Failed" | "Error" | "Not run", detail }. Details hold counts only, never record values.
+import { targets } from "./policy-exceptions.mjs";
 import { directoryChecks } from "./collectors-adapters.mjs";
 import { recordReceipts, sealPopulations, POPULATION, AWS_SCOPE } from "./collectors-receipts.mjs";
 import { needsReviewDate } from "./coverage.mjs";
@@ -258,10 +259,17 @@ export async function runChecks(ctx, list = checks) {
 }
 
 // Applies results to bound controls, keeps a daily test history and raises drift on a pass to fail change.
-export async function record(db, results, now = Date.now()) {
+export async function auditResults(db, results, controls, actor) {
+  const rows = results.flatMap(r => targets([r],controls).map(({policy_key,control_id,subject}) =>
+    ({policy_key,control_id,subject,result:r.result})));
+  return db.policies.evaluate(rows,actor);
+}
+
+export async function record(db, results, now = Date.now(), actor) {
   // Seal populations first so a row that cannot be sealed is recorded as Error, never as a pass.
   const files = await sealPopulations(db, results, now);
   const [controls, snapshots, actions] = await Promise.all([db.list("controls"), db.list("snapshot"), db.list("actions")]);
+  const decisions = actor || db.policies ? await auditResults(db, results, controls, actor || "System") : [];
   const previous = snapshots.find((s) => s.id === singleton)?.checks ?? {};
   const state = {};
   let drift = 0;
@@ -273,6 +281,8 @@ export async function record(db, results, now = Date.now()) {
     const bound = controls.filter((c) => c.check === r.id);
     state[r.id] = { result: r.result, detail: r.detail, collector:r.collector, controls:bound.map(c => c.id),
       at: changed || stale ? new Date(now).toISOString() : before.at };
+    const evaluated = decisions.filter(d => d.policy_key === r.id);
+    if (evaluated.length) state[r.id].decisions = evaluated;
     for (const control of bound) {
       // A check may already have a snapshot before setup binds the first control.
       const skipped = r.result === "Not run" || r.result === "Skipped";
@@ -285,7 +295,9 @@ export async function record(db, results, now = Date.now()) {
       if (recordTest)
         await db.put("control-tests", { title: r.label, control: control.id, check: r.id,
           source: "automated", collector: r.collector, result: r.result, detail: r.detail, at: new Date(now).toISOString() });
-      const regressed = before?.result === "Passed" && ["Failed", "Error"].includes(r.result);
+      const waived = rows => rows?.some(d => d.control_id === control.id && d.decision === "excepted");
+      const regressed = !waived(evaluated) && (before?.result === "Passed" || waived(before?.decisions))
+        && ["Failed", "Error"].includes(r.result);
       if (regressed) {
         drift++;
         await db.put("observations", { title: "Control test changed to " + r.result, control: control.id, check: r.id, previous: "Passed", detail: r.detail, observed: new Date(now).toISOString() });
@@ -300,6 +312,6 @@ export async function record(db, results, now = Date.now()) {
       }
     }
   }
-  await recordReceipts(db,results,controls,now,files);
+  await recordReceipts(db,results,controls,now,files,decisions);
   return { state, drift };
 }

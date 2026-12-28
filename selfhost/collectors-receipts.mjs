@@ -176,10 +176,11 @@ export function receipt(row, control, now, file) {
   return {...body,sha256:digest(body)};
 }
 
-export async function recordReceipts(db, rows, controls, now, files = new Map()) {
+export async function recordReceipts(db, rows, controls, now, files = new Map(), decisions) {
   const providers = rows.filter(row=>["aws","github","idp","entra","google"].includes(row.collector));
   if (!providers.length) return;
-  const approved = new Set((await db.list("exceptions"))
+  // Standalone historical receipt reconstruction uses the original date-only register.
+  const approved = decisions ? null : new Set((await db.list("exceptions"))
     .filter(e=>e.State==="Approved" && Date.parse(e.Expires)+86400000>now).map(e=>e.Control));
   const receipts = [];
   for (const row of providers) {
@@ -187,7 +188,9 @@ export async function recordReceipts(db, rows, controls, now, files = new Map())
     // Starter control keys mirror registered check IDs.
     for (const control of bound.length ? bound : [row.id]) {
       // Acceptance applies only to this bound control. Never waive missing evidence.
-      const accepted = bound.length && approved.has(control) && row.result==="Failed";
+      const accepted = row.result==="Failed" && (decisions
+        ? decisions.some(d => d.policy_key === row.id && d.control_id === (bound.length ? control : null) && d.decision === "excepted")
+        : bound.length && approved.has(control));
       receipts.push(receipt(accepted ? {...row,result:"Exception",exceptions:row.failures} : row,control,now,files.get(row.id)));
     }
   }

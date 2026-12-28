@@ -113,9 +113,9 @@ export function ConnectorReviews({checks}:{checks:unknown[]}) {
             </select>
           </label>
           {decision === "Request exception" && <label>Expires on
-            <input name="expires" type="date" required min={new Date().toISOString().slice(0,10)}/>
+            <input name="expires" type="date" required max={new Date(Date.now()+364*86400000).toISOString().slice(0,10)} min={new Date().toISOString().slice(0,10)}/>
           </label>}
-          <label>Reason<textarea name="note" required maxLength={2000} rows={4}/></label>
+          <label>{decision === "Approved" ? "Compensating controls and approval reason" : "Reason"}<textarea name="note" required maxLength={2000} rows={4}/></label>
           {problem && <p role="alert">{problem}</p>}
           <button type="submit" disabled={busy || !decision}>{busy ? "Saving…" : "Save decision"}</button>
         </form>}

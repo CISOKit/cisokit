@@ -139,6 +139,7 @@ describe("lifecycle rules", () => {
 const tenant = randomUUID(), key = randomBytes(32), objects = new Map(), rows = new Map(), sessions = new Map();
 const bucket = kind => rows.get(kind) ?? rows.set(kind, new Map()).get(kind);
 const db = {
+  policies: {list:async () => [],history:async () => [],change:vi.fn(async () => ({ok:true}))},
   reserveLogin: async () => true,
   resetLogin: async () => {},
   list: async kind => [...bucket(kind).values()].map(r => structuredClone(r)),
@@ -196,6 +197,28 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   if (server) await new Promise(resolve => server.close(resolve));
 });
+it("restricts exception writes to admins and attributes them to the session", async () => {
+  for (const as of ["editor","viewer","auditor","guest"]) {
+    for (const action of ["grant","renew","revoke"])
+      await call("policy-exceptions/"+action,{as,body:{},status:403});
+    for (const path of ["policy-exceptions","policy-audit"])
+      await call(path,{as,status:["editor","viewer"].includes(as) ? 200 : 403});
+  }
+  expect(db.policies.change).not.toHaveBeenCalled();
+  const {targets} = await call("policy-exceptions");
+  const body = {...targets[0],actor:"spoof",approver:"spoof",event_type:"exception_auto_expired"};
+  await call("policy-exceptions/grant",{as:"admin",body});
+  expect(db.policies.change).toHaveBeenCalledWith("grant",body,email("admin"),targets[0]);
+  const Control = await db.put("controls",{title:"Review",Owner:"Team"});
+  const approval = {Control,State:"Approved",Reason:"Review",compensating_controls:"Weekly check"};
+  await call("data/exceptions",{body:{...approval,Expires:new Date(Date.now()+366*86400000).toISOString().slice(0,10)},status:400});
+  const {id} = await call("data/exceptions",{body:{...approval,Expires:new Date(Date.now()+86400000).toISOString().slice(0,10)}});
+  expect(db.policies.change).toHaveBeenCalledWith("grant",expect.objectContaining({owner:"Team"}),"Operator",
+    expect.objectContaining({control_id:Control,policy_key:"manual-control"}),id);
+  await call("policy-exceptions/revoke",{body:{id,revocation_reason:"Retired"}});
+  expect(await db.lockRecord("exceptions",id)).toMatchObject({State:"Revoked"});
+});
+
 async function call(path, { body, as = "operator", status = 200 } = {}) {
   const response = await fetch(apiBase + path, { method: body === undefined ? "GET" : "POST",
     headers: { origin, cookie: "sid=" + sid[as], "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });

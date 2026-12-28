@@ -8,6 +8,8 @@ import { singleton } from "./model.mjs";
 
 const records = new Map(), objects = new Map(), sessions = new Map();
 const db = {
+  policies: {change:vi.fn(async () => ({ok:true})),evaluate:vi.fn(async rows => rows.map(r => ({policy_key:r.policy_key, control_id:r.control_id,
+    decision:r.result === "Passed" ? "pass" : "fail"})))},
   async list(kind) { return [...(records.get(kind)?.values() || [])]; },
   async lockRecord(kind,id) { return structuredClone(records.get(kind)?.get(id)); },
   async put(kind,data,id=randomUUID()) {
@@ -91,6 +93,9 @@ it("reconciles an on-demand run into coverage while excluding platform checks",a
   await db.put("control-crosswalk",{Control:control,Requirement:"Change review"});
   await call("admin","cloud/check",{});
   await call("admin","cloud/check",{});
+  expect(db.policies.evaluate).toHaveBeenCalledWith(expect.arrayContaining([
+    expect.objectContaining({policy_key:"github-review",control_id:control,result:"Passed"}),
+  ]),testAddress("admin"));
   const {pending} = await queue();
   expect(pending).toMatchObject([{control,check:"github-review",result:"Passed",canAccept:true}]);
   const coverage = async () => (await (await call("admin","coverage")).json()).rows
@@ -152,6 +157,9 @@ it.each(["Failed","Error","Not run"])("routes %s to a dated exception without ch
   await call("editor",endpoint,body,403);
   await call("admin",endpoint,body);
   await call("admin",endpoint,body,409);
+  if (decision === "Approved") expect(db.policies.change).toHaveBeenCalledWith("grant",
+    expect.objectContaining({compensating_controls:body.note}),testAddress("admin"),
+    expect.objectContaining({control_id:control,policy_key:"github-review"}),request.id);
   expect((await queue()).history[0].review).toMatchObject({state:decision,resolvedBy:testAddress("admin")});
   expect((await db.list("controls"))[0]["Test result"]).toBe(result);
 });

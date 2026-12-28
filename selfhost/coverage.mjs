@@ -139,7 +139,7 @@ export function coverage({
   for (const control of controls) {
     const linked = [...(evidenceFor.get(control.id) ?? [])];
     const fresh = linked.some((f) => f.object && freshness(f.uploadedAt || f.updated, evidenceCadence(f, cadenceDays(control)), now) !== "Stale");
-    const accepted = exceptions.some(e=>e.Control===control.id && e.State==="Approved" && Date.parse(e.Expires)+DAY>now);
+    const accepted = exceptions.some(e=>e.Control===control.id && e.State==="Approved" && (e.expires_at ? Date.parse(e.expires_at) : Date.parse(e.Expires)+DAY)>now);
     const test = testHealth(control, latest.get(control.id), now);
     const ready = test.passed && fresh;
     controlState.set(control.id, {
@@ -156,7 +156,7 @@ export function coverage({
     const states = [...new Set(links.map((l) => l.Control))].map((id) => controlState.get(id));
     for (const s of states) s.requirements++;
     const expired = states.every(s => s.reason !== "Approved exception" &&
-      exceptions.some(e => e.State === "Approved" && e.Control === s.id && Date.parse(e.Expires)+DAY <= now));
+      exceptions.some(e => e.State === "Approved" && e.Control === s.id && (e.expires_at ? Date.parse(e.expires_at) : Date.parse(e.Expires)+DAY) <= now));
     const status = states.some(s => s.ready) ? "Covered" : !states.length || expired ? "Gap" : "Partial";
     return { requirement, status, controls: states.map((s) => ({ id: s.id, title: s.title, tested: s.tested, ready: s.ready, reason: s.reason })) };
   });

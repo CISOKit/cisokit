@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { grantControl } from "../../policy-exceptions.mjs";
 import { checks } from "../../collectors.mjs";
 import { cadenceDays, latestTests, testHealth } from "../../coverage.mjs";
 import { validDate } from "../../audit-period.mjs";
@@ -83,7 +84,7 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
     const today = new Date(now).toISOString().slice(0,10);
     for (const row of result.pending) {
       const active = exceptions.find(e => e.Control === row.control &&
-        ["Requested","Approved"].includes(e.State) && e.Expires >= today);
+        ["Requested","Approved"].includes(e.State) && (e.expires_at ? Date.parse(e.expires_at)>now : e.Expires >= today));
       if (active) row.exception = {state:active.State, expires:active.Expires};
     }
     const requests = new Map(exceptions.map(e => [e.id,e]));
@@ -91,7 +92,9 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
       const request = requests.get(review.exceptionId);
       if (!request) continue;
       review.note = request.Reason;
-      review.state = request.Expires < today ? "Expired" : request.State;
+      review.expires = request.expires_at || request.Expires;
+      review.state = request.State === "Revoked" ? "Revoked" :
+        (request.expires_at ? Date.parse(request.expires_at)<=now : request.Expires < today) ? "Expired" : request.State;
       review.resolvedBy = request.resolvedBy;
       review.resolution = request.resolution;
     }
@@ -112,6 +115,10 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
       if (request.State !== "Requested" || request.Expires < at.slice(0,10) ||
           !control || !test || test.control !== control.id || control.check !== test.check ||
           test.reconciliation?.exceptionId !== id) return 409;
+      if (decision === "Approved") {
+        const grant = await grantControl(store,checks,control,id,actor,request.Reason,request.Expires,note);
+        if (!grant.ok) return 400;
+      }
       const {id:record, updated, ...data} = request;
       await store.put("exceptions",{...data, State:decision, Approver:decision === "Approved" ? actor : "",
         resolvedBy:actor, resolvedAt:at, resolution:note.trim()},record);
@@ -129,7 +136,7 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
         typeof note !== "string" || !note.trim() || note.length > 2000 ||
         typeof digest !== "string" || !/^[0-9a-f]{64}$/.test(digest) ||
         (decision === "Request exception" && (typeof expires !== "string" || !validDate(expires) ||
-          expires < new Date().toISOString().slice(0,10)))) return res.sendStatus(400);
+          Date.parse(expires)+86400000 > Date.now()+365*86400000 || expires < new Date().toISOString().slice(0,10)))) return res.sendStatus(400);
 
     // Serialize with scheduled and on-demand collection. Recompute eligibility
     // after locking so a stale tab cannot approve a replaced result.
@@ -147,7 +154,7 @@ export function mountConnectorReviews(app, {db, adminOnly, actorOf, seal, read})
       const review = {decision, actor:actorOf(req.user), at:new Date(now).toISOString(), digest};
       if (decision === "Request exception") {
         const active = (await store.list("exceptions")).find(e => e.Control === control.id &&
-          ["Requested","Approved"].includes(e.State) && e.Expires >= review.at.slice(0,10));
+          ["Requested","Approved"].includes(e.State) && (e.expires_at ? Date.parse(e.expires_at)>now : e.Expires >= review.at.slice(0,10)));
         if (active) return 409;
         review.expires = expires;
         review.exceptionId = await store.put("exceptions", {Control:control.id, Reason:note.trim(),

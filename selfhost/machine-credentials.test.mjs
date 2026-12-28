@@ -13,6 +13,7 @@ import { issueToken, matches, view } from "./machine-credentials.mjs";
 const tenant=randomUUID(), key=randomBytes(32), objects=new Map(), rows=new Map(), sessions=new Map();
 const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
 const db={
+  policies:{evaluate:vi.fn(async ([row])=>[{decision:row.result==="Passed"?"pass":"fail"}])},
   reserveLogin:async()=>true, resetLogin:async()=>{},
   list:async kind=>[...bucket(kind).values()].map(r=>({...r})),
   lockRecord:async (kind,id)=>{ const r=bucket(kind).get(id); return r ? {...r} : null; },

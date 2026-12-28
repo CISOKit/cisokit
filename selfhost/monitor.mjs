@@ -13,7 +13,7 @@ async function collectLocked(db, ctx, list) {
   const now = ctx.now ?? Date.now();
   const files = (await db.list("evidence-vault")).filter(file=>!file.archivedAt && !file.supersededBy && !file.practice && file.source!=="replay");
   const results = await runChecks({ ...ctx, now, inspect: ctx.inspect ?? (async () => null), list: (k) => db.list(k) }, list);
-  const { state, drift } = await record(db, results, now);
+  const { state, drift } = await record(db, results, now, ctx.actor);
   const controls = await db.list("controls");
   const stale = fileDeadlines(files, controls, await db.list("evidence-mapping"), now)
     .filter(file => file.freshness === "Stale");

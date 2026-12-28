@@ -6,6 +6,7 @@ import { rotationEnabled } from "./crypto.mjs";
 export function collectorContext(ring, env = process.env) {
   return {
     ...providerReaders(env),
+    actor: "System",
     inspect,
     canary: () => canary(ring),
     keyVersion: ring.version,

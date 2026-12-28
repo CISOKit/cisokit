@@ -3,6 +3,7 @@
  * Only a hash of each token is stored. A token never authenticates a session, never
  * reaches the generic record routes and can only call the two ingest routes below.
  */
+import { manualDecision } from "./policy-exceptions.mjs";
 import express from "express";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { attachment } from "./uplift/evidence-storage/transport.mjs";
@@ -229,7 +230,8 @@ export function mountMachineIngest(app, {db, seal, rateLimit}) {
       }
       const at = new Date().toISOString();
       if (!await touch(store, req.machine, at)) return 401;
-      const test = await store.put("control-tests", {title:control.title + " machine test", control:control.id, result,
+      const policy = await manualDecision(store,control,result,actor);
+      const test = await store.put("control-tests", {title:control.title + " machine test", control:control.id, result, policy,
         note:note.trim(), ...(evidenceId ? {evidenceId} : {}), source:"machine", recordedBy:actor, recordedAt:at, at,
         machineCredential:req.machine.id});
       const {id:record, updated, ...data} = control;

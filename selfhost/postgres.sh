@@ -14,6 +14,10 @@ BEGIN;
 \i /opt/cisokit/migrations/001-tenant-store.sql
 \i /opt/cisokit/migrations/002-search-and-session.sql
 \i /opt/cisokit/migrations/003-instance-log-index.sql
+\i /opt/cisokit/migrations/004-policy-exceptions-audit.sql
+GRANT SELECT, INSERT, UPDATE ON policy_exceptions TO app;
+GRANT SELECT, INSERT ON policy_check_audit_log TO app;
+GRANT EXECUTE ON FUNCTION sweep_policy_exceptions() TO app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON records, tenant_keys, transient TO app;
 COMMIT;
 SQL

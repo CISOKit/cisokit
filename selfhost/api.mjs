@@ -14,6 +14,8 @@ import { mountSchedules } from "./uplift/scheduled-collection/schedule.mjs";
 import { mountCertification, certificationStore, decisionRows, editStatus, frozen, retireRemoval } from "./uplift/access-certification/routes.mjs";
 import { acceptanceStatus, riskAssessment, syncTreatment, validateRisk, carryLifecycle, stampActionLifecycle, ownsRisk } from "./risk-register.mjs";
 import { mountRiskRegister } from "./uplift/risk-register/routes.mjs";
+import { grantControl } from "./policy-exceptions.mjs";
+import { mountExceptions } from "./uplift/policies/exceptions.mjs";
 import { mountPolicyLifecycle, stampPolicy, syncPublication } from "./uplift/policies/routes.mjs";
 import { effectivePolicies } from "./uplift/policies/lifecycle.mjs";
 import { mountActivity } from "./uplift/trust-activity/activity.mjs";
@@ -830,16 +832,24 @@ export async function createApi(mailDeps = {}) {
   );
   app.get("/api/exceptions", adminOnly, async (_req,res)=>res.json(await db.list("exceptions")));
   app.post("/api/data/exceptions", adminOnly, async (req,res)=>{
-    const {Control,Reason,Expires,State} = req.body ?? {};
+    const {Control,Reason,Expires,State,compensating_controls} = req.body ?? {};
     if (!["Requested","Approved"].includes(State) || typeof Reason !== "string" || !Reason.trim() || Reason.length>2000 ||
         !validDate(Expires) || Expires < new Date().toISOString().slice(0,10) ||
-        !(await db.list("controls")).some(c=>c.id===Control)) return res.sendStatus(400);
+        Date.parse(Expires)+86400000 > Date.now()+365*86400000 || !validId(Control)) return res.sendStatus(400);
     const actor = actorOf(req.user);
     const id = await db.transaction(async store=>{
-      const id = await store.put("exceptions",{Control, Reason:Reason.trim(), Expires, State, Approver:State==="Approved"?actor:""});
+      const control = await store.lockRecord("controls",Control);
+      if (!control) return null;
+      const id = randomUUID();
+      if (State==="Approved") {
+        const grant = await grantControl(store,collectorChecks,control,id,actor,Reason,Expires,compensating_controls);
+        if (!grant.ok) return null;
+      }
+      await store.put("exceptions",{Control, Reason:Reason.trim(), Expires, State, Approver:State==="Approved"?actor:""},id);
       await store.put("events",{title:"Control exception", action:State, record:id, kind:"exceptions", actor});
       return id;
     });
+    if (!id) return res.sendStatus(400);
     res.json({id});
   });
   app.get("/api/coverage", staffOnly, async (req, res) => {
@@ -865,13 +875,14 @@ export async function createApi(mailDeps = {}) {
   });
   // Runs every collector now and returns pass, fail, error or not run per check.
   app.post("/api/cloud/check", adminOnly, async (req, res) => {
-    const result = await collect(db, context());
+    const result = await collect(db, {...context(),actor:actorOf(req.user)});
     res.json({
       title: result.title,
       checks: collectorChecks.map(({ id, label, collector }) => ({
         id,
         label,
         collector,
+        decisions: result.checks[id]?.decisions,
         result: result.checks[id]?.result ?? "Not run",
         detail: result.checks[id]?.detail ?? "",
       })),
@@ -1541,7 +1552,7 @@ export async function createApi(mailDeps = {}) {
     await db.put("company", { title: title.trim(), approvalCount }, singleton);
     await db.put("setup", { title: "Setup", completed: new Date().toISOString(), starter: !!starter }, singleton);
     await event(req.user, "setup", "company", singleton);
-    await collect(db, context());
+    await collect(db, {...context(),actor:actorOf(req.user)});
     res.json({ ok: true });
   });
   app.get("/api/file/:id", staffOnly, async (req, res) => {
@@ -2221,6 +2232,7 @@ export async function createApi(mailDeps = {}) {
   }});
   mountInteractivity(app, { db, actorOf });
   mountRiskRegister(app, { db, actorOf });
+  mountExceptions(app,{db,staffOnly,adminOnly,actorOf});
   mountPolicyLifecycle(app, { db, actorOf });
   mountFrameworks(app, { db, actorOf });
   mountExecutiveOverview(app, { db });

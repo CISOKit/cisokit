@@ -103,13 +103,14 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
       {examples.map((e,i)=><p key={i}>{[e.library, e.ref, e.requirement].join(" · ")}</p>)}
     </details>}
     {(approve || linked("exceptions").length>0) && <><h4>Exceptions</h4>
-      {linked("exceptions").map(e=><p key={e.id}>{[Date.parse(e.Expires)+86400000<=Date.now()?"Expired":e.State, e.Expires, e.Reason].join(" · ")}</p>)}
+      {linked("exceptions").map(e=><p key={e.id}>{[e.State==="Revoked"?"Revoked":(e.expires_at?Date.parse(e.expires_at):Date.parse(e.Expires)+86400000)<=Date.now()?"Expired":e.State, e.expires_at || e.Expires, e.Reason].join(" · ")}</p>)}
       {approve && <form onSubmit={event=>{
         event.preventDefault();
         approve({...Object.fromEntries(new FormData(event.currentTarget)),Control:control.id,State:"Approved"});
       }}>
         <label>Reason<input required name="Reason" maxLength={2000}/></label>
-        <label>Expires<input required type="date" name="Expires" min={new Date().toISOString().slice(0,10)}/></label>
+        <label>Compensating controls<input required name="compensating_controls" maxLength={2000}/></label>
+        <label>Expires at end of UTC day<input required type="date" name="Expires" max={new Date(Date.now()+364*86400000).toISOString().slice(0,10)} min={new Date().toISOString().slice(0,10)}/></label>
         <button className="!w-fit !rounded-md !border !border-primary !bg-primary !px-3 !py-1.5 !text-sm !font-semibold !text-primary-foreground">Approve exception</button>
       </form>}</>}
   </Surface></details>

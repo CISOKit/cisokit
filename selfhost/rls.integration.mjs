@@ -11,6 +11,9 @@ const sql=`
   GRANT CREATE, USAGE ON SCHEMA public TO cisokit_owner;
   SET ROLE cisokit_owner;
   ${migrations}
+  GRANT SELECT,INSERT,UPDATE ON policy_exceptions TO app;
+  GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON policy_check_audit_log TO app;
+  GRANT EXECUTE ON FUNCTION sweep_policy_exceptions() TO app;
   GRANT SELECT,INSERT,UPDATE,DELETE ON tenant_keys,records,transient TO app;
   SET ROLE app;
   DO $$
@@ -42,6 +45,55 @@ const sql=`
       INSERT INTO records(tenant,kind,id,version,ciphertext) VALUES(a,'actions',gen_random_uuid(),1,'fixture');
       RAISE EXCEPTION 'Foreign POAM insert allowed';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END $$;
+  SELECT set_config('app.tenant',gen_random_uuid()::text,true);
+  DO $$
+  DECLARE a uuid:=current_setting('app.tenant')::uuid;
+  BEGIN
+    BEGIN
+      INSERT INTO policy_exceptions(tenant,policy_key,subject,rationale,compensating_controls,owner,approver,starts_at,status)
+      VALUES(a,'inventory','program','Review','Daily check','Owner','Admin',now(),'active');
+      RAISE EXCEPTION 'Missing expiry allowed';
+    EXCEPTION WHEN not_null_violation THEN NULL;
+    END;
+    INSERT INTO policy_exceptions(tenant,policy_key,subject,rationale,compensating_controls,owner,approver,starts_at,expires_at,status)
+    VALUES(a,'inventory','program','Review','Daily check','Owner','Admin',clock_timestamp(),clock_timestamp()+interval '100 milliseconds','active');
+  END $$;
+  SELECT pg_sleep(0.12);
+  SELECT sweep_policy_exceptions();
+  SELECT sweep_policy_exceptions();
+  DO $$
+  DECLARE e uuid; command text;
+  BEGIN
+    SELECT id INTO STRICT e FROM policy_exceptions WHERE status='expired';
+    IF (SELECT count(*) FROM policy_check_audit_log WHERE event_type='exception_auto_expired' AND exception_id=e)<>1
+      OR (SELECT count(*) FROM policy_check_audit_log WHERE event_type='exception_granted' AND exception_id=e)<>1
+      THEN RAISE EXCEPTION 'Missing or duplicate event'; END IF;
+    BEGIN
+      INSERT INTO policy_check_audit_log(tenant,policy_key,subject,exception_id,event_type,actor_label,reason)
+      VALUES(current_setting('app.tenant')::uuid,'inventory','program',e,'exception_granted','Spoof','Invalid');
+      RAISE EXCEPTION 'Forged lifecycle event';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'Lifecycle event requires an exception transition' THEN RAISE; END IF;
+    END;
+    FOREACH command IN ARRAY ARRAY['UPDATE policy_check_audit_log SET reason=''changed''',
+      'DELETE FROM policy_check_audit_log','TRUNCATE policy_check_audit_log'] LOOP
+      BEGIN
+        EXECUTE command;
+        RAISE EXCEPTION 'Mutable policy audit';
+      EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'Policy audit history is append-only' THEN RAISE; END IF;
+      END;
+    END LOOP;
+    PERFORM set_config('app.tenant',gen_random_uuid()::text,true);
+    IF EXISTS(SELECT FROM policy_exceptions) OR EXISTS(SELECT FROM policy_check_audit_log)
+      THEN RAISE EXCEPTION 'Policy tenant leak'; END IF;
+    BEGIN
+      INSERT INTO policy_check_audit_log(tenant,policy_key,subject,exception_id,event_type,decision,actor_label,reason)
+      VALUES(current_setting('app.tenant')::uuid,'inventory','program',e,'check_bypassed_via_exception','excepted','System','Review');
+      RAISE EXCEPTION 'Cross-tenant exception allowed';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
     END;
   END $$;
   RESET ROLE;

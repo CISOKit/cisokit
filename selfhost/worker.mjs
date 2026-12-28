@@ -39,6 +39,8 @@ async function run() {
 
 export async function workerLoop(db, context, readDirectory, {collectNow = collect, heartbeat = writeFileSync, pause = wait} = {}) {
   for (;;) {
+    try { await db.policies?.sweep(); }
+    catch { log("failed", console.info, {source:"policy-expiry"}); }
     const tasks = {
       sessions:async store=>{
         if (!readDirectory) return {state:"Skipped",detail:"Workspace session reader is not configured."};

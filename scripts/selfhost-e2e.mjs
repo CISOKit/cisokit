@@ -822,7 +822,7 @@ try {
       }
       if (route === "control-crosswalk") {
         const link = (await (await api.get(origin+"/api/data/control-crosswalk")).json()).find(r=>r.title==="Synthetic control-crosswalk");
-        const result = await post("/api/data/exceptions",{Control:link.Control,Reason:"Temporary review",State:"Approved",Expires:"2099-01-01"});
+        const result = await post("/api/data/exceptions",{Control:link.Control,Reason:"Temporary review",State:"Approved",compensating_controls:"Daily review",Expires:new Date(Date.now()+86400000).toISOString().slice(0,10)});
         assert.equal(result.status(),200);
         const current = await (await api.get(origin+"/api/coverage")).json();
         assert(current.rows.some(r=>r.status==="Partial" && r.controls.some(c=>c.id===link.Control && c.reason==="Approved exception")));

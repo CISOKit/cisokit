@@ -1,4 +1,5 @@
 /** Staff workflows, control history and role-checked mutations. */
+import { manualDecision } from "./policy-exceptions.mjs";
 import { createHash } from "node:crypto";
 import { sections, choices } from "./model.mjs";
 import { can } from "./policy.mjs";
@@ -184,10 +185,12 @@ export function mountInteractivity(app, { db, actorOf }) {
       if (id && (previous?.source !== "assigned" || previous.control !== control.id)) return null;
       if (evidenceId && !await currentEvidence(store, evidenceId)) return null;
       const recordedAt = stamp();
+      const policy = pending ? null : await manualDecision(store,control,status,actor);
+      if (status === "Exception" && policy.decision !== "excepted") return null;
       if (previous) await store.put("history", {kind:"control-tests", previous});
       const record = await store.put("control-tests", {
         title:control.title + " test", control:control.id, source:"assigned", Owner:owner.trim(),
-        dueDate, status, evidenceId, note:note.trim(), recordedAt, recordedBy:actor,
+        dueDate, status, policy, evidenceId, note:note.trim(), recordedAt, recordedBy:actor,
         // A scheduled assignment is not a completed check for public monitoring.
         result:pending ? "Not run" : status, ...(!pending && {at:recordedAt}),
       }, id);
@@ -211,8 +214,9 @@ export function mountInteractivity(app, { db, actorOf }) {
       const control = await store.lockRecord("controls", req.params.id);
       if (!control) return null;
       if (evidenceId && !await currentEvidence(store, evidenceId)) return false;
+      const policy = await manualDecision(store,control,result,actor);
       const test = await store.put("control-tests", {
-        title: control.title + " manual test", control: control.id, result, note: note.trim(),
+        title: control.title + " manual test", control: control.id, result, policy, note: note.trim(),
         ...(evidenceId ? { evidenceId } : {}), source: "manual", recordedBy: actor, recordedAt: at, at,
       });
       const { id, updated, ...data } = control;

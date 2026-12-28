@@ -29,6 +29,7 @@ const bucket=kind=>rows.get(kind) ?? rows.set(kind,new Map()).get(kind);
 const mailFetch = vi.fn();
 let reset;
 const db={
+  policies:{evaluate:vi.fn(async ([row])=>[{decision:row.result==="Passed"?"pass":"fail"}])},
   reserveReset:async action=>{
     const count=(sessions.get("reset-limit:"+action) || 0)+1;
     sessions.set("reset-limit:"+action,count);
@@ -431,7 +432,9 @@ it("assigns runs to writers, preserves collector results and replaces only match
   await call(path,{...body,dueDate:"2020-01-01"});
   expect(await get("reminders")).toHaveLength(2);
   const evidenceId = await db.put("evidence-vault",{title:"Record"});
+  await call(path,{...body,id,status:"Exception"},admin,400);
   await call(path,{...body,id,status:"Passed",note:"Checked",evidenceId});
+  expect(db.policies.evaluate).toHaveBeenCalledWith([{policy_key:"manual-control",control_id:control,subject:"control",result:"Passed"}],"Operator");
   expect((await db.lockRecord("control-tests",id)).evidenceId).toBe(evidenceId);
   expect(await db.lockRecord("control-tests",id)).toMatchObject({result:"Passed",note:"Checked",recordedBy:"Operator"});
   expect(await db.list("history")).toMatchObject([{previous:{id,status:"Scheduled"}}]);

@@ -13,6 +13,7 @@ import { Drawer, useDrawerParam } from "@/components/ui/drawer";
 import { EmptyState, RowButton } from "@/components/ui/empty-state";
 import { formatDay } from "@/lib/format";
 import { Markdown } from "./PolicyMarkdown";
+import { PolicyExceptions } from "./PolicyExceptions";
 import { PolicyDrawer } from "./PolicyDrawer";
 import {
   policyApi, PolicyProblem, shortDigest, stageBadge, stageCounts,
@@ -132,6 +133,7 @@ export function PolicyWorkspace({ role, onChanged }: { role: string | null; onCh
         className="!inline-flex !w-auto items-center gap-1.5 !rounded-md !border !border-primary !bg-primary !px-3 !py-1.5 !text-sm !font-semibold !text-primary-foreground">
         <Plus size={16} aria-hidden="true" />Draft a policy</button>}
     </div>
+    <PolicyExceptions admin={role === "admin"}/>
     <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by stage">
       <button type="button" aria-pressed={!stage} onClick={() => setStage("")}
         className={"!w-auto !rounded-full !border !px-3 !py-1 !text-xs !font-semibold " + (!stage ? "!border-primary !bg-primary !text-primary-foreground" : "!border-border !bg-card")}>

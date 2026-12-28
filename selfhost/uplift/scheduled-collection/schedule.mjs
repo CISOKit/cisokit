@@ -69,7 +69,7 @@ export function mountSchedules(app,{db,adminOnly,actorOf,env}) {
   app.post("/api/access/schedules/test",adminOnly,async(req,res)=>{
     const name=req.body?.collector;
     if (!providers.includes(name)) return res.sendStatus(400);
-    res.json(await testConnection(name,env,db));
+    res.json(await testConnection(name,env,db,fetch,actorOf(req.user)));
   });
   app.get("/api/access/schedules",adminOnly,async(req,res)=>{
     const schedules=[];
