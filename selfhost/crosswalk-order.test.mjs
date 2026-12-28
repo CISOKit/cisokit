@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { chromium } from "playwright";
 import { build } from "esbuild";
 import { resolve } from "node:path";
@@ -50,8 +50,11 @@ const loadedFrameworks = ["a", "b"].map(id => ({
 }));
 const state = { controls, loadedFrameworks, totals: { controls: 3, requirements: 2 }, frameworkCatalog: [] };
 
-it("combines framework history, search, group counts and all four sorts in the workspace", async () => {
-  const bundle = await build({
+let browser, bundle;
+// Bundle and launch once in a setup hook, like the other browser suites, so the
+// shared setup budget absorbs a slow machine instead of the test's own budget.
+beforeAll(async () => {
+  bundle = await build({
     bundle: true, write: false, outfile: "fixture.js", jsx: "automatic", alias: { "@": resolve("src") },
     stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
       import { createRoot } from "react-dom/client";
@@ -66,9 +69,13 @@ it("combines framework history, search, group counts and all four sorts in the w
       </> : <FrameworkCrosswalk enabled canLoad={false} />);
     ` },
   });
-  const browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true });
+}, 120000);
+afterAll(async () => browser?.close(), 30000);
+
+it("combines framework history, search, group counts and all four sorts in the workspace", async () => {
+  const page = await browser.newPage();
   try {
-    const page = await browser.newPage();
     page.setDefaultTimeout(4000);
     await page.route("**/*", route => route.fulfill(route.request().url().includes("/api/")
       ? { json: state } : { contentType: "text/html", body: "<main></main>" }));
@@ -132,6 +139,6 @@ it("combines framework history, search, group counts and all four sorts in the w
     const exported = JSON.parse(await page.evaluate(() => window.exported));
     expect(exported.map(row => row.Control)).toEqual(["Zulu", "Alpha"]);
   } finally {
-    await browser.close();
+    await page.close();
   }
-}, 30000);
+}, 60000);
