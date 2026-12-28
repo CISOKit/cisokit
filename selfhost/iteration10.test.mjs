@@ -1691,7 +1691,16 @@ it("grounds advisory answers, excludes file contents and audits only metadata",a
   await db.put("auditor",{evidenceId:Evidence,Status:"Accepted",acceptedBy:"private-reviewer"});
   await db.put("actions",{title:"Investigate",Status:"Open","Due date":"2020-01-01"});
   const advisory = "Advisory only: human review required";
-  expect(await (await call("ai/review-evidence",{controlId},editor)).json()).toEqual({answer:"Check retention.",advisory});
+  const review = await (await call("ai/review-evidence",{controlId},editor)).json();
+  // The mock returns an unlabeled, uncited sentence. The harness must never present it as a cited fact.
+  expect(review).toMatchObject({advisory,facts:expect.any(Array),gaps:expect.any(Array),nextSteps:expect.any(Array),
+    validation:expect.objectContaining({stripped:expect.any(Number),flagged:expect.any(Number)})});
+  expect(typeof review.answer).toBe("string");
+  expect(review.facts.map(item => item.text).join("\n")).not.toContain("Check retention");
+  for (const item of [...review.facts,...review.inferences ?? [],...review.gaps,...review.nextSteps]
+    .filter(item => item.text.includes("Check retention"))) expect(item.label).toBe("Inference");
+  expect(review.answer).not.toMatch(/Facts \(cited workspace records\)\n- Check retention/);
+  expect(JSON.stringify(review)).not.toMatch(/raw-|sensitive|private-reviewer|provider-private/);
   const prompt = index => JSON.parse(JSON.parse(outbound.mock.calls[index][1].body).messages.at(-1).content);
   expect(prompt(0)).toMatchObject({control:{title:"MFA","Test procedure":"Check enrollment"},evidence:[{title:"Access log",freshness:"Stale","Review state":"Accepted"}]});
   expect(JSON.stringify(prompt(0))).not.toMatch(/raw-|sensitive|private-reviewer/);

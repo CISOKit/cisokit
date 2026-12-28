@@ -1,5 +1,7 @@
 // Continuous evidence collectors. Each check reads state, never changes it, and returns
 // { result: "Passed" | "Failed" | "Error" | "Not run", detail }. Details hold counts only, never record values.
+import { directoryChecks } from "./collectors-adapters.mjs";
+import { recordReceipts } from "./collectors-receipts.mjs";
 import { needsReviewDate } from "./coverage.mjs";
 import { awsChecks } from "./aws-checks.mjs";
 import { idpChecks } from "./idp-checks.mjs";
@@ -36,14 +38,14 @@ export function countCheck({ id, collector, label, read }) {
 
 export function defineCheck(check, registered) {
   if (!/^[a-z0-9-]{3,64}$/.test(check.id) || registered.has(check.id) ||
-      !["instance","directory","program","aws","github","idp"].includes(check.collector) ||
+      !["instance","directory","program","aws","github","idp","entra","google"].includes(check.collector) ||
       !check.label || typeof check.run !== "function") throw Error("Invalid check");
   registered.add(check.id);
   return {...check, async run(ctx) {
-    const {result, detail} = await check.run(ctx);
+    const {result, detail, total, failures} = await check.run(ctx);
     if (!choices["Test result"].includes(result) || typeof detail !== "string" || detail.length > 200 ||
         redact(detail) !== detail) throw Error("Invalid result");
-    return {result, detail};
+    return {result, detail, ...(total == null ? {} : {total, failures})};
   }};
 }
 const registered = new Set();
@@ -214,6 +216,7 @@ export const checks = [
   ...awsChecks,
   ...githubChecks,
   ...idpChecks,
+  ...directoryChecks,
 ].map(check => defineCheck(check, registered));
 
 export async function runChecks(ctx, list = checks) {
@@ -230,7 +233,7 @@ export async function runChecks(ctx, list = checks) {
     } catch {
       outcome = { result: "Error", detail: "Check could not complete" };
     }
-    results.push({ id: check.id, collector: check.collector, label: check.label, ...outcome });
+    results.push({ id: check.id, collector: check.collector, label: check.label, ...(check.scope ? {scope:check.scope} : {}), ...outcome });
   }
   return results;
 }
@@ -276,5 +279,6 @@ export async function record(db, results, now = Date.now()) {
       }
     }
   }
+  await recordReceipts(db,results,controls,now);
   return { state, drift };
 }

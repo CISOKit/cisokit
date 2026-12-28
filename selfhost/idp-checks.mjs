@@ -5,7 +5,8 @@ export function idpReader(env, request = fetch) {
     const issuer = new URL(env.OKTA_ISSUER);
     const domain = env.SSO_DOMAIN?.toLowerCase();
     const max = Number(env.IDP_MAX_ADMINS || 5);
-    if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.port ||
+    if (issuer.protocol !== "https:" || issuer.username || issuer.password || issuer.port || issuer.search || issuer.hash ||
+        !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(issuer.hostname) ||
         !domain || !Number.isSafeInteger(max) || max < 1) throw Error("Configuration");
     const signal = AbortSignal.timeout(15000);
     async function pages(path) {
@@ -18,7 +19,7 @@ export function idpReader(env, request = fetch) {
         const res = await request(url.href, {method:"GET", redirect:"error", signal,
           headers:{Authorization:"SSWS "+env.OKTA_CHECKS_TOKEN, Accept:"application/json"}});
         if ([401,403].includes(res.status)) throw Error("Permission");
-        if (!res.ok) throw Error("Unavailable");
+        if (!res.ok || res.status!==200 || res.redirected) throw Error("Unavailable");
         const page = await res.json();
         if (!Array.isArray(page)) throw Error("Response");
         if (rows.length + page.length > 2000) throw Error("Limit");
@@ -50,8 +51,8 @@ export function idpReader(env, request = fetch) {
     const drift = [...accounts].filter(a=>!local.has(a)).length + [...local].filter(a=>!accounts.has(a)).length;
     const total = active.length;
     const result = {
-      drift:[drift === 0, drift+" unmatched accounts"],
-      stale:[stale === 0, stale+" of "+total+" inactive for at least 90 days"],
+      drift:[drift === 0, drift+" unmatched accounts",new Set([...accounts,...local]).size,drift],
+      stale:[stale === 0, stale+" of "+total+" inactive for at least 90 days",total,stale],
     };
     // Keep activity and reconciliation available if factor or role permissions are narrower.
     for (const kind of ["factors","roles"]) {
@@ -63,7 +64,7 @@ export function idpReader(env, request = fetch) {
             ["push","sms","call","webauthn","u2f","token","token:software:totp","token:hardware"].includes(r.factorType)))).length;
         }
         result[kind] = kind === "roles" ? [count >= 1 && count <= max, count+" administrators, limit "+max] :
-          [count === total, count+" of "+total+" with an enrolled second factor"];
+          [count === total, count+" of "+total+" with an enrolled second factor",total,total-count];
       } catch (error) { result[kind] = error; }
     }
     return {total, result};
@@ -77,14 +78,19 @@ export const idpChecks = [
   ["directory-drift","drift","Active directory accounts match provisioned users"],
 ].map(([id,key,label])=>({
   id:"idp-"+id, collector:"idp", label,
+  scope:key==="drift" ? "Active local and provider accounts in the configured domain" :
+    key==="roles" ? "Administrator policy for active domain accounts" : "Active accounts in the configured domain",
   async run({idp}) {
     if (!idp) return {result:"Not run",detail:"Add a read-only directory connection to run this check"};
     try {
       const {total,result} = await idp();
       if (!total && (key !== "drift" || result.drift[0])) return {result:"Not run",detail:"No active accounts in domain"};
       if (result[key] instanceof Error) throw result[key];
-      const [pass,detail] = result[key];
-      return {result:pass?"Passed":"Failed",detail};
+      const [pass,detail,size,failures] = result[key];
+      if (typeof pass!=="boolean" || typeof detail!=="string" ||
+          !/^(?:\d+ administrators, limit \d+|\d+ unmatched accounts|\d+ of \d+ (?:with an enrolled second factor|inactive for at least 90 days))$/.test(detail))
+        throw Error("Response");
+      return {result:pass?"Passed":"Failed",detail,...(size ? {total:size,failures} : {})};
     } catch (error) {
       if (error.message === "Limit") return {result:"Not run",detail:"Directory larger than this check reads"};
       return {result:"Error",detail:error.message === "Permission"?"Permission missing for this check":"Check could not complete"};

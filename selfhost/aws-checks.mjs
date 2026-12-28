@@ -10,32 +10,48 @@ import * as sts from "@aws-sdk/client-sts";
 export function awsReader(region) {
   const clients = new Map();
   return async (operation, input = {}) => {
+    if (!/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(region) || !/^(Get|Describe|List)/.test(operation)) throw Error("Configuration");
     const sdk = [iam, ec2, trail, duty, rds, s3, sts].find(m => m[operation + "Command"]);
     const Client = [iam.IAMClient, ec2.EC2Client, trail.CloudTrailClient, duty.GuardDutyClient,
       rds.RDSClient, s3.S3ControlClient, sts.STSClient].find(c => sdk[c.name] === c);
-    if (!clients.has(Client)) clients.set(Client, new Client({ region, maxAttempts: 2 }));
+    if (!clients.has(Client)) clients.set(Client, new Client({ region, maxAttempts: 2, ignoreConfiguredEndpointUrls:true }));
     return clients.get(Client).send(new sdk[operation + "Command"](input), { abortSignal: AbortSignal.timeout(6000) });
   };
 }
 
 async function* pages(read, op, field, token, input = {}) {
+  const seen = new Set();
   let next;
   do {
     const response = await read(op, next ? { ...input, [token]: next } : input);
-    yield* response[field];
     next = response[token];
-    if (response.IsTruncated && !next) throw Error("Incomplete page");
+    if (!Array.isArray(response[field]) || (response.IsTruncated && !next) ||
+        (next != null && (typeof next !== "string" || !next || seen.has(next) || seen.size >= 29))) throw Error("Incomplete page");
+    if (next) seen.add(next);
+    yield* response[field];
   } while (next);
 }
+
+const populations = {
+  "credential-report":"Root key slots and non-root report rows",
+  "console-mfa":"Users with console profiles",
+  "access-key-age":"Active user access keys",
+  "s3-account-block":"Account public access settings",
+  "admin-ports":"Regional security groups",
+  "rds-encrypted":"Regional database instances",
+};
 
 function check(id, label, requirement, evaluate) {
   return {
     id: "aws-" + id, collector: "aws", label, requirement,
+    scope:populations[id] ?? "Current account or regional policy",
     async run({ aws, now }) {
       if (!aws) return { result: "Not run", detail: "Runs on AWS deployments" };
       try {
-        const count = await evaluate(aws, now);
-        return { result: count ? "Failed" : "Passed", detail: count + " exceptions" };
+        let total = populations[id] ? 0 : 1;
+        const count = await evaluate(aws, now, () => total++);
+        if (!Number.isSafeInteger(count) || count<0) throw Error("Invalid response");
+        return { total, failures:count, result: count ? "Failed" : "Passed", detail: count + " exceptions" };
       } catch (e) {
         if (/^(AccessDenied(Exception)?|UnauthorizedOperation|ForbiddenException)$/.test(e.name))
           return { result: "Error", detail: "Permission missing for this check" };
@@ -50,7 +66,7 @@ const exposed = p => (p.IpProtocol === "-1" || (["tcp","6","udp","17"].includes(
   && (p.IpRanges?.some(r => r.CidrIp === "0.0.0.0/0") || p.Ipv6Ranges?.some(r => r.CidrIpv6 === "::/0"));
 
 export const awsChecks = [
-  check("credential-report", "Recent credential report has no active root keys or console users without MFA", "Privileged access", async (read, now) => {
+  check("credential-report", "Recent credential report has no active root keys or console users without MFA", "Privileged access", async (read, now, item) => {
     // Read only. The operator schedules report generation.
     const { Content, GeneratedTime } = await read("GetCredentialReport");
     const age = now - Number(GeneratedTime);
@@ -59,6 +75,7 @@ export const awsChecks = [
     const fields = header.split(",");
     let roots = 0, violations = 0;
     for (const line of lines) {
+      item();
       const row = line.split(",");
       if (row.length !== fields.length) throw Error("Invalid row");
       const value = name => row[fields.indexOf(name)];
@@ -67,7 +84,7 @@ export const awsChecks = [
         return value(name) === "true";
       };
       if (value("user") === "<root_account>") {
-        roots++;
+        roots++; item();
         violations += Number(flag("access_key_1_active")) + Number(flag("access_key_2_active"));
       } else if (flag("password_enabled") && !flag("mfa_active")) violations++;
     }
@@ -90,7 +107,7 @@ export const awsChecks = [
     try { return Number(!((await read("GetAccountPasswordPolicy")).PasswordPolicy.MinimumPasswordLength >= 14)); }
     catch (e) { if (e.name === "NoSuchEntityException") return 1; throw e; }
   }),
-  check("console-mfa", "IAM console users have an MFA device", "Privileged access", async read => {
+  check("console-mfa", "IAM console users have an MFA device", "Privileged access", async (read,now,item) => {
     let missing = 0;
     for await (const user of pages(read, "ListUsers", "Users", "Marker")) {
       const input = { UserName: user.UserName };
@@ -100,23 +117,29 @@ export const awsChecks = [
         if (error.name === "NoSuchEntityException") continue;
         throw error;
       }
+      item();
       let enrolled = false;
       for await (const device of pages(read, "ListMFADevices", "MFADevices", "Marker", input)) {
-        if (device.SerialNumber) { enrolled = true; break; }
+        if (device.SerialNumber) enrolled = true;
       }
       if (!enrolled) missing++;
     }
     return missing;
   }),
-  check("access-key-age", "Active user access keys are at most 90 days old", "Key management", async (read, now) => {
+  check("access-key-age", "Active user access keys are at most 90 days old", "Key management", async (read, now, item) => {
     let count = 0;
     for await (const user of pages(read, "ListUsers", "Users", "Marker"))
       for await (const k of pages(read, "ListAccessKeys", "AccessKeyMetadata", "Marker", { UserName: user.UserName }))
-        if (k.Status === "Active" && !(k.CreateDate >= now - 90 * 86400000)) count++;
+        if (k.Status === "Active") {
+          item();
+          if (!(k.CreateDate >= now - 90 * 86400000)) count++;
+        } else if (k.Status !== "Inactive" && k.Status !== "Expired") throw Error("Incomplete key");
     return count;
   }),
-  check("s3-account-block", "Account storage blocks public access", "Data protection", async read => {
+  check("s3-account-block", "Account storage blocks public access", "Data protection", async (read,now,item) => {
+    for (let i=0;i<4;i++) item();
     const AccountId = (await read("GetCallerIdentity")).Account;
+    if (!/^\d{12}$/.test(AccountId)) throw Error("Invalid account");
     try {
       const b = (await read("GetPublicAccessBlock", { AccountId })).PublicAccessBlockConfiguration;
       return ["BlockPublicAcls","IgnorePublicAcls","BlockPublicPolicy","RestrictPublicBuckets"].filter(k => !b[k]).length;
@@ -125,20 +148,25 @@ export const awsChecks = [
   check("ebs-default-encryption", "New block volumes use encryption by default", "Data protection",
     async read => Number(!(await read("GetEbsEncryptionByDefault")).EbsEncryptionByDefault)),
   check("guardduty", "Threat detection is enabled in this region", "Logging and monitoring", async read => {
+    let enabled = false;
     for await (const DetectorId of pages(read,"ListDetectors","DetectorIds","NextToken"))
-      if ((await read("GetDetector", { DetectorId })).Status === "ENABLED") return 0;
-    return 1;
+      if ((await read("GetDetector", { DetectorId })).Status === "ENABLED") enabled = true;
+    return Number(!enabled);
   }),
-  check("admin-ports", "Security groups restrict remote administration ports", "Secure configuration", async read => {
+  check("admin-ports", "Security groups restrict remote administration ports", "Secure configuration", async (read,now,item) => {
     let count = 0;
-    for await (const group of pages(read,"DescribeSecurityGroups","SecurityGroups","NextToken"))
+    for await (const group of pages(read,"DescribeSecurityGroups","SecurityGroups","NextToken")) {
+      item();
       if (group.IpPermissions.some(exposed)) count++;
+    }
     return count;
   }),
-  check("rds-encrypted", "Database instances use encrypted storage", "Data protection", async read => {
+  check("rds-encrypted", "Database instances use encrypted storage", "Data protection", async (read,now,item) => {
     let count = 0;
-    for await (const db of pages(read,"DescribeDBInstances","DBInstances","Marker"))
+    for await (const db of pages(read,"DescribeDBInstances","DBInstances","Marker")) {
+      item();
       if (!db.StorageEncrypted) count++;
+    }
     return count;
   }),
 ];

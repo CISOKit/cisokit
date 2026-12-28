@@ -11,7 +11,7 @@ export function githubReader(env, request = fetch) {
       headers:{Authorization:"Bearer "+env.GITHUB_TOKEN, Accept:"application/vnd.github+json"},
     });
     if ([401,403].includes(response.status)) throw Error("Permission");
-    if (!response.ok) throw Error("Unavailable");
+    if (!response.ok || response.redirected || ![200,204].includes(response.status)) throw Error("Unavailable");
     return response;
   }
   return async id => {
@@ -24,7 +24,7 @@ export function githubReader(env, request = fetch) {
         const state = info.security_and_analysis?.secret_scanning?.status;
         return state === undefined ? undefined : state === "enabled";
       }
-      if (!info.default_branch || [".",".."].includes(info.default_branch)) throw Error("Branch");
+      if (typeof info.default_branch!=="string" || !info.default_branch || [".",".."].includes(info.default_branch)) throw Error("Branch");
       const policy = await (await read(path+"/branches/"+encodeURIComponent(info.default_branch)+"/protection")).json();
       return policy.required_pull_request_reviews?.required_approving_review_count >= 1;
     }));
@@ -37,14 +37,14 @@ export const githubChecks = [
   ["scanning","Secret scanning is enabled","Secure configuration"],
   ["alerts","Dependency alerts are enabled","Secure configuration"],
 ].map(([key,label,requirement])=>({
-  id:"github-"+key, collector:"github", label, requirement,
+  id:"github-"+key, collector:"github", label, requirement, scope:key==="mfa"?"Configured organization":"Explicitly listed repositories",
   async run({github}) {
     if (!github) return {result:"Not run",detail:"Add a GitHub connection to run this check"};
     try {
       const values = await github(key);
       if (!values.length || values.some(v=>typeof v !== "boolean")) throw Error("Permission");
       const failures = values.filter(v=>!v).length;
-      return {result:failures?"Failed":"Passed",detail:failures+" of "+values.length+" need review"};
+      return {result:failures?"Failed":"Passed",total:values.length,failures,detail:failures+" of "+values.length+" need review"};
     } catch (error) {
       return {result:"Error",detail:error.message==="Permission"?"Permission missing for this check":"Check could not complete"};
     }

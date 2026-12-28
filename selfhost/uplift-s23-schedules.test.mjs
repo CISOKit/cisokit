@@ -94,6 +94,17 @@ async function fixture(onTestFinished) {
   return {request,db,env,actorOf};
 }
 
+it("restricts dry runs to known sources and admins without recording evidence",async({onTestFinished})=>{
+  const {request,db}=await fixture(onTestFinished);
+  const path="access/schedules/test";
+  await request(path,{collector:"entra"},403,"editor");
+  await request(path,{collector:"unknown"},400);
+  expect(await request(path,{collector:"google"})).toMatchObject({configured:false,permission:"Unknown"});
+  expect(await request("access/schedules")).toMatchObject({runs:[],receipts:[]});
+  for (const kind of ["collection-runs","collection-receipts","snapshot","scheduled-collection","control-tests"])
+    expect(await db.list(kind)).toEqual([]);
+});
+
 it("limits schedules and campaign sources to admins and rejects stale updates",async({onTestFinished})=>{
   const {request,env}=await fixture(onTestFinished);
   const path="access/schedules";

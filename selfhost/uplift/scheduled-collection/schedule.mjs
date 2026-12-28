@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { scheduledAttempt } from "../../collectors-receipts.mjs";
+import { testConnection, providers } from "../../collectors-connections.mjs";
 import { singleton } from "../../model.mjs";
 import { summarizeChecks } from "../../coverage.mjs";
 import { configured, directoryPreview, startCampaign } from "./directory.mjs";
@@ -42,7 +44,8 @@ export async function runDue(db,job,work,now=Date.now()) {
       const current=await read(store,job);
       if (current.next>now) return;
       revision=current.revision;
-      const outcome=await work(store,now);
+      const outcome=job==="collection" ?
+        await scheduledAttempt.run((current.retry ?? 0)+1,()=>work(store,now)) : await work(store,now);
       return finish(store,job,current,outcome,now);
     });
   } catch (error) {
@@ -63,13 +66,20 @@ export function mountSchedules(app,{db,adminOnly,actorOf,env}) {
     if (row?.roster?.directoryId) return res.sendStatus(409);
     next();
   });
+  app.post("/api/access/schedules/test",adminOnly,async(req,res)=>{
+    const name=req.body?.collector;
+    if (!providers.includes(name)) return res.sendStatus(400);
+    res.json(await testConnection(name,env,db));
+  });
   app.get("/api/access/schedules",adminOnly,async(req,res)=>{
     const schedules=[];
     for (const job of Object.keys(jobs)) {
       const {minutes,revision,next,history,retry,queuedAt}=await read(db,job);
       schedules.push({job,minutes,revision,next,history,retry,queuedAt});
     }
-    res.json({schedules,directory:configured(env),now:Date.now()});
+    const [latest]=db.listRecent ? await db.listRecent("collection-receipts",1) : await db.list("collection-receipts");
+    const runs=(await db.list("collection-runs")).find(r=>r.id===singleton)?.history ?? [];
+    res.json({schedules,directory:configured(env),now:Date.now(),providers,runs,receipts:latest?.receipts ?? []});
   });
   app.post("/api/access/schedules",adminOnly,async(req,res)=>{
     const {job,minutes,revision}=req.body ?? {};

@@ -4,7 +4,8 @@
  * Audit outcomes without storing prompts or answers.
  */
 import { rateLimit } from "express-rate-limit";
-import { advisory, aiStatus, askAI } from "./ai-advisor.mjs";
+import { advisory, aiStatus, askAI, projectFacts } from "./ai-advisor.mjs";
+import { validateAdvice } from "./ai-grounding.mjs";
 import { coverage, fileDeadlines } from "./coverage.mjs";
 import { requirements } from "./model.mjs";
 import { reminders } from "./program.mjs";
@@ -27,6 +28,8 @@ const terms = value => new Set((String(value).toLowerCase().match(/[\p{L}\p{N}]{
   .map(word => word.replace(/([^s])s$/, "$1")));
 const overlap = (a, b) => [...a].filter(word => b.has(word)).length;
 const cite = (kind, row) => "[" + kind + ": " + (typeof row.title === "string" && row.title.trim() ? row.title : "Untitled") + "]";
+// Server-generated record ids let the validator bind a citation to one supplied record.
+const withId = row => typeof row.id === "string" && recordId.test(row.id) ? {id:row.id} : {};
 const ids = value => typeof value === "string" ? value.split(",").map(id => id.trim()).filter(Boolean) : [];
 
 // Latest recorded outcome, ignoring scheduled assignments that have no result yet.
@@ -42,21 +45,21 @@ function latestOutcome(control, tests) {
 
 function controlFact(control, tests) {
   const outcome = latestOutcome(control, tests);
-  return {cite:cite("Control", control), ...metadata(control),
+  return {cite:cite("Control", control), ...withId(control), ...metadata(control),
     ...(typeof outcome === "string" && {"Latest test outcome":outcome}),
     ...(domainOf(control) && {Domain:control.Domain || control.domain})};
 }
 
 function evidenceFact(row, accepted) {
   const locked = accepted.has(row.id) || /^(approved|accepted)$/i.test(row["Review state"] || "");
-  return {cite:cite("Evidence", row), ...metadata(row), ...(typeof row.form === "string" && {form:row.form}),
+  return {cite:cite("Evidence", row), ...withId(row), ...metadata(row), ...(typeof row.form === "string" && {form:row.form}),
     ...(accepted.has(row.id) && {"Review state":"Accepted"}), locked};
 }
 
 function policyFact(row) {
   const excerpt = typeof row["Policy text"] === "string" ? row["Policy text"]
     : typeof row.Description === "string" ? row.Description : "";
-  return {cite:cite("Policy", row), title:row.title, "Review state":row["Review state"],
+  return {cite:cite("Policy", row), ...withId(row), title:row.title, "Review state":row["Review state"],
     ...(typeof row["Review date"] === "string" && {"Review date":row["Review date"]}),
     ...(excerpt && {excerpt:excerpt.slice(0, 400)})};
 }
@@ -105,7 +108,7 @@ function layers(data, focus, topic, wide = false) {
   const byId = new Map(controls.map(row => [row.id, row]));
   const compensating = [
     ...related.slice(0, 5).map(row => ({...controlFact(row, tests), relation:"Related control"})),
-    ...relevantRisks.slice(0, 5).map(row => ({cite:cite("Risk/Exception", row), title:row.title,
+    ...relevantRisks.slice(0, 5).map(row => ({cite:cite("Risk/Exception", row), ...withId(row), title:row.title,
       ...(typeof row.Response === "string" && {Response:row.Response}),
       ...(typeof row.Treatment === "string" && {Treatment:row.Treatment}),
       mitigatingControls:ids(row["Mitigating controls"]).map(id => byId.get(id)?.title).filter(title => typeof title === "string")})),
@@ -113,7 +116,7 @@ function layers(data, focus, topic, wide = false) {
       const control = byId.get(row.Control);
       const label = typeof row.title === "string" && row.title.trim() ? row.title
         : "Approved exception" + (control?.title ? " for " + control.title : "");
-      return {cite:"[Risk/Exception: " + label + "]", title:label, State:row.State,
+      return {cite:"[Risk/Exception: " + label + "]", ...withId(row), title:label, State:row.State,
         ...(typeof row.Reason === "string" && {Reason:row.Reason}),
         ...(typeof row.Expires === "string" && {Expires:row.Expires}),
         ...(control?.title && {Control:control.title})};
@@ -163,7 +166,7 @@ async function program(db, question = "") {
     .filter(row => row.inherentScore !== null).sort((a,b) => b.inherentScore - a.inherentScore).slice(0, 5);
   // Primary controls are those needing attention first, then the rest of the register.
   const attention = [...new Set([...failing, ...untested, ...controls.filter(usable)])];
-  return {coverage:totals, controls:controls.length, risks:risks.length, topRisks,
+  return {cite:"[Workspace: Program summary]", coverage:totals, controls:controls.length, risks:risks.length, topRisks,
     overdueReminders:overdue.length, earliestOverdue:titles(overdue),
     failing:failing.length, failingExamples:titles(failing), untested:untested.length, untestedExamples:titles(untested),
     staleEvidence:freshness.Stale,
@@ -218,12 +221,23 @@ export function mountAI(app, {db, env, actorOf}) {
         await req.auditAI(outcome);
         res.status(code).json({advisory, ...body});
       };
-      if (!status.enabled) return finish(503, "disabled", {message:"BYO AI is disabled."});
+      // No enterprise model configured: answer cleanly and never read records or call a provider.
+      if (!status.enabled) return finish(503, "disabled", {configured:false,
+        message:"BYO AI is disabled.", detail:"BYO AI is not configured. An admin can add an enterprise model in Hosting settings."});
       if (!valid) return finish(400, "failed", {message:"Invalid AI request."});
       const facts = evidence ? await review(db,id) : {question, facts:await program(db, question)};
       if (!facts) return finish(404, "failed", {message:"Control not found."});
-      const answer = await askAI(env, instruction, facts);
-      return answer ? finish(200, "ok", {answer}) : finish(502, "failed", {message:"AI response unavailable."});
+      const role = req.user.role === "admin" ? "admin" : "editor";
+      const format = " Format the reply with these headings on their own lines: Facts, Gaps, Inference, Next steps." +
+        " Under Facts write one cited statement per line about what evidence and records exist." +
+        " Under Gaps list what is missing. Under Inference and Next steps start every line with [Inference]." +
+        " Next steps must be concrete actions a workspace " + role + " can take." +
+        " A next step may omit [Inference] only when it quotes a cited record word for word in double quotes.";
+      const text = await askAI(env, instruction + format, facts);
+      if (!text) return finish(502, "failed", {message:"AI response unavailable."});
+      // Validate against the exact redacted projection the provider received, before anything is returned.
+      const supplied = JSON.parse(projectFacts(facts, env.AI_API_KEY?.trim()));
+      return finish(200, "ok", validateAdvice(text, supplied, {role, mode:evidence ? "review" : "advisor"}));
     });
   }
   route("/api/ai/review-evidence", "ai.review_evidence",

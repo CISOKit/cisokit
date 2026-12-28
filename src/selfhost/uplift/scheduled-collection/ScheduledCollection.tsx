@@ -5,7 +5,11 @@ const labels = {collection:"Automated checks", sessions:"Workspace session recon
 type Connector = {name:string; passed:number; failed:number; errored:number; skipped:number; unavailable:number};
 type Run = {at:number; attempt:number; state:string; detail:string; connectors?:Connector[]};
 type Schedule = {job:keyof typeof labels; minutes:number; revision:string|null; next:number; queuedAt?:number; retry?:number; history:Run[]};
-type Report = {directory:boolean; schedules:Schedule[]; now:number};
+type Receipt = {manifest:{name:string;sha256:string}[];control:string; collector:string; collectedAt:string; sha256:string; summary:string;
+  assertion:{rule:string;version:number;result:string}; scope:{population:string;include:string;exclude:string}};
+type Connection = {configured:boolean;reachable:boolean|null;permission:string;detail:string};
+type Collection = {at:number;attempt:number;source:string;checks:{collector:string;rule:string;result:string;diagnostic:string}[]};
+type Report = {providers:string[];receipts:Receipt[];runs:Collection[];directory:boolean; schedules:Schedule[]; now:number};
 type Preview = {rows:{account:string; name:string; role:string}[]; errors:string[]; revision?:string};
 const date = (time:number)=>new Date(time).toLocaleString();
 
@@ -21,6 +25,7 @@ function Result({run}:{run:Run}) {
 
 export function ScheduledCollection({refresh}:{refresh:()=>Promise<void>}) {
   const [report,setReport]=useState<Report>();
+  const [connection,setConnection]=useState<{name:string;status:Connection}>();
   const [draft,setDraft]=useState<{input:{Reviewer:string; campaign:string}; preview:Preview}>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -50,6 +55,36 @@ export function ScheduledCollection({refresh}:{refresh:()=>Promise<void>}) {
     {notice && <p role="status">{notice}</p>}
     {report && <>
       <p className="text-sm">As of {date(report.now)}. The worker checks for queued work every minute. Run errors trigger up to two retries after one and two minutes.</p>
+      <details className="border-t pt-2">
+        <summary className="cursor-pointer">Test a read-only connection</summary>
+        <p className="text-sm my-2">Read provider data without saving evidence or changing the schedule.</p>
+        <div className="flex flex-wrap gap-2">{report.providers.map(name=>
+          <button key={name} disabled={busy} onClick={()=>perform(async()=>{
+            setConnection(undefined);
+            setConnection({name,status:await api<Connection>("access/schedules/test",{collector:name})});
+          })}>Test {({idp:"Okta",aws:"AWS",github:"GitHub",entra:"Microsoft Entra ID",google:"Google Workspace"} as Record<string,string>)[name]}</button>)}</div>
+        {connection && <p role="status" className="text-sm my-2">{connection.name} · {connection.status.configured?"Configured":"Unconfigured"} · {connection.status.reachable===null?"Reachability unknown":connection.status.reachable?"Reachable":"Could not connect"} · Permissions {connection.status.permission.toLowerCase()} · {connection.status.detail}</p>}
+      </details>
+      <details className="border-t pt-2">
+        <summary className="cursor-pointer">Latest daily receipts ({report.receipts.length})</summary>
+        <p className="text-sm">Each control keeps the latest result for the UTC day. Unbound checks use the check ID as the control key.</p>
+        {report.receipts.map(r=><details className="text-sm my-2 break-words" key={r.control}>
+          <summary className="cursor-pointer">{r.assertion.result} · {r.assertion.rule} · Control {r.control}</summary>
+          <p>{r.summary}</p><p>{r.scope.population} · {r.scope.include} · {r.scope.exclude}</p>
+          <p>{r.collectedAt} · Rule version {r.assertion.version}</p>
+          <code className="break-all">SHA-256 {r.sha256}</code>
+          <details><summary className="cursor-pointer">Artifact hashes</summary>
+            {r.manifest.map(a=><p key={a.name} className="break-all">{a.name} · <code>{a.sha256}</code></p>)}
+          </details>
+        </details>)}
+      </details>
+      <details className="border-t pt-2">
+        <summary className="cursor-pointer">Recent provider runs ({report.runs.length})</summary>
+        {report.runs.map(run=><details key={run.at} className="text-sm my-2">
+          <summary className="cursor-pointer">{run.source} · {date(run.at)} · Attempt {run.attempt} · {run.checks.filter(c=>c.result==="Error").length} errors</summary>
+          {run.checks.map(c=><p key={c.rule}>{c.collector} · {c.rule} · {c.result} {c.diagnostic}</p>)}
+        </details>)}
+      </details>
       {report.schedules.map(s=><details key={s.job} className="border-t pt-2">
         <summary className="cursor-pointer">{labels[s.job]} &middot; {s.history[0]?.state ?? "No runs recorded"} &middot; {s.next ?
           (s.next+120000<report.now ? "Overdue since " : s.retry ? "Retry due " : "Due ")+date(s.next) :

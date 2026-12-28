@@ -77,3 +77,11 @@ Each row describes a check available in this release. A source that is off canno
 | idp-admin-count | idp | Administrator count is within the configured limit | See linked control |
 | idp-stale-accounts | idp | Active accounts have recent sign-in activity | See linked control |
 | idp-directory-drift | idp | Active directory accounts match provisioned users | See linked control |
+| entra-conditional-access | entra | At least one conditional access policy is enabled | See linked control |
+| entra-mfa-registration | entra | Users have registered for multifactor authentication | See linked control |
+| entra-privileged-roles | entra | Global administrator count is within the configured limit | See linked control |
+| entra-security-defaults | entra | Security defaults are enabled | See linked control |
+| entra-guest-access | entra | Guests have the restricted guest role | See linked control |
+| google-2sv | google | Active users have enrolled in 2-Step Verification | See linked control |
+| google-admin-roles | google | Administrator count is within the configured limit | See linked control |
+| google-devices | google | Managed mobile devices synced in the last 30 days | See linked control |
