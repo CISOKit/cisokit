@@ -133,6 +133,11 @@ export async function initialize() {
 }
 export function repository(ring, txFor = tx) {
   const { key, keys, version: v } = ring;
+  function parameters(kind, data, id, lookup) {
+    lookup ??= contact(kind, data);
+    const ciphertext = seal(key, [tenant, kind, id, v], JSON.stringify(data));
+    return [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)];
+  }
   const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
   return {
     policies: policyStore(txFor,tenant,ring),
@@ -325,15 +330,28 @@ export function repository(ring, txFor = tx) {
     async pruneInstanceLogs(cap) {
       await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-logs' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-logs' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));
     },
+    // Starter rows are insert-only. Preserve edits even if a concurrent writer created the id.
+    async insertStarters(kind, rows) {
+      if (!["controls", "control-crosswalk", "framework-requirements"].includes(kind)) throw new Error("Invalid starter kind");
+      return txFor(async c => {
+        let inserted = 0;
+        for (let start = 0; start < rows.length; start += 150) {
+          const values = [];
+          const tuples = rows.slice(start, start + 150).map(({ data, id }) =>
+            "(" + parameters(kind, data, id).map(value => "$" + values.push(value)).join(",") + ")");
+          const { rowCount } = await c.query("INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES " +
+            tuples.join(",") + " ON CONFLICT (tenant,kind,id) DO NOTHING", values);
+          inserted += rowCount;
+          for (let i = 0; i < rowCount; i++) log("write");
+        }
+        return inserted;
+      });
+    },
     async put(kind, data, id = randomUUID(), lookup = null) {
-      lookup ??= contact(kind, data);
-      const ciphertext = seal(key, [tenant, kind, id, v], JSON.stringify(data));
-      await txFor((c) =>
-        c.query(
-          "INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant,kind,id) DO UPDATE SET ciphertext=excluded.ciphertext,lookup=excluded.lookup,updated=now(),version=excluded.version,search_terms=excluded.search_terms",
-          [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)],
-        ),
-      );
+      await txFor(c => c.query(
+        "INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant,kind,id) DO UPDATE SET ciphertext=excluded.ciphertext,lookup=excluded.lookup,updated=now(),version=excluded.version,search_terms=excluded.search_terms",
+        parameters(kind, data, id, lookup),
+      ));
       if (kind === "events") {
         const pending = auditContext.getStore();
         if (pending) pending.push(data);

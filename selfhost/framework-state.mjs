@@ -57,7 +57,8 @@ export function projectFrameworks(ids, controls, result, custom = []) {
       id: c.id,
       key: c.key ?? null,
       title: c.title,
-      domain: shared?.domain ?? null,
+      domain: [c.Domain, c.domain, c.Category, c.category, shared?.domain]
+        .find(value => typeof value === "string" && value.trim()) ?? null,
       status: c.Status ?? "",
       testResult: state?.testResult ?? c["Test result"] ?? "",
       tested: Boolean(state?.tested),

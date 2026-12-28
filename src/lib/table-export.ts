@@ -12,7 +12,7 @@ export function tableJson(headers: string[], rows: string[][]) {
 /** Read only the summary cells. Expanded panels and action controls are excluded. */
 export function exportTable(table: HTMLTableElement, name: string, format: "csv" | "json") {
   const headers = Array.from(table.querySelectorAll<HTMLElement>("thead [data-column]"), el => el.dataset.column!);
-  const rows = Array.from(table.tBodies, body =>
+  const rows = Array.from(table.querySelectorAll<HTMLTableSectionElement>(":scope > tbody[data-record]"), body =>
     Array.from(body.rows[0].cells).filter(cell => !cell.hasAttribute("data-skip")).map(cell => cell.innerText.trim()));
   if (format === "csv") return downloadCsv(tableCsv(headers, rows), name);
   const link = document.createElement("a");

@@ -136,11 +136,13 @@ export function usePackParam(): [string, (id: string) => void] {
   const change = (id: string) => {
     const url = new URL(window.location.href);
     url.searchParams.delete("pack");
+    url.searchParams.delete("coverage");
     const hash = new URLSearchParams(url.hash.slice(1));
+    hash.delete("detail");
     if (id) hash.set("pack", id);
     else hash.delete("pack");
     url.hash = hash.toString();
-    history.replaceState(history.state, "", url);
+    history.pushState(history.state, "", url);
     setValue(id);
   };
   return [value, change];

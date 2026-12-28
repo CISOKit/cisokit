@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 // Multi-framework loading. Requirements from every loaded framework link to shared canonical
 // controls, so overlapping requirements reuse one control and its evidence. Loading is
 // idempotent: record ids are derived from stable keys, so a repeat load adds nothing.
@@ -29,20 +30,24 @@ export async function loadedIds(store) {
   return frameworkPacks.map((p) => p.id).filter((id) => ids.has(id));
 }
 
-// Inserts any missing shared controls, baseline crosswalk links and requirement rows for the
-// selected frameworks, then records the loaded set. Call inside a collection lock.
-export async function loadFrameworks(store, ids, actor) {
-  const packs = ids.map(frameworkById);
+async function insertRows(store, kind, batch) {
+  if (!batch.length) return 0;
+  if (store.insertStarters) return store.insertStarters(kind, batch);
+  // Lightweight in-memory repositories implement only put.
+  for (const { data, id } of batch) await store.put(kind, data, id);
+  return batch.length;
+}
+
+// Both setup and framework selection seed the same controls under the collection lock.
+export async function seedControls(store, catalog) {
   const controls = new Set((await store.list("controls")).map((r) => r.id));
   const links = new Set((await store.list("control-crosswalk")).map((r) => r.id));
-  const rows = new Set((await store.list("framework-requirements")).map((r) => r.id));
-  const keys = new Set(packs.flatMap((p) => p.controlKeys));
-  let addedControls = 0, addedRequirements = 0, addedLinks = 0;
-  for (const key of keys) {
-    const c = controlByKey.get(key);
+  const newControls = [], newLinks = [];
+  for (const c of catalog) {
+    const key = c.key;
     const id = stableId(key);
     if (!controls.has(id)) {
-      await store.put("controls", {
+      newControls.push({ id, data: {
         title: c.title,
         Owner: "",
         "Test procedure": c.procedure,
@@ -51,24 +56,34 @@ export async function loadFrameworks(store, ids, actor) {
         "Cadence days": String(c.cadenceDays),
         key,
         ...(c.check ? { check: c.check } : {}),
-      }, id);
+      } });
       controls.add(id);
-      addedControls++;
     }
     for (const requirement of c.requirements) {
       const linkId = stableId(key + ":" + requirement);
-      if (links.has(linkId) || !baselineRequirements.includes(requirement)) continue;
-      await store.put("control-crosswalk",
-        { title: c.title + " covers " + requirement, Control: id, Requirement: requirement, Rationale: "Starter mapping" }, linkId);
+      if (links.has(linkId) || (controlByKey.has(key) && !baselineRequirements.includes(requirement))) continue;
+      newLinks.push({ id: linkId, data: { title: c.title + " covers " + requirement, Control: id, Requirement: requirement, Rationale: "Starter mapping" } });
       links.add(linkId);
-      addedLinks++;
     }
   }
+  const addedControls = await insertRows(store, "controls", newControls);
+  const addedLinks = await insertRows(store, "control-crosswalk", newLinks);
+  return { addedControls, addedLinks };
+}
+
+// Inserts any missing shared controls, baseline crosswalk links and requirement rows for the
+// selected frameworks, then records the loaded set. Call inside a collection lock.
+export async function loadFrameworks(store, ids, actor) {
+  const packs = ids.map(frameworkById);
+  const keys = new Set(packs.flatMap(p => p.controlKeys));
+  const { addedControls, addedLinks } = await seedControls(store, [...keys].map(key => controlByKey.get(key)));
+  const rows = new Set((await store.list("framework-requirements")).map(r => r.id));
+  const newRequirements = [];
   for (const pack of packs) {
     for (const r of pack.requirements) {
       const id = requirementId(pack.id, r.code);
       if (rows.has(id)) continue;
-      await store.put("framework-requirements", {
+      newRequirements.push({ id, data: {
         title: r.code + " " + r.title,
         framework: pack.id,
         code: r.code,
@@ -77,11 +92,11 @@ export async function loadFrameworks(store, ids, actor) {
         domain: r.domain,
         keys: r.controls,
         controls: r.controls.map(stableId),
-      }, id);
+      } });
       rows.add(id);
-      addedRequirements++;
     }
   }
+  const addedRequirements = await insertRows(store, "framework-requirements", newRequirements);
   const [saved] = (await store.list("frameworks")).filter((r) => r.id === singleton);
   const previous = saved?.loaded ?? [];
   const loaded = frameworkPacks.map((p) => p.id).filter((id) => previous.includes(id) || ids.includes(id));
@@ -136,9 +151,9 @@ export function mountFrameworks(app, { db, actorOf }) {
     const id = await db.withCollectionLock(async (store) => {
       if ((await store.list("frameworks")).some((p) => p.custom && p.title === metadata.title && p.version === metadata.version)) return null;
       const record = await store.put("frameworks", { ...metadata, custom: true });
-      for (const r of requirements) await store.put("framework-requirements", {
+      await insertRows(store, "framework-requirements", requirements.map(r => ({ id: randomUUID(), data: {
         ...r, title: r.code + " " + r.requirementTitle, domain: "Custom", framework: record, controls: [], keys: [],
-      });
+      } })));
       await store.put("events", { title: "Import requirements", kind: "frameworks", record, action: "import", actor: actorOf(req.user) });
       return record;
     });

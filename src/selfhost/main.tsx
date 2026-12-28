@@ -66,6 +66,7 @@ import {
   adminKinds,
 } from "../../selfhost/model.mjs";
 import { CoverageTable } from "./pages/Crosswalk";
+import { controlOrder, controlReadiness } from "./components/control-order";
 import { ControlsFrameworkBar, FrameworkCrosswalk, FrameworkNameBadges, LoadedFrameworkReadiness } from "./components/FrameworkViews";
 import { ManageFrameworks } from "./components/FrameworkPicker";
 import { type FrameworkState, formalFrameworks, frameworksByControl, useFrameworkState } from "./components/framework-state";
@@ -550,6 +551,7 @@ export function App() {
   const { state: frameworkData, error: frameworkError } = useFrameworkState(frameworkEnabled);
   const activePacks = formalFrameworks(frameworkData).length ? frameworkData?.loadedFrameworks : undefined;
   const frameworkNames = frameworksByControl(frameworkData);
+  const controlIndex = new Map(route === "controls" ? frameworkData?.controls.map(c => [c.id, c]) : []);
   const controlFrameworks = (r: Row) => frameworkNames.get(r.id) ?? [];
   const fail = (message: string) => (e: unknown) =>
     setError(
@@ -1090,6 +1092,9 @@ export function App() {
       default: return r.Status || "Active";
     }
   };
+  const orderControl = (r: Row) => controlIndex.get(r.id) ?? {
+    id: r.id, key: r.key, title: r.title, domain: r.Domain || r.domain || r.Category || r.category, testResult: statusFor(r),
+  };
   const muted = (text: string) => <span className="text-muted-foreground">{text}</span>;
   const linkSources = {
     controls: references["link:controls"], evidence: references["link:evidence-vault"],
@@ -1248,6 +1253,7 @@ export function App() {
       {["evidence-mapping","actions","audits","assets","integrations"].includes(route) &&
         <h2 className="!m-0 text-base font-semibold">{({ "evidence-mapping":"Evidence links",actions:"Remediation tasks",audits:"Audit engagements",assets:"Asset inventory",integrations:"Integration inventory" } as Record<string,string>)[route]}</h2>}
       <RecordTable rows={route === "actions" ? actionSort(rows, today) : rows} label={noun[0].toUpperCase() + noun.slice(1)}
+        order={route === "controls" ? controlOrder(orderControl) : undefined}
         urlKey={route} exportName={exportNames[route]} savedViews
         selectable={bulk.length > 0} bulkActions={bulk}
         filters={route === "controls" && (rows.some(row => statusFor(row) === "Error") || new URLSearchParams(location.search).has("f.Outcome"))
@@ -1258,7 +1264,7 @@ export function App() {
           [{label:"Work",plural:"work states",values:r => [openActions([r],today).open ? "Open" : "Closed"]}] : []}
         status={statusFor} columns={moduleColumns[route]} owner={!ownerless.includes(route)}
         due={dueFor} dueLabel={route in dueLabels ? dueLabels[route] : "Due date"}
-        searchText={r => [subtitleFor(r), ...fields.map(f => r[f])].join(" ")}
+        searchText={r => [route === "controls" ? r.key : "", subtitleFor(r), ...fields.map(f => r[f])].join(" ")}
         toolbar={route === "audits" && !sample && rows.length > 0 ? <RowButton onClick={() =>
           download("audits.csv", "text/csv", csvDocument([
             ["Title", ...fields],
@@ -1272,6 +1278,7 @@ export function App() {
           action={writable && (route !== "access" || admin) ? createLabels[route] : undefined} onAction={() => setSheet({})}/>}
         renderTitle={r => <article id={r.id} className="record-title grid gap-1">
           <h3 className="!m-0 !text-sm !font-semibold">{r.title}</h3>
+          {route === "controls" && <span className="text-xs text-muted-foreground">{[r.key, controlReadiness(orderControl(r))].filter(Boolean).join(" | ")}</span>}
           {subtitleFor(r) && <span className="line-clamp-1 text-xs text-muted-foreground">{subtitleFor(r)}</span>}
           {(r.practice || (sample && r.source === "replay")) && <span className="flex flex-wrap gap-1">
             {sample && r.source==="replay" && <StatusChip label="Recorded sample"/>}

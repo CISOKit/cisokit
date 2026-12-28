@@ -33,7 +33,7 @@ import { githubControls } from "./github-checks.mjs";
 import { awsControls } from "./aws-checks.mjs";
 import { recordIndex, requestIndex } from "./search.mjs";
 import { mountInteractivity, mitigatingControls } from "./interactivity.mjs";
-import { mountFrameworks, stableId } from "./framework-packs.mjs";
+import { mountFrameworks, seedControls, stableId } from "./framework-packs.mjs";
 import { mountExecutiveOverview } from "./uplift/executive-overview/routes.mjs";
 import { mountInsurerAdmin, mountInsurerReader } from "./uplift/insurer-link/routes.mjs";
 import { mountAuditEngagement } from "./uplift/audits/routes.mjs";
@@ -1483,35 +1483,7 @@ export async function createApi(mailDeps = {}) {
     if (checkConfig(env).missing.length) return res.sendStatus(409);
     await check();
     if (starter) {
-      const controls = await db.list("controls");
-      const crosswalk = await db.list("control-crosswalk");
-      for (const c of initialControls) {
-        const id = stableId(c.key);
-        if (!controls.some((r) => r.id === id))
-          await db.put(
-            "controls",
-            {
-              title: c.title,
-              Owner: "",
-              "Test procedure": c.procedure,
-              "Test result": "Not run",
-              Status: "Open",
-              "Cadence days": String(c.cadenceDays),
-              key: c.key,
-              ...(c.check ? { check: c.check } : {}),
-            },
-            id,
-          );
-        for (const requirement of c.requirements) {
-          const linkId = stableId(c.key + ":" + requirement);
-          if (!crosswalk.some((r) => r.id === linkId))
-            await db.put(
-              "control-crosswalk",
-              { title: c.title + " covers " + requirement, Control: id, Requirement: requirement, Rationale: "Starter mapping" },
-              linkId,
-            );
-        }
-      }
+      await db.withCollectionLock(store => seedControls(store, initialControls));
       if (req.body.practice && !(await db.list("audits")).some(a=>a.practice)) {
         const Control = stableId(initialControls[0].key);
         const Evidence = stableId("practice-evidence");

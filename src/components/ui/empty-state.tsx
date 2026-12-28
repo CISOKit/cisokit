@@ -1,6 +1,7 @@
+import { groupRecords, OrderSelectors, type RecordOrder } from "./RecordOrder";
 import { Density } from "./Density";
 import { ActionDialog } from "./ActionDialog";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Inbox, Search, type LucideIcon } from "lucide-react";
 import { StatusChip, toneFor } from "@/selfhost/components/StatusChip";
 import { formatDay } from "@/lib/format";
@@ -59,7 +60,7 @@ const DOT: Record<string, string> = {
 export function RecordTable<T extends Row>({
   rows, label, status, renderTitle, actions, searchText, empty, statusFilter = true,
   columns = [], owner = true, due, dueLabel = "Due date", detail, toolbar, defaultExpanded, filters = [], statusFilterMin = 2,
-  urlKey, exportName, selectable = false, bulkActions = [], savedViews = false,
+  urlKey, exportName, order, selectable = false, bulkActions = [], savedViews = false,
 }: {
   rows: T[]; label: string; status: (row: T) => string; renderTitle: (row: T) => ReactNode;
   actions?: (row: T) => ReactNode; searchText?: (row: T) => string;
@@ -83,6 +84,7 @@ export function RecordTable<T extends Row>({
   /** Route name for saved views. Query parameters remain shareable across routes. */
   urlKey?: string;
   exportName?: string;
+  order?: RecordOrder<T>;
   selectable?: boolean;
   bulkActions?: BulkAction[];
   savedViews?: boolean;
@@ -175,8 +177,10 @@ export function RecordTable<T extends Row>({
   if (owner) sorts.set("Owner", ownerOf);
   if (dueLabel !== null) sorts.set("Due", row => text(dueOf(row)));
   for (const column of columns) if (column.sortValue) sorts.set(column.label, column.sortValue);
+  const [group, setGroup] = useState("");
+  for (const option of order?.sorts ?? []) sorts.set(option.key, option.value);
   const sort = [...sorts.keys()].find(key => key.toLowerCase() === state.sort.toLowerCase()) || "";
-  const shown = sortRows(filtered, sorts.get(sort), dir);
+  const { shown, headings } = groupRecords(sortRows(filtered, sorts.get(sort), dir), order?.groups.find(g => g.label === group));
   const visibleIds = selectable ? shown.map(idOf).filter(Boolean) : [];
   const checkedSet = new Set(checked);
   const selection = visibleIds.filter(id => checkedSet.has(id));
@@ -218,6 +222,8 @@ export function RecordTable<T extends Row>({
           <option value="">All {f.plural}</option>
           {filterOptions[i].map(o => <option key={o} value={o}>{f.label === "Due" ? o.charAt(0).toUpperCase() + o.slice(1) : o}</option>)}
         </select>)}
+      {order && <OrderSelectors options={order} group={group} setGroup={setGroup} sort={sort} dir={dir}
+        change={(sort, dir) => update({ sort, dir })} defaultLabel="Default order"/>}
       {savedViews && <>
         <select aria-label="Saved views" className="!w-auto" value={state.view}
           onChange={e => {
@@ -266,7 +272,9 @@ export function RecordTable<T extends Row>({
             const id = idOf(row) || String(index);
             const open = !!detail && expanded.includes(id);
             const toggle = () => setExpanded(list => list.includes(id) ? list.filter(item => item !== id) : [...list, id]);
-            return <tbody key={id} data-record={id} className="[&_td]:border-b [&_td]:border-border/70 [&_td]:px-4 [&_td]:py-3 [&_td]:align-top">
+            return <Fragment key={id}>
+              {headings.has(index) && <tbody data-group=""><tr><th colSpan={span} className="bg-muted px-4 py-2 text-left">{headings.get(index)}</th></tr></tbody>}
+              <tbody data-record={id} className="[&_td]:border-b [&_td]:border-border/70 [&_td]:px-4 [&_td]:py-3 [&_td]:align-top">
               <tr className={"transition-colors hover:bg-muted/40" + (open ? " bg-muted/30" : "")}>
                 {selectable && <td data-skip=""><input type="checkbox" disabled={!idOf(row)}
                   aria-label={"Select " + (text(row.title) || id)} checked={checkedSet.has(idOf(row))}
@@ -288,7 +296,8 @@ export function RecordTable<T extends Row>({
                 {actions && <td data-skip="" className="min-w-48 text-right"><div role="group" aria-label={"Actions for " + (text(row.title) || id)} className="flex flex-wrap justify-end gap-2">{actions(row)}</div></td>}
               </tr>
               {open && <tr><td colSpan={span} className="bg-surface/50 !px-6 !py-4"><div className="record-detail grid gap-2">{detail?.(row)}</div></td></tr>}
-            </tbody>;
+              </tbody>
+            </Fragment>;
           })}
         </table>
       </div>}
