@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import RiskHeatmap from "@/components/risk-register/RiskHeatmap";
 import { MitigatingControls } from "@/components/risk-register/MitigatingControls";
 import Surface from "@/components/primitives/Surface";
@@ -14,6 +14,7 @@ import { LinkedEvidence, RiskHierarchy } from "@/components/risk-register/RiskHi
 import { exportHref, isClosedStatus, lifecycleOf, residualOf, reviewStateOf, riskFacets, riskStatusLabel, TIERS } from "../uplift/risk-register/register";
 import { reloadRegister, riskPost } from "../uplift/risk-register/client";
 import type { RecordColumn } from "@/components/ui/empty-state";
+import "../uplift/risk-register/drill.css";
 
 /** A count that limits the register to the risks behind it. Zero stays plain text. */
 function CountButton({ids,label,onSelect,suffix=""}:{ids:string[];label:string;onSelect:(ids:string[],label:string)=>void;suffix?:string}) {
@@ -96,7 +97,7 @@ function KpiChip({label,value,tone,onSelect}:{label:string;value:number;tone:key
   const box = "relative grid gap-0.5 rounded-lg border px-3 py-2 "+CHIP_TONE[tone];
   // A chip with risks behind it limits the register below. The dt and dd stay for screen readers.
   if (!onSelect) return <div data-kpi={label} className={box}>{body}</div>;
-  return <div data-kpi={label} data-kpi-clickable="" className={box+" transition-colors hover:border-primary/50 focus-within:ring-2 focus-within:ring-ring"}>
+  return <div data-kpi={label} data-kpi-clickable="" className={box+" transition-[border-color,box-shadow,transform] hover:border-primary/50 hover:shadow-sm motion-safe:hover:-translate-y-px focus-within:ring-2 focus-within:ring-ring"}>
     {body}
     <button type="button" onClick={onSelect} title={"Show " + label.toLowerCase() + " in the table"} aria-label={"Show the "+value+" "+label.toLowerCase()+" in the table"}
       className="!absolute !inset-0 !m-0 !h-full !w-full !rounded-lg !border-0 !bg-transparent !p-0 cursor-pointer focus-visible:outline-none"/>
@@ -258,6 +259,28 @@ export function RiskRegister({rows,actions=[],controls,controlsBase,history:show
   const kpis = riskKpis(rows,mode);
   const reviewsDue = rows.filter(r=>reviewStateOf(r,today)==="Overdue").map(r=>r.id);
   const remediating = rows.filter(r=>!r.closedAt && actions.some(a=>a.risk===r.id && !isClosedStatus(a.Status))).map(r=>r.id);
+  // Other pages (board reports, overview tiles) link here with ?kpi=<name>. Apply it once, then drop it from the URL.
+  const deepLinked = useRef(false);
+  useEffect(()=>{
+    if (deepLinked.current || typeof location==="undefined" || !rows.length) return;
+    const url = new URL(location.href);
+    const key = url.searchParams.get("kpi");
+    if (!key) return;
+    deepLinked.current = true;
+    const inherent = kpiIds(rows,"inherent");
+    const lists: Record<string,[string[],string]> = {
+      "high-or-critical": [inherent.highOrCritical,"High or critical"],
+      "active-acceptances": [inherent.activeAcceptances,"Active risk acceptances"],
+      "pending-approvals": [inherent.pendingApprovals,"Pending approvals"],
+      "reviews-overdue": [reviewsDue,"Reviews overdue"],
+      "in-remediation": [remediating,"In remediation"],
+    };
+    url.searchParams.delete("kpi");
+    history.replaceState(history.state,"",url);
+    const hit = Object.hasOwn(lists,key) ? lists[key] : undefined;
+    if (hit) show(hit[0],hit[1]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[rows]);
   return <div className="grid grid-cols-1 gap-5">
     <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 m-0" aria-label="Risk summary">
       <KpiChip label="Total risks" value={kpis.total} tone="neutral" onSelect={()=>show([],"")}/>

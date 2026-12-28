@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
+import { Drawer } from "@/components/ui/drawer";
 import { FileLock2, FileText, Lock, ShieldCheck, UploadCloud } from "lucide-react";
 import { EmptyState, RecordTable, RowButton } from "@/components/ui/empty-state";
 import { LinkRule } from "../uplift/evidence-storage/Review";
@@ -65,6 +66,8 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
   const [review,setReview] = useState<Row>();
   const pending = useRef(new Map<number,AbortController>());
   const single = useRef<AbortController | null>(null);
+  const [inspected, inspect] = useState<string>();
+  const record = rows.find(row => row.id === inspected);
   const [progress,setProgress] = useState<number>();
   useEffect(() => {
     const uploads = pending.current;
@@ -160,6 +163,16 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       {archived ? <strong>Archived evidence</strong> : writable && <a href="/audits" title="Open an engagement to find its collection playbooks">Collection playbooks</a>}
     </div>}
     <InventorySummary rows={rows} archived={archived}/>
+    {record && <Drawer open title={record.title} onClose={() => inspect(undefined)}>
+      <div className="grid gap-3 text-sm">
+        {String(record.locked) === "true" && <p>{record.lockReason || "Locked for audit."}</p>}
+        {record.object && <p>Sealed files are encrypted. Compare the file fingerprint below with the downloaded version to check for changes.</p>}
+        <p>{record.reviewState || record.decision || "Unreviewed"}{record.reviewer && " by " + record.reviewer}</p>
+        {record.note && <p className="whitespace-pre-wrap">{record.note}</p>}
+        {downloadable && <EvidenceLineage row={record}/>}
+        <Evidence file={record} versions={versions} audits={audits}/>
+      </div>
+    </Drawer>}
     {writable && !archived && <div role="group" aria-label="Upload evidence"
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)} onDrop={drop}
@@ -263,15 +276,15 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       columns={[
         { label: "Linked control", render: row => controlsOf(row).length ? <div className="flex flex-wrap gap-1">{[...new Set(controlsOf(row))].map(id => <ControlChip key={id} control={byId.get(id)}/>)}</div> : <ControlChip/> },
         { label: "Form", className: "whitespace-nowrap", render: row => <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : String(row.inline) === "true" ? "Legacy file" : row.object ? <><FileLock2 size={14} aria-hidden="true"/><span tabIndex={0} role="note" aria-label="Sealed file. Encrypted with a SHA-256 fingerprint to check for changes." title="Encrypted with a SHA-256 fingerprint to check for changes.">Sealed file</span></> : "Description only"}
+          {row.form === "attestation" ? <><FileText size={14} aria-hidden="true"/>Attestation</> : String(row.inline) === "true" ? "Legacy file" : row.object ? <><FileLock2 size={14} aria-hidden="true"/><button className="compliance-action" type="button" aria-haspopup="dialog" onClick={() => inspect(row.id)} aria-label="Sealed file. Encrypted with a SHA-256 fingerprint to check for changes." title="Encrypted with a SHA-256 fingerprint to check for changes.">Sealed file</button></> : "Description only"}
         </span> },
       ]}
       empty={archived ? <EmptyState message="No archived evidence."/> : <EmptyState icon={UploadCloud} message={writable ? "Save a file or written attestation to support a control." : "This vault holds files and written attestations. Ask a control owner to add evidence."}
         action={writable ? "New evidence" : undefined} onAction={() => start()}/>}
       renderTitle={file => <article id={file.id} className="record-title grid gap-0.5">
-        <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <span className="inline-flex items-center gap-1"><Lock size={14} aria-hidden="true"/><StatusChip label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></span>}</h3>
-        {file.decision && <span className="text-xs font-medium">{file.decision} by {file.reviewer} on {formatDay(file.reviewedAt)}</span>}
-        {!file.decision && file.reviewState === "Review outdated" && <span className="text-xs font-medium">Review outdated. An earlier version was reviewed.</span>}
+        <h3 className="!m-0 !text-sm !font-semibold">{file.title} {String(file.locked) === "true" && <button type="button" className="compliance-action inline-flex items-center gap-1" aria-haspopup="dialog" onClick={() => inspect(file.id)}><Lock size={14} aria-hidden="true"/><StatusChip inline label="Locked" tone="info"/><span className="sr-only">{file.lockReason}</span></button>}</h3>
+        {file.decision && <button type="button" className="compliance-action text-left text-xs font-medium" aria-haspopup="dialog" onClick={() => inspect(file.id)}>{file.decision} by {file.reviewer} on {formatDay(file.reviewedAt)}</button>}
+        {!file.decision && file.reviewState === "Review outdated" && <button type="button" className="compliance-action text-left text-xs font-medium" aria-haspopup="dialog" onClick={() => inspect(file.id)}>Review outdated. An earlier version was reviewed.</button>}
         {file.Description && <span className="line-clamp-1 text-xs text-muted-foreground">{file.Description}</span>}
       </article>}
       detail={file => <>
@@ -296,16 +309,15 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
     {review && writable && <ReviewSheet row={review} close={()=>setReview(undefined)} refresh={refresh}/>}
     {batch && writable && <RecordSheet title={lockedDelete ? "Locked for audit" : actions[batch.action]} submitLabel={lockedDelete ? "Skip locked items" : actions[batch.action]}
       onClose={() => setBatch(undefined)} description={<>
-        <strong>{batch.ids.length === 1 ? batchRows[0]?.title : batch.ids.length + " selected items"}</strong>
+        <details open className="compliance-list"><summary>{batch.ids.length === 1 ? batchRows[0]?.title : batch.ids.length + " selected items"}</summary>
+          <ul className="max-h-36 list-disc overflow-auto pl-5">{batchRows.map(row => <li key={row.id}>{row.title}{String(row.locked) === "true" && " (locked)"}</li>)}</ul>
+        </details>
         {batch.rule && <p><strong>{batch.rule}</strong>. Review the list before linking.</p>}
         {!lockedDelete && <p>{batch.action === "delete" ? "Delete drafts and their control links? You cannot undo this here." :
           batch.action === "archive" ? "Move these records out of the active vault. Files, links and versions are kept." :
           batch.action === "unarchive" ? "Return these records to the active vault." :
           batch.action === "link" ? "Add this control without removing existing links." : "Replace the current owner on each draft. Written attestations will be sealed again."}</p>}
         <p>{lockedDelete ? "All selected items are locked for audit. Nothing will change." : "Locked audit items will be skipped."}{!archived && " Use Edit to create a new version."}</p>
-        {batch.ids.length > 1 && <ul className="max-h-36 list-disc overflow-auto pl-5">
-          {batchRows.map(row => <li key={row.id}>{row.title}{String(row.locked) === "true" && " (locked)"}</li>)}
-        </ul>}
       </>} onSave={async data => {
         const {api} = await import("../api");
         const results: {status:string; id:string}[] = [];
@@ -411,7 +423,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
       {upload ? <p className="flex items-center gap-2">{upload.name}
         <button type="button" onClick={() => setUpload(undefined)}
           className="!w-auto !rounded-md !border !border-border-strong !bg-card !px-2 !py-1 !text-xs !text-foreground">Remove file</button></p> :
-        <label>{hasAttachment(current) ? "Replace attachment" : "Evidence file"}<input type="file" required={version} name="file" onChange={e => {
+        <label>{hasAttachment(current) ? "Replace attachment" : "Evidence file"}<input className="compliance-file" type="file" required={version} name="file" onChange={e => {
           const file = e.target.files?.[0];
           e.target.setCustomValidity(file ? checkFile(file) : "");
         }}/></label>}

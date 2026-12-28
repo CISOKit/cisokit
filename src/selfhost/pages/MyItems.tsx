@@ -3,6 +3,7 @@
  * Saved views and explicit filters must retain access to the team queue.
  */
 import { useState } from "react";
+import { Drawer } from "@/components/ui/drawer";
 import { loadViews } from "@/lib/saved-views";
 import { readTableState } from "@/lib/table-state";
 import { Inbox } from "lucide-react";
@@ -41,7 +42,11 @@ export function itemScope(rows: OpenItem[], email = "", people: MyItemsProps["pe
 }
 
 export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
-  const [choice, setChoice] = useState<Scope | undefined>(() => typeof location !== "undefined" && new URLSearchParams(location.search).get("scope") === "mine" ? "mine" : undefined);
+  const [queue, setQueue] = useState<"Open work" | "Urgent work">();
+  const [choice, setChoice] = useState<Scope | undefined>(() => {
+    const scope = typeof location !== "undefined" && new URLSearchParams(location.search).get("scope");
+    return scope === "mine" || scope === "team" ? scope : undefined;
+  });
   const all = openItems(lists, today, href);
   const {scope, mine, items} = itemScope(all, email, people,
     typeof location === "undefined" ? "" : location.search, !!loadViews("my-items").length, choice);
@@ -50,15 +55,28 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
       action="Open Controls" onAction={() => location.assign(href?.("controls") ?? "/controls")}/>
   </Surface>;
   const counts = TYPES.map(type => [type, items.filter(item => item.type === type).length] as const).filter(([, n]) => n > 0);
-  const urgent = items.filter(item => ["Overdue", "Failed test", "Review overdue", "Acceptance expired"].includes(item.reason)).length;
+  const urgent = items.filter(item => ["Overdue", "Failed test", "Review overdue", "Acceptance expired"].includes(item.reason));
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4" data-my-items={items.length}>
       <Surface as="section" aria-labelledby="my-items-title" className="grid min-w-0 grid-cols-1 gap-3">
         <div className="grid gap-1">
           <h2 id="my-items-title" className="!m-0">Open work</h2>
-          <p className="!m-0 text-sm text-muted-foreground">
-            {items.length + (items.length === 1 ? " open item" : " open items") + (urgent ? ", " + urgent + " urgent." : ".")}
-          </p>
+          <div className="flex gap-3 text-sm">
+            <button type="button" className="compliance-action" aria-haspopup="dialog" onClick={() => setQueue("Open work")}>
+              {items.length + (items.length === 1 ? " open item" : " open items")}
+            </button>
+            {!!urgent.length && <button type="button" className="compliance-action" aria-haspopup="dialog" onClick={() => setQueue("Urgent work")}>
+              {urgent.length} urgent
+            </button>}
+          </div>
+          {queue && <Drawer open title={queue} onClose={() => setQueue(undefined)}>
+            <ul className="divide-y divide-border">
+              {(queue === "Urgent work" ? urgent : items).map(item => <li key={item.id} className="grid gap-1 py-2">
+                <a href={item.href}>{item.title}</a>
+                <span className="text-sm text-muted-foreground">{item.type} / {item.reason}</span>
+              </li>)}
+            </ul>
+          </Drawer>}
         </div>
         <div role="group" aria-label="Assignment scope" className="flex flex-wrap gap-2">
           <button className={scope === "mine" ? "btn-primary" : "btn-secondary"} disabled={!mine.length}
@@ -72,8 +90,8 @@ export function MyItems({ lists, today, href, email, people }: MyItemsProps) {
         {counts.length > 0 && (
           <ul className="flex flex-wrap gap-2" aria-label="Open items by type">
             {counts.map(([type, n]) => (
-              <li key={type} className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm">
-                <a href={"?scope="+scope+"&f.Type="+encodeURIComponent(type)} title={"Show " + type.toLowerCase() + " items"}>{type} <span className="font-semibold tabular-nums">{n}</span></a>
+              <li key={type}>
+                <a className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm" href={"?scope="+scope+"&f.Type="+encodeURIComponent(type)} title={"Show " + type.toLowerCase() + " items"}>{type} <span className="font-semibold tabular-nums">{n}</span></a>
               </li>
             ))}
           </ul>

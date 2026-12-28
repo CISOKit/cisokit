@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { formatDateTime } from "@/lib/format";
+import { MetricDetails } from "./MetricDetails";
 import { StatusChip } from "../../components/StatusChip";
 import { levels } from "../../../../selfhost/model.mjs";
 import {
@@ -52,13 +53,13 @@ function ExposureSection({ ws, writable, post }: { ws: Workspace; writable: bool
   const { busy, run, message } = useAction(post.reload);
   return <section aria-label="Exposure" className="grid gap-2">
     <h5 className="font-semibold">Exposure</h5>
-    <p className="flex flex-wrap items-center gap-2">
-      <StatusChip label={ws.exposure.level === "Not assessed" ? "Not assessed" : ws.exposure.level + " exposure"}/>
+    <details open className="admin-panel"><summary>
+      <StatusChip inline label={ws.exposure.level === "Not assessed" ? "Not assessed" : ws.exposure.level + " exposure"}/>
       {ws.exposure.points !== null && <span className="text-sm text-muted-foreground">{ws.exposure.points} points from recorded factors</span>}
-    </p>
+    </summary>
     {ws.exposure.missing.length > 0 && <p className="text-sm">Record {ws.exposure.missing.join(" and ")} to place this vendor on the exposure matrix.</p>}
     {ws.exposure.drivers.length > 0 && <ul className="list-disc pl-5 text-sm">{ws.exposure.drivers.map(d => <li key={d.label}>{d.label} (+{d.points})</li>)}</ul>}
-    <p className="text-xs text-muted-foreground">Illustrative sum of the factors below and the worst open finding. Adjust the tier to reflect business criticality.</p>
+    <p className="text-xs text-muted-foreground">Illustrative sum of the factors below and the worst open finding. Adjust the tier to reflect business criticality.</p></details>
     {writable ? <form key={ws.revision ?? "new"} className="grid gap-2 sm:grid-cols-2" aria-label="Exposure profile" onSubmit={e => {
       e.preventDefault();
       const f = new FormData(e.currentTarget);
@@ -92,9 +93,9 @@ function ContractSection({ ws, writable, post }: { ws: Workspace; writable: bool
   const [outcome, setOutcome] = useState("Renewed");
   return <section aria-label="Contract and renewal" className="grid gap-2">
     <h5 className="font-semibold">Contract and renewal</h5>
-    <p className="flex flex-wrap items-center gap-2"><StatusChip label={ws.contract.status}/>{ws.contract.pending && <StatusChip label={"Plan: " + ws.contract.pending}/>}</p>
+    <details open className="admin-panel"><summary><StatusChip inline label={ws.contract.status}/>{ws.contract.pending && <StatusChip inline label={"Plan: " + ws.contract.pending}/>}</summary>
     <p className="text-sm">{contractSummary(ws.contract)}</p>
-    {ws.contract.daysToNotice !== null && ws.contract.daysToNotice >= 0 && <p className="text-sm"><strong>Notice deadline {deadlineLabel(ws.contract.daysToNotice).toLowerCase()}.</strong></p>}
+    {ws.contract.daysToNotice !== null && ws.contract.daysToNotice >= 0 && <p className="text-sm"><strong>Notice deadline {deadlineLabel(ws.contract.daysToNotice).toLowerCase()}.</strong></p>}</details>
     {writable ? <form key={ws.revision ?? "new"} className="grid gap-2 sm:grid-cols-2" aria-label="Contract details" onSubmit={e => {
       e.preventDefault();
       const f = new FormData(e.currentTarget);
@@ -145,13 +146,15 @@ function DecisionSection({ ws, writable, post }: { ws: Workspace; writable: bool
   const serious = ws.findings.filter(f => f.open && ["High", "Critical"].includes(f.severity)).length;
   return <section aria-label="Decisions" className="grid gap-2">
     <h5 className="font-semibold">Decisions</h5>
-    <p className="text-sm">Current decision: <strong>{ws.vendor.decision || "Pending"}</strong>{ws.vendor.reviewDate && <> · next review {ws.vendor.reviewDate}</>}</p>
+    <MetricDetails title="Decision history" trigger={<>Current decision: <strong>{ws.vendor.decision || "Pending"}</strong>{ws.vendor.reviewDate && <> · next review {ws.vendor.reviewDate}</>}</>}>
+      {ws.decisions.length ? <ol>{ws.decisions.map(d => <li key={d.id}>{d.decision} · {formatDateTime(d.at)} · {d.by}<p>{d.rationale}</p>{d.conditions}</li>)}</ol> : <p>No decisions recorded yet.</p>}
+    </MetricDetails>
     {writable && <form key={ws.revision ?? "new"} className="grid gap-2" aria-label="Record decision" onSubmit={e => {
       e.preventDefault();
       const f = new FormData(e.currentTarget);
       void run(() => post("decision", { decision, rationale: field(f, "rationale"), conditions: field(f, "conditions"), nextReview: field(f, "nextReview") }), "Decision recorded.");
     }}>
-      {serious > 0 && <p role="note" className="text-sm">{serious} high or critical {serious === 1 ? "finding is" : "findings are"} open. Approval needs written conditions.</p>}
+      {serious > 0 && <details className="admin-panel"><summary>{serious} high or critical {serious === 1 ? "finding is" : "findings are"} open. Approval needs written conditions.</summary><ul>{ws.findings.filter(f => f.open && ["High", "Critical"].includes(f.severity)).map(f => <li key={f.id}>{f.title} · {f.severity} · {f.status}</li>)}</ul></details>}
       <label>Decision<select value={decision} onChange={e => setDecision(e.target.value)}><Options list={DECISIONS}/></select></label>
       <label>Rationale<textarea name="rationale" required maxLength={LIMITS.text}/></label>
       {decision === "Approved with conditions" && <label>Conditions<textarea name="conditions" required maxLength={LIMITS.text}/></label>}
@@ -160,9 +163,9 @@ function DecisionSection({ ws, writable, post }: { ws: Workspace; writable: bool
       {message}
     </form>}
     {ws.decisions.length ? <ol className="grid gap-1 text-sm" aria-label="Decision log">{ws.decisions.map(d => <li key={d.id}>
-      <StatusChip label={d.decision}/> {d.by} · {formatDateTime(d.at)}{d.round ? " · after round " + d.round : ""}
+      <details open><summary><StatusChip inline label={d.decision}/> {d.by} · {formatDateTime(d.at)}{d.round ? " · after round " + d.round : ""}</summary>
       <span className="block whitespace-pre-wrap">{d.rationale}</span>
-      {d.conditions && <span className="block whitespace-pre-wrap text-muted-foreground">Conditions: {d.conditions}</span>}
+      {d.conditions && <span className="block whitespace-pre-wrap text-muted-foreground">Conditions: {d.conditions}</span>}</details>
     </li>)}</ol> : <p className="text-sm text-muted-foreground">No decisions recorded yet.</p>}
   </section>;
 }
@@ -175,9 +178,9 @@ function FindingItem({ finding, ws, writable, post }: { finding: Finding; ws: Wo
       <summary className="cursor-pointer">
         <span className="font-medium">{finding.title}</span>{" "}
         <span className="inline-flex flex-wrap gap-1 align-middle">
-          <StatusChip label={finding.severity}/><StatusChip label={finding.status}/>
-          {finding.overdue && <StatusChip label="Overdue"/>}
-          {finding.risk && !finding.risk.missing && <StatusChip label={finding.risk.closed ? "Risk closed" : "In Risk Register"} tone="info"/>}
+          <StatusChip inline label={finding.severity}/><StatusChip inline label={finding.status}/>
+          {finding.overdue && <StatusChip inline label="Overdue"/>}
+          {finding.risk && !finding.risk.missing && <StatusChip inline label={finding.risk.closed ? "Risk closed" : "In Risk Register"} tone="info"/>}
         </span>
       </summary>
       <div className="mt-2 grid gap-2">
@@ -225,9 +228,9 @@ function FindingsSection({ ws, writable, post }: { ws: Workspace; writable: bool
   const { busy, run, message } = useAction(post.reload);
   const open = ws.findings.filter(f => f.open).length;
   return <section aria-label="Findings" className="grid gap-2">
-    <h5 className="font-semibold">Findings ({open} open)</h5>
+    <details open><summary><h5 className="inline font-semibold">Findings ({open} open)</h5></summary>
     {ws.findings.length ? <ul className="grid gap-2">{ws.findings.map(f => <FindingItem key={f.id} finding={f} ws={ws} writable={writable} post={post}/>)}</ul>
-      : <p className="text-sm text-muted-foreground">No findings recorded.</p>}
+      : <p className="text-sm text-muted-foreground">No findings recorded.</p>}</details>
     {writable && <form key={ws.revision ?? "new"} className="grid gap-2 sm:grid-cols-2" aria-label="Add finding" onSubmit={e => {
       e.preventDefault();
       const form = e.currentTarget, f = new FormData(form);
@@ -257,7 +260,11 @@ function HistorySection({ ws }: { ws: Workspace }) {
       <table className="text-sm">
         <thead><tr><th scope="col">Round</th><th scope="col">Opened</th><th scope="col">Answered</th><th scope="col">Accepted</th><th scope="col">Follow up</th><th scope="col">Evidence</th><th scope="col">Decision</th></tr></thead>
         <tbody>{ws.assessments.map(a => <tr key={a.number}>
-          <th scope="row">{a.number}</th><td>{a.opened ? formatDateTime(a.opened) : "Unknown"}</td>
+          <th scope="row"><MetricDetails title={"Round " + a.number} trigger={a.number}>
+            <p>{a.answered} of {a.questions} answered · {a.accepted} accepted · {a.followUp} follow up · {a.withEvidence} with evidence</p>
+            <p>Reviewers: {a.reviewers.join(", ") || "None recorded"}</p>
+            {a.decisions.map((d, i) => <p key={i}>{d.decision} · {d.by} · {formatDateTime(d.at)}</p>)}
+          </MetricDetails></th><td>{a.opened ? formatDateTime(a.opened) : "Unknown"}</td>
           <td>{a.answered} of {a.questions}</td><td>{a.accepted}</td><td>{a.followUp}</td><td>{a.withEvidence}</td>
           <td>{a.decisions.length ? a.decisions.map(d => d.decision).join(", ") : "None"}</td>
         </tr>)}</tbody>
@@ -292,7 +299,9 @@ export function VendorWorkspace({ id, writable }: { id: string; writable: boolea
   return <div className="grid gap-4" data-vendor-workspace={id}>
     {ws.deadlines.length > 0 && <ul className="flex flex-wrap gap-2 text-sm" aria-label="Upcoming deadlines">{ws.deadlines.map(d =>
       <li key={d.kind + d.date + d.detail} className="rounded border px-2 py-1" data-overdue={d.overdue || undefined}>
-        <strong>{d.kind}</strong> {d.date} · {deadlineLabel(d.daysLeft)}
+        <details><summary><strong>{d.kind}</strong> {d.date} · {deadlineLabel(d.daysLeft)}</summary>
+          <p>{d.detail || (d.kind === "Vendor review" ? "Check the next review date under Decisions." : contractSummary(ws.contract))}</p>
+        </details>
       </li>)}</ul>}
     <ExposureSection ws={ws} writable={writable} post={post}/>
     <ContractSection ws={ws} writable={writable} post={post}/>

@@ -2,7 +2,7 @@ import { EmailBatch, EmailEnabled } from "../components/Email";
 import { LoadedFrameworkReadiness } from "../components/FrameworkViews";
 import type { LoadedFramework } from "../components/framework-state";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowRight, CheckCircle2, LayoutGrid, XCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, LayoutGrid, Sparkles, XCircle } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { Chart, type ChartSegment } from "../components/Chart";
 import { StatusChip } from "../components/StatusChip";
@@ -87,6 +87,8 @@ export interface OverviewProps {
   href: (key: string) => string;
   /** Today as YYYY-MM-DD. */
   today: string;
+  /** Restores onboarding the person hid. Shown in the toolbar only while setup is hidden. */
+  onboarding?: { label: string; show: () => void };
 }
 
 const DAY = 86400000;
@@ -406,9 +408,13 @@ export function Overview(props: OverviewProps) {
             {props.loadedFrameworks
               ? props.loadedFrameworks.filter(f => f.mappedRequirements > 0).length + " of " + frameworks.length + " loaded frameworks mapped"
               : "Baseline preview for " + frameworks.length + " frameworks"}</a>}
-          {hiddenCount > 0 && <span className="overview-hidden" title="Use Customize to restore hidden widgets">{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</span>}
+          {hiddenCount > 0 && <button type="button" className="overview-hidden" title="Open Customize to restore hidden widgets"
+            onClick={() => setCustomizing(true)}>{hiddenCount} hidden {hiddenCount === 1 ? "widget" : "widgets"}</button>}
         </p>
         <div className="overview-actions">
+          {props.onboarding && <button type="button" className="ov-button" onClick={props.onboarding.show} data-show-onboarding="">
+            <Sparkles size={15} aria-hidden="true" />{props.onboarding.label}
+          </button>}
           {!sample && <a className="ov-button" href="/api/executive-summary" target="_blank" rel="noreferrer">Printable report</a>}
           {(sample || program) && <ExecutiveSummary build={buildSummary} />}
           <button type="button" className="ov-button" onClick={() => setCustomizing(true)} data-customize-overview="">

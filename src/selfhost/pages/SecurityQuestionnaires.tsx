@@ -3,6 +3,7 @@
  * Approval and export eligibility are determined by the server.
  */
 import { useEffect, useState } from "react";
+import { MetricDetails } from "../uplift/vendors/MetricDetails";
 import Surface from "@/components/primitives/Surface";
 import { api, RequestError } from "../api";
 import { ReviewTools, type Collaboration } from "../uplift/supplier-questionnaires/Review";
@@ -42,6 +43,14 @@ export function SecurityQuestionnaires() {
 
   const pending = run?.rows.findIndex((r,i) => i > index && r.state === "Drafted") ?? -1;
   const nextDraft = pending >= 0 ? pending : run?.rows.findIndex(r => r.state === "Drafted") ?? -1;
+  function reviewGroup(state: "Approved" | "Drafted" | "Gap") {
+    if (!run || dirty) return;
+    const first = run.rows.findIndex(r => state === "Gap" ? r.gap : r.state === state);
+    setQuery("");
+    setFilter(state);
+    if (first >= 0) selectQuestion(first);
+  }
+
   function selectQuestion(i:number) {
     setIndex(i);
     setEdit(undefined);
@@ -101,7 +110,7 @@ export function SecurityQuestionnaires() {
     });
   }
 
-  return <Surface as="section" className="grid min-w-0 gap-4">
+  return <Surface as="section" className="admin-work grid min-w-0 gap-4">
     <div id="security-questionnaires">
       <h2>Security Questionnaires</h2>
       <p>Prepare replies for a customer. For a supplier review, open the vendor's details below.</p>
@@ -115,7 +124,7 @@ export function SecurityQuestionnaires() {
 
     {!catalog && !error && <p role="status">Loading question packs...</p>}
     {catalog && <fieldset disabled={busy || dirty} className="grid min-w-0 gap-3">
-      <p>Choose from {catalog.packs.length} standard sets with {catalog.packs.reduce((total, p) => total + p.count, 0)} questions in all, or import a customer CSV. Generating drafts starts a new set and keeps earlier approvals in their saved set.</p>
+      <details className="admin-panel"><summary>Choose from {catalog.packs.length} standard sets with {catalog.packs.reduce((total, p) => total + p.count, 0)} questions in all, or import a customer CSV.</summary><ul>{catalog.packs.map(p => <li key={p.id}><strong>{p.title} ({p.count})</strong> {p.description}</li>)}</ul></details><p>Generating drafts starts a new set and keeps earlier approvals in their saved set.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label>Run name (optional)<input value={name} maxLength={160} onChange={e=>setName(e.target.value)}/></label>
         <label>Question set<select value={pack} onChange={e => { setPack(e.target.value); setFile(undefined); }}>
@@ -143,9 +152,12 @@ export function SecurityQuestionnaires() {
     {notice && <p role="status">{notice}</p>}
     {run && row && <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-border pt-4">
       <div className="flex flex-wrap items-center gap-4">
-        <strong>{approved} of {run.rows.length} approved</strong>
+        <MetricDetails title="Approval progress" trigger={<strong>{approved} of {run.rows.length} approved</strong>}>
+          {approved ? <ul>{run.rows.filter(r => r.state === "Approved").map(r => <li key={r.code}>{r.code} · {r.question} · {r.reviewer}</li>)}</ul>
+            : <p>No approved replies. Review a draft and approve it to enable export.</p>}
+        </MetricDetails>
         {dirty ? <span>Save or discard your edit to continue.</span> : !approved ? <span>Approve a reply to enable export.</span> :
-          approved === run.rows.length ? <span>All replies approved.</span> : <span>{run.rows.length-approved} still need review.</span>}
+          approved === run.rows.length ? <button type="button" className="admin-detail" onClick={() => reviewGroup("Approved")}>All replies approved.</button> : <button type="button" className="admin-detail" onClick={() => reviewGroup("Drafted")}>{run.rows.length-approved} still need review.</button>}
         {approved > 0 && !dirty && !busy && <>
           <a href={"/api/questionnaires/"+run.id+"/export/csv"}>Export approved CSV</a>
           <a href={"/api/questionnaires/"+run.id+"/export/md"}>Export approved Markdown</a>
@@ -168,8 +180,8 @@ export function SecurityQuestionnaires() {
         })}
       </select></label>
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip label={row.state === "Approved" && !dirty ? "Approved" : "Drafted"} tone={row.state === "Approved" && !dirty ? "success" : "warning"}/>
-        {row.gap && <StatusChip label="Gap"/>}
+        <button type="button" className="admin-detail" disabled={dirty} onClick={() => reviewGroup(row.state)}><StatusChip inline label={row.state === "Approved" && !dirty ? "Approved" : "Drafted"} tone={row.state === "Approved" && !dirty ? "success" : "warning"}/></button>
+        {row.gap && <button type="button" className="admin-detail" disabled={dirty} onClick={() => reviewGroup("Gap")}><StatusChip inline label="Gap"/></button>}
         <strong className="break-words">{row.domain}</strong>
         {row.approvedAt && !dirty && <span>{row.reviewer} / {new Date(row.approvedAt).toLocaleString()}</span>}
       </div>

@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Drawer } from "@/components/ui/drawer";
 import { UploadFields, uploadEvidence } from "@/components/crosswalk/RequirementDrawer";
 import { DRAW_LABELS, drawKind, responseProblem, type AuditorRow } from "@/lib/auditor-portal/requests";
+import "../uplift/risk-register/drill.css";
 
 type Version = { Evidence:string; Object:string; Digest:string; Version:number; Uploaded:string; Form:string };
 type Choice = { id:string; title:string; version?:Version };
@@ -125,14 +126,14 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
     <Drawer open size="lg" title={String(row.title || "Evidence request")} description={auditTitle}
       onClose={() => { if (!busy) onClose(); }}>
       <div className="grid gap-4 [overflow-wrap:anywhere]">
-        <dl className="grid gap-2">
+        <dl className="drill-card !m-0 grid gap-2 sm:grid-cols-2">
           {["Due date", "Status", "Evidence request", "Sample", "Method", "Response"].map(field =>
             (field === "Due date" || !!row[field]) && <div key={field}>
-              <dt className="font-semibold">{field}</dt><dd className="whitespace-pre-wrap">{String(row[field] || "Not set")}</dd>
+              <dt className="text-xs font-semibold text-muted-foreground">{field}</dt><dd className="!m-0 whitespace-pre-wrap">{String(row[field] || "Not set")}</dd>
             </div>)}
         </dl>
         <p>{DRAW_LABELS[kind]}</p>
-        {href && <a href={href}>{kind === "receipt" ? "Download mapping receipt" : "Download sealed evidence"}</a>}
+        {href && <a className="drill-quiet" href={href}>{kind === "receipt" ? "Download mapping receipt" : "Download sealed evidence"}</a>}
         {role === "admin" && onReview && !!row.attachment && !row.auditClosed && row.Status === "Accepted" &&
           <form className="grid gap-2 rounded-lg border p-3" onSubmit={async event => {
             event.preventDefault();
@@ -154,7 +155,7 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
           {writer && <>
             <div className="flex flex-wrap gap-2">
               {(["Link control", "Attach sealed version", "Upload evidence"] as const).map(action =>
-                <button key={action} type="button" disabled={busy} onClick={() => { setPanel(action); setError(""); }}>{action}</button>)}
+                <button key={action} type="button" className="drill-quiet" disabled={busy} onClick={() => { setPanel(action); setError(""); }}>{action}</button>)}
             </div>
             {!!row.attachment && <div className="grid gap-2 rounded-lg border p-3">
               <strong>Current attachment</strong>
@@ -162,13 +163,13 @@ export function AuditorPortal({ row, role, onReview, auditTitle, onClose, href, 
               {confirmRevoke ? <>
                 <p>This removes download access and returns the request for revision. Previously downloaded copies remain available.</p>
                 <button type="button" disabled={busy} onClick={revoke}>Confirm revocation</button>
-                <button type="button" onClick={() => setConfirmRevoke(false)}>Cancel</button>
-              </> : <button type="button" disabled={busy} onClick={() => setConfirmRevoke(true)}>Revoke attachment</button>}
+                <button type="button" className="drill-quiet" onClick={() => setConfirmRevoke(false)}>Cancel</button>
+              </> : <button type="button" className="drill-quiet" disabled={busy} onClick={() => setConfirmRevoke(true)}>Revoke attachment</button>}
             </div>}
             {selected?.version ? <div className="grid gap-2 rounded-lg border p-3">
               <strong>{row.objectId ? "Replacement" : "Attachment"} - {selected.title} - Version {selected.version.Version}</strong>
               <code className="break-all">SHA-256 {selected.version.Digest}</code>
-              <button type="button" disabled={busy} onClick={() => { setSelected(undefined); setNotice(""); }}>Remove from draft</button>
+              <button type="button" className="drill-quiet" disabled={busy} onClick={() => { setSelected(undefined); setNotice(""); }}>Remove from draft</button>
             </div> : <p className="text-sm text-muted-foreground">Choose a sealed version or upload a file to share it with the assigned auditor. A control title alone provides no file access.</p>}
           </>}
           {notice && <p role="status">{notice}</p>}

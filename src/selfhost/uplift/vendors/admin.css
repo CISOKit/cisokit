@@ -1,0 +1,75 @@
+/* Shared controls for account reviews, vendor records and data transfers. */
+.admin-metrics {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));
+  gap:.625rem;
+}
+.review button.admin-tile,.review button.admin-detail,.admin-panel {
+  min-width:0;
+  max-width:100%;
+  border:1px solid rgb(var(--border));
+  border-radius:.75rem;
+  background:rgb(var(--card));
+  color:rgb(var(--card-foreground));
+  padding:.875rem;
+  overflow-wrap:anywhere;
+}
+.review button.admin-tile,.review button.admin-detail {
+  cursor:pointer;
+  text-align:left;
+  white-space:normal;
+  font-size:.875rem;
+}
+.review button.admin-detail { padding:.375rem .625rem; width:fit-content }
+.review button.admin-tile {
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:.5rem;
+  position:relative;
+}
+.admin-tile span { font-size:.8125rem; color:rgb(var(--muted-foreground)); padding-right:.75rem }
+.admin-tile strong { font-size:1.375rem; line-height:1.2; font-variant-numeric:tabular-nums }
+.admin-tile::after { content:""; position:absolute; top:1.25rem; right:.75rem; width:.4rem; height:.4rem;
+  border:solid currentColor; border-width:1px 1px 0 0; transform:rotate(45deg) }
+.review button:is(.admin-tile,.admin-detail):enabled:is(:hover,:focus-visible),
+.review :is(.admin-work,.admin-panel,[data-vendor-workspace],[data-vendor-portfolio]) summary:hover {
+  background:rgb(var(--accent-subtle));
+  color:rgb(var(--accent-subtle-foreground));
+  border-color:rgb(var(--ring));
+}
+:is(.admin-work,.admin-panel,[data-vendor-workspace],[data-vendor-portfolio]) summary { cursor:pointer; border-radius:.375rem; padding:.375rem; font-weight:600 }
+:is(.admin-work,.admin-panel,[data-vendor-workspace]) details[open] > summary,
+details.admin-panel[open] > summary { margin-bottom:.5rem }
+.review :is(.admin-work,.admin-panel,[data-vendor-workspace],[data-vendor-portfolio],.admin-drawer,#identity-admin,[data-email-panel]) :is(summary,a,button,input,select,textarea,[tabindex]):focus-visible,
+.review button:is(.admin-tile,.admin-detail):focus-visible {
+  outline:2px solid rgb(var(--ring)); outline-offset:2px;
+}
+.admin-drawer li { padding:.75rem 0; border-bottom:1px solid rgb(var(--border)); font-size:.875rem }
+.review :is(.admin-work,.admin-panel) input[type="file"] {
+  display:block; width:100%; min-width:0; height:auto; max-width:100%; padding:.625rem;
+  border:1px dashed rgb(var(--border-strong)); background:rgb(var(--surface)); border-radius:.625rem;
+}
+.review :is(.admin-work,.admin-panel) input[type="file"]::file-selector-button,
+.review .admin-work a[href*="/export/"],.review [data-vendor-portfolio] a[download] {
+  padding:.5rem .75rem; border-radius:.5rem; border:1px solid rgb(var(--border));
+  color:rgb(var(--card-foreground)); background:rgb(var(--card)); font-weight:600; cursor:pointer; text-decoration:none;
+}
+.review :is(.admin-work,.admin-panel) input[type="file"]::file-selector-button { margin-right:.75rem }
+.review :is(.admin-work,.admin-panel) input[type="file"]:enabled:hover::file-selector-button,
+.review .admin-work a[href*="/export/"]:hover,.review [data-vendor-portfolio] a[download]:hover {
+  border-color:rgb(var(--ring)); background:rgb(var(--accent-subtle)); color:rgb(var(--accent-subtle-foreground));
+}
+.admin-work fieldset,.admin-work label,.admin-panel label { min-width:0 }
+.admin-work fieldset[data-awaiting] { scroll-margin:5rem }
+[data-vendor-workspace] > section { border-top:1px solid rgb(var(--border)); padding-top:1rem }
+[data-vendor-portfolio] td:has(a):hover { box-shadow:inset 0 0 0 1px rgb(var(--ring)) }
+
+[data-vendor-portfolio], [data-vendor-portfolio] > *, [data-vendor-portfolio] [role="region"] { min-width:0 }
+[data-vendor-portfolio] table { width:100%; color:inherit; text-align:left }
+[data-vendor-portfolio] :is(th,td) { padding:.625rem; border-bottom:1px solid rgb(var(--border)); overflow-wrap:anywhere }
+[data-vendor-portfolio] th { font-size:.8125rem; color:rgb(var(--muted-foreground)) }
+[data-vendor-portfolio] table caption { padding:.75rem 0 }
+[data-vendor-portfolio] thead { background:rgb(var(--surface)) }
+[data-vendor-portfolio] [role="region"] { border-radius:.625rem }
+.admin-work legend:focus { outline:2px solid rgb(var(--ring)); outline-offset:3px; scroll-margin:5rem }

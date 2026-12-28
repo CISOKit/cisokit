@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { api, RequestError } from "../../api";
+import { DrillLink } from "../risk-register/Drill";
 
 const labels: Record<string, string> = {
   readiness: "Requirements covered in the assessed scope",
@@ -11,9 +12,23 @@ type Preview = { summaries: Record<string, number>; disclaimer: string };
 type Report = Preview & { createdAt: number; expiresAt: number };
 type Link = Report & { id: string; status: string; views: number; lastViewed?: number };
 type List = { links: Link[]; enabled: boolean };
+/** Staff only: where each shared percentage comes from. The public report never links. */
+const sources: Record<string, { href: string; hint: string }> = {
+  readiness: { href: "/control-crosswalk", hint: "Open the crosswalk" },
+  operations: { href: "/controls", hint: "Open controls" },
+  coverage: { href: "/evidence-mapping", hint: "Open evidence mapping" },
+};
 const date = (at: number) => new Date(at).toLocaleString();
 
-function Summary({ summaries, disclaimer }: Preview) {
+function Summary({ summaries, disclaimer, linked }: Preview & { linked?: boolean }) {
+  if (linked) return <div className="grid gap-3 rounded-lg border p-4">
+    <ul className="drill-tiles">{Object.entries(summaries).map(([key, value]) => <li key={key} className="grid">
+      {sources[key] ? <DrillLink href={sources[key].href} label={labels[key]} value={value + "%"} hint={sources[key].hint + " (current records)"} testid={"insurer-" + key}
+        title="Shared value. The link opens the current records behind it."/> :
+        <div className="drill-tile"><span className="drill-tile-label">{labels[key]}</span><span className="drill-tile-value">{value}%</span></div>}
+    </li>)}</ul>
+    <p className="text-sm text-muted-foreground">{disclaimer}</p>
+  </div>;
   return <div className="grid gap-3 rounded-lg border p-4">
     <dl className="grid gap-3">{Object.entries(summaries).map(([key, value]) =>
       <div key={key} className="flex items-center justify-between gap-4">
@@ -87,7 +102,7 @@ export function InsurerLinks() {
         setSelected([]);
         setPreview(await api<Preview>("insurer-links/preview"));
       })}>Preview summaries</button>
-      <button disabled={busy} onClick={refresh}>Refresh links</button>
+      <button className="drill-quiet" disabled={busy} onClick={refresh}>Refresh links</button>
     </div>
     {list && !list.enabled && <p>Configure a secure public origin to create links.</p>}
     {error && <p role="alert">{error}</p>}
@@ -110,7 +125,7 @@ export function InsurerLinks() {
           setPreview(undefined);
           setList(current => current && ({ ...current, links: [result.link, ...current.links] }));
         })}>Create link</button>
-        <button onClick={() => setPreview(undefined)}>Cancel</button>
+        <button className="drill-quiet" onClick={() => setPreview(undefined)}>Cancel</button>
       </div>
     </fieldset>}
     {issued && <div className="grid min-w-0 gap-2 rounded-lg border p-4">
@@ -122,7 +137,7 @@ export function InsurerLinks() {
           try { await navigator.clipboard.writeText(issued.url); setCopy("Link copied."); }
           catch { setCopy("Select the address and copy it manually."); }
         }}>Copy link</button>
-        <button onClick={() => setIssued(undefined)}>Dismiss</button>
+        <button className="drill-quiet" onClick={() => setIssued(undefined)}>Dismiss</button>
       </div>
       <p role="status">{copy}</p>
     </div>}
@@ -131,9 +146,9 @@ export function InsurerLinks() {
       <p>Link {link.id.slice(0, 8)} · <strong>{link.expiresAt <= Date.now() && link.status === "Active" ? "Expired" : link.status}</strong>
         {" · "}Created {date(link.createdAt)} · Expires {date(link.expiresAt)}</p>
       <p>{link.views} views{link.lastViewed ? " · Last viewed " + date(link.lastViewed) : ""}</p>
-      <details><summary>Shared summaries</summary><Summary {...link} /></details>
+      <details><summary>Shared summaries</summary><Summary {...link} linked /></details>
       {link.status === "Active" && link.expiresAt > Date.now() &&
-        <button aria-label={"Revoke link " + link.id.slice(0, 8)} className="justify-self-start" disabled={busy} onClick={() => run(async () => {
+        <button aria-label={"Revoke link " + link.id.slice(0, 8)} className="drill-quiet justify-self-start" disabled={busy} onClick={() => run(async () => {
           const updated = await api<Link>("insurer-links/" + link.id + "/revoke", {});
           setList({ ...list, links: list.links.map(row => row.id === link.id ? updated : row) });
           if (issued?.link.id === link.id) setIssued(undefined);

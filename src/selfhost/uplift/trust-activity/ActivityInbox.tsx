@@ -3,6 +3,7 @@ import { Bell } from "lucide-react";
 import { Sheet } from "@/components/ui/sheet";
 import { formatDateTime } from "@/lib/format";
 import { api } from "../../api";
+import "../risk-register/drill.css";
 
 type Entry = { id:string; updated:string; section:string; action:string; actor:string; href?:string; read:boolean };
 type Feed = { unread:number; total:number; items:Entry[] };
@@ -55,11 +56,13 @@ export function ActivityInbox() {
       onClick={() => setOpen(true)}><Bell size={18}/>{!!count && <strong>{count}</strong>}</button>
     <Sheet open={open} title="Notifications and activity" onClose={() => setOpen(false)}>
       <div className="grid gap-4">
-        <div className="flex flex-wrap gap-2">
-          {[false,true].map(mode => <button key={String(mode)} aria-pressed={history === mode}
-            className={history === mode ? "font-bold underline" : ""}
-            onClick={() => {setHistory(mode); setQuery(""); setOffset(0);}}>{mode ? "Activity history" : "Notifications"}</button>)}
-          <button onClick={() => setRefresh(n => n+1)}>Refresh</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Feed" className="inline-flex gap-0.5 rounded-lg border border-border/60 bg-muted p-0.5">
+            {[false,true].map(mode => <button key={String(mode)} type="button" aria-pressed={history === mode}
+              className={"!w-auto !rounded-md !border-0 !px-3 !py-1.5 !text-sm !font-medium " + (history === mode ? "!bg-card !text-foreground shadow-sm" : "!bg-transparent !text-muted-foreground hover:!text-foreground")}
+              onClick={() => {setHistory(mode); setQuery(""); setOffset(0);}}>{mode ? "Activity history" : "Notifications"}</button>)}
+          </div>
+          <button type="button" className="drill-quiet" onClick={() => setRefresh(n => n+1)}>Refresh</button>
         </div>
         <p>{history ? "Workspace changes visible to your role, newest first." :
           "Updates from others among the latest 200 workspace events."}</p>
@@ -78,13 +81,13 @@ export function ActivityInbox() {
               <small>{item.actor} · {formatDateTime(item.updated)}
                 {item.href?.includes("#") && <span className="block break-all">Record {item.href.split("#")[1]}</span>}
               </small>
-              {!history && !item.read && <button disabled={saving} onClick={() => mark([item.id])}>Mark read</button>}
+              {!history && !item.read && <button type="button" className="drill-quiet" disabled={saving} onClick={() => mark([item.id])}>Mark read</button>}
             </li>)}
           </ol>
           {(offset > 0 || feed.total > 25) && <div className="flex items-center gap-2">
-            <button disabled={!offset} onClick={() => setOffset(offset-25)}>Previous</button>
+            <button type="button" className="drill-quiet" disabled={!offset} onClick={() => setOffset(offset-25)}>Previous</button>
             <span>{offset+1} to {offset+feed.items.length} of {feed.total}</span>
-            <button disabled={offset+25 >= feed.total} onClick={() => setOffset(offset+25)}>Next</button>
+            <button type="button" className="drill-quiet" disabled={offset+25 >= feed.total} onClick={() => setOffset(offset+25)}>Next</button>
           </div>}
         </>}
       </div>

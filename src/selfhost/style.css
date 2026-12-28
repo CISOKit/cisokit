@@ -110,15 +110,20 @@ html[data-theme] body {
 .review .nav-group {
   display: flex;
   flex-direction: column;
+  gap: 1px;
 }
+.review .nav-group + .nav-group {
+  margin-top: 0.375rem;
+}
+/* Section headings: small, muted and uppercase so the links stay the focus. */
 .review .nav-heading {
-  margin: 0.5rem 0.5rem 0.125rem;
-  font-size: 0.75rem;
-  font-weight: 600;
+  margin: 0.5rem 0.5rem 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 650;
   line-height: 1rem;
-  font-variant: all-small-caps;
-  letter-spacing: 0.08em;
-  color: rgb(var(--muted-foreground));
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: rgb(var(--muted-foreground) / 0.9);
 }
 .review .sidebar nav a {
   display: block;
@@ -131,6 +136,10 @@ html[data-theme] body {
 }
 .review .sidebar nav a:hover {
   background: rgb(var(--card));
+  box-shadow: inset 0 0 0 1px rgb(var(--border));
+}
+.review .sidebar nav a:focus-visible {
+  outline-offset: -2px;
 }
 .review .sidebar nav a[aria-current] {
   background: rgb(var(--primary));
@@ -656,8 +665,10 @@ html[data-theme] body {
   z-index: 2;
   background: rgb(var(--banner));
   color: rgb(var(--banner-foreground));
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 0.875rem;
   border-radius: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
 }
 .review .sample-grid {
   display: grid;
@@ -733,7 +744,20 @@ html[data-theme] body {
 }
 .review .overview {
   display: grid;
-  gap: 1.25rem;
+  gap: 1rem;
+}
+/* The Overview keeps its header short so the posture summary sits above the fold. */
+.review main:has([data-overview]) .page-header {
+  padding-bottom: 0.625rem;
+}
+.review main:has([data-overview]) h1 {
+  font-size: 1.5rem;
+}
+.review main:has([data-overview]) .page-subtitle {
+  font-size: 0.875rem;
+}
+.review main > div:has(> * [data-overview], > [data-overview]) {
+  row-gap: 1rem;
 }
 .review .overview-toolbar {
   display: flex;
@@ -764,7 +788,7 @@ html[data-theme] body {
   align-items: center;
   gap: 0.5rem;
 }
-.review main button.ov-button {
+.review main :is(button, a).ov-button {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
@@ -775,16 +799,19 @@ html[data-theme] body {
   color: rgb(var(--foreground));
   font-size: 0.8125rem;
   font-weight: 600;
+  line-height: 1.25rem;
+  text-decoration: none;
+  cursor: pointer;
   transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
 }
-.review main button.ov-button:hover {
+.review main :is(button, a).ov-button:hover {
   background: rgb(var(--surface));
   border-color: rgb(var(--foreground) / 0.35);
 }
 .review main button.ov-button:active {
   transform: translateY(1px);
 }
-.review main button.ov-button svg {
+.review main :is(button, a).ov-button svg {
   color: rgb(var(--muted-foreground));
 }
 .review .overview-grid {
@@ -1751,9 +1778,15 @@ html[data-theme] body {
     align-items: center;
     min-height: 44px;
   }
-  .review .sidebar-foot {
+  /* Sections sit side by side in the open menu, so align their tops and give the theme control its own row. */
+  .review .nav-group + .nav-group {
     margin-top: 0;
-    border-top: 0;
+  }
+  .review .sidebar-foot {
+    grid-column: 1 / -1;
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid rgb(var(--border));
   }
   .review .topbar {
     flex-wrap: wrap;
@@ -2073,4 +2106,164 @@ html[data-theme] body {
 :root[data-theme="dark"] {
   color-scheme: dark;
   --ink-primary: var(--primary-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* Executive polish: shared buttons, file pickers and Overview setup.   */
+/* Tokens only, so light and dark themes stay matched.                 */
+/* ------------------------------------------------------------------ */
+.review :is(main, dialog) button:where(:not([class]), [data-create], .btn-secondary, .cz-secondary) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  line-height: 1.25rem;
+  cursor: pointer;
+}
+.review :is(main, dialog) button:where(.btn-secondary, .cz-secondary):enabled:hover {
+  border-color: rgb(var(--foreground) / 0.35);
+}
+.review main .page-actions .action-link:hover {
+  background: rgb(var(--primary) / 0.9);
+  color: rgb(var(--primary-foreground));
+}
+.review :is(main, dialog) :is(button, .action-link, .ov-button):focus-visible {
+  outline: 2px solid rgb(var(--ring));
+  outline-offset: 2px;
+}
+.review :is(main, dialog) :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="range"]):focus-visible {
+  outline: 2px solid rgb(var(--ring) / 0.7);
+  outline-offset: 1px;
+  border-color: rgb(var(--ring));
+}
+
+/* File pickers: a framed drop area with a secondary-style choose button instead of the browser default. */
+.review :is(main, dialog) input[type="file"]:not(.sr-only, [hidden]) {
+  width: min(100%, 32rem);
+  max-width: 100%;
+  padding: 0.5rem;
+  border: 1px dashed rgb(var(--border-strong));
+  border-radius: 0.625rem;
+  background: rgb(var(--surface));
+  color: rgb(var(--muted-foreground));
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.review :is(main, dialog) input[type="file"]:not(.sr-only, [hidden]):hover {
+  border-color: rgb(var(--foreground) / 0.4);
+}
+.review :is(main, dialog) input[type="file"]::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid rgb(var(--border-strong));
+  border-radius: 0.5rem;
+  background: rgb(var(--card));
+  color: rgb(var(--foreground));
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.review :is(main, dialog) input[type="file"]:hover::file-selector-button {
+  background: rgb(var(--muted));
+}
+.review :is(main, dialog) input[type="file"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Overview setup banner: one compact row while no framework is loaded. It can be hidden. */
+.review .overview-onboarding {
+  position: relative;
+}
+.review .overview-onboarding:not(:has(.fw-overview)) {
+  display: none;
+}
+.review main .overview-onboarding .fw-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 3rem 0.75rem 1rem;
+  border-color: rgb(var(--primary) / 0.25);
+  background: linear-gradient(90deg, rgb(var(--primary) / 0.06), rgb(var(--card)) 60%);
+}
+.review main .overview-onboarding .fw-overview > h2 {
+  font-size: 1rem;
+}
+.review main .overview-onboarding .fw-overview > p {
+  flex: 1 1 18rem;
+  font-size: 0.875rem;
+  color: rgb(var(--muted-foreground));
+}
+/* The framework picker opens inline and takes the full row. */
+.review main .overview-onboarding .fw-manage:has(> :not(button)) {
+  flex-basis: 100%;
+}
+.review main .overview-onboarding .fw-manage > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: auto;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid rgb(var(--primary));
+  border-radius: 0.5rem;
+  background: rgb(var(--primary));
+  color: rgb(var(--primary-foreground));
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.review main .overview-onboarding .fw-manage > button:hover {
+  background: rgb(var(--primary) / 0.9);
+}
+.review main button.overview-onboarding-dismiss {
+  position: absolute;
+  top: 0.625rem;
+  right: 0.625rem;
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--muted-foreground));
+  cursor: pointer;
+}
+.review main button.overview-onboarding-dismiss:hover {
+  border-color: rgb(var(--border));
+  background: rgb(var(--muted));
+  color: rgb(var(--foreground));
+}
+
+/* Overview widgets: matching card edges and a quiet lift on interactive cards. */
+.review main .ov-widget > section,
+.review main .ov-widget > div > section {
+  border-radius: var(--ov-radius);
+}
+@media (prefers-reduced-motion: reduce) {
+  .review main :is(button, a).ov-button,
+  .review main .exo :is(.exo-kpi, .exo-gauge, .exo-stat) {
+    transition: none;
+    transform: none;
+  }
+}
+.review main button.overview-hidden {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgb(var(--link));
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--link) / 0.3);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.review main button.overview-hidden:hover {
+  text-decoration-color: currentColor;
+}
+/* Status chips with a description explain themselves on hover and focus. */
+.review .status-chip[role="note"] {
+  cursor: help;
 }

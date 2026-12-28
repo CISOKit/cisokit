@@ -25,7 +25,7 @@ export function Review({row, close, refresh}:{row:Row; close:()=>void; refresh:(
       }
     }}>
     {row.Description && <p>{row.Description}</p>}
-    {(row.object || String(row.inline) === "true") && <a href={"/api/file/"+row.id}>Download this version</a>}
+    {(row.object || String(row.inline) === "true") && <a className="compliance-download" href={"/api/file/"+row.id}>Download this version</a>}
     <label>Decision<select value={decision} onChange={e=>setDecision(e.target.value)}>
       <option>Reviewed</option>
       <option disabled={!independent}>Adequate</option>
@@ -72,8 +72,8 @@ export function LinkRule({seed,rows,close,select}:{
     <label>Match rule<select value={index} onChange={event=>setIndex(Number(event.target.value))}>
       {rules.map(({label},i)=><option value={i} key={label}>{label}</option>)}
     </select></label>
-    <fieldset key={index} className="grid gap-2">
-      <legend>{matches.length} matches</legend>
+    <details open key={index} className="compliance-list"><summary>{matches.length} matches</summary>
+    <fieldset className="grid gap-2"><legend className="sr-only">{matches.length} matches</legend>
       {matches.map(row=>{
         const locked = String(row.locked) === "true";
         return <label key={row.id} className="!flex items-center gap-2">
@@ -81,6 +81,6 @@ export function LinkRule({seed,rows,close,select}:{
           {row.title}{locked && " (locked)"}
         </label>;
       })}
-    </fieldset>
+    </fieldset></details>
   </RecordSheet>;
 }

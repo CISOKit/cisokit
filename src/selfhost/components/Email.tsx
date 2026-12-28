@@ -4,7 +4,7 @@ import { api } from "../api";
 
 export const EmailEnabled = createContext<boolean | undefined>(undefined);
 function SetupLink() {
-  return <small>Email is not configured. <a href="/help/email-setup">Email setup guide</a></small>;
+  return <small><a href="/help/email-setup">Email is not configured.</a> <a href="/help/email-setup">Email setup guide</a></small>;
 }
 export function EmailChoice({label,checked,onChange}:{label:string;checked:boolean;onChange:(value:boolean)=>void}) {
   const enabled = useContext(EmailEnabled);
@@ -23,8 +23,8 @@ export function EmailPanel({operatorMailbox}:{operatorMailbox:boolean}) {
   return <Surface as="section" data-email-panel="" className="grid min-w-0 gap-2 [overflow-wrap:anywhere]">
     <h2>Outbound email</h2>
     {status && <>{status.configured ? <>
-      <p>{providers[status.provider!]} from {status.fromDomain}. <a href="/help/email-setup">Email setup guide</a></p>
-      <form className="min-w-0" onSubmit={async e=>{
+      <p className="admin-panel"><a href="/help/email-setup">{providers[status.provider!]} from {status.fromDomain}.</a> <a href="/help/email-setup">Email setup guide</a></p>
+      <form className="grid min-w-0 gap-3 sm:grid-cols-[1fr_auto] sm:items-end" onSubmit={async e=>{
         e.preventDefault();
         const to = String(new FormData(e.currentTarget).get("to") || "");
         setBusy(true);
@@ -90,7 +90,7 @@ export function ResetPassword({token}:{token:string}) {
     }}>
       {token ? <label>New passphrase (24 to 512 characters)<input type="password" name="password" autoComplete="new-password" required minLength={24} maxLength={512}/></label> :
         <label>Operator email<input type="email" name="email" required maxLength={254}/></label>}
-      <button className="rounded-md bg-primary p-3 font-semibold text-primary-foreground" disabled={busy}>{token ? "Change passphrase" : "Request reset link"}</button>
+      <button className="rounded-md bg-primary p-3 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring font-semibold text-primary-foreground" disabled={busy}>{token ? "Change passphrase" : "Request reset link"}</button>
     </form>}
     <p role="status">{message}</p>
     {token && message && !done && <a className="underline" href="/reset-password">Request a new link</a>}

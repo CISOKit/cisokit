@@ -31,7 +31,9 @@ function openHtml(html: string, print: boolean) {
  */
 export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; today: string; href?: (key: string) => string }) {
   const digests = useMemo(() => ownerDigest(lists, today, href), [lists, today, href]);
-  const [category, setCategory] = useState<Record<string,typeof DIGEST_CATEGORIES[number] | "">>({});
+  // "Urgent" is a view over every category, opened from the owner's urgent badge.
+  const [category, setCategory] = useState<Record<string,typeof DIGEST_CATEGORIES[number] | "Urgent" | "">>({});
+  const itemsFor = (d: (typeof digests)[number], c: string) => c === "Urgent" ? d.items.filter(i => i.urgent) : d.items.filter(i => i.category === c);
   const [owner, setOwner] = useState("");
   const shown = owner ? digests.filter(d => d.owner === owner) : digests;
   const total = shown.reduce((n, d) => n + d.items.length, 0);
@@ -72,7 +74,13 @@ export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; t
         className="grid grid-cols-1 content-start gap-2 rounded-lg border border-border bg-card p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="!m-0 truncate !text-sm !font-semibold">{d.owner}</h3>
-          {d.urgent > 0 ? <StatusChip label={d.urgent + " urgent"} tone="danger"/> : <StatusChip label="On track" tone="success"/>}
+          {d.urgent > 0 ? (
+            <button className="metric-count" type="button" aria-pressed={category[d.owner] === "Urgent"} data-digest-urgent={d.owner}
+              title={category[d.owner] === "Urgent" ? "Show all items for " + d.owner : "Show urgent items for " + d.owner}
+              onClick={() => setCategory(prev => ({...prev,[d.owner]:prev[d.owner] === "Urgent" ? "" : "Urgent"}))}>
+              <StatusChip label={d.urgent + " urgent"} tone="danger"/>
+            </button>
+          ) : <StatusChip label="On track" tone="success"/>}
         </div>
         <p className="!m-0 text-xs text-muted-foreground">{digestSummary(d)}</p>
         <dl className="!m-0 grid grid-cols-3 gap-1 sm:grid-cols-5 text-center">
@@ -86,8 +94,8 @@ export function OwnerDigestPanel({ lists, today, href }: { lists: DigestLists; t
           </div>)}
         </dl>
         <ul className="!m-0 grid grid-cols-1 list-none gap-1 !p-0 text-sm">
-          {category[d.owner] && <li className="text-xs">{category[d.owner]} ({d.items.filter(i => i.category === category[d.owner]).length})</li>}
-          {(category[d.owner] ? d.items.filter(i => i.category === category[d.owner]) : d.items.slice(0, 4)).map(i => <li key={i.category + i.href} className="flex items-baseline justify-between gap-2">
+          {category[d.owner] && <li className="text-xs">{category[d.owner]} ({itemsFor(d, category[d.owner]!).length})</li>}
+          {(category[d.owner] ? itemsFor(d, category[d.owner]!) : d.items.slice(0, 4)).map(i => <li key={i.category + i.href} className="flex items-baseline justify-between gap-2">
             <a href={i.href} className="min-w-0 truncate">{i.title}</a>
             <span className={"shrink-0 text-xs " + (i.urgent ? "font-semibold text-danger" : "text-muted-foreground")}>{i.status}</span>
           </li>)}

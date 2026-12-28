@@ -5,6 +5,7 @@ import { TrustAccessRequestForm } from "@/components/trust-center/TrustAccessReq
 import { formatDateTime } from "@/lib/format";
 import { Chart } from "../components/Chart";
 import "@/components/trust-center/public.css";
+import "../uplift/risk-register/drill.css";
 
 type Monitor = { state: string; checked: string | null };
 type PublicDocument = { title: string; Statement: string; monitoring?: Monitor };
@@ -31,11 +32,12 @@ function Indicator({ value, label = "" }: { value: string; label?: string }) {
 }
 
 function Category({ icon, title, value, detail, target }: { target:string; icon: ReactNode; title: string; value: string; detail: string }) {
-  return <li><a href={(target === "documents-title" ? "?" : "") + "#"+target} title={detail} className="grid h-full !no-underline content-start gap-2 rounded-xl border border-border bg-card p-5 shadow-sm">
+  return <li><a href={(target === "documents-title" ? "?" : "") + "#"+target} title={detail} className="trust-category grid h-full !no-underline content-start gap-2 rounded-xl border border-border bg-card p-5 shadow-sm transition-[border-color,box-shadow,transform] hover:border-primary/50 hover:shadow-md motion-safe:hover:-translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
     <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-surface text-primary">{icon}</span>
     <span className="text-sm font-semibold">{title}</span>
     <span className="text-2xl font-semibold tabular-nums text-ink-primary">{value}</span>
     <span className="text-sm text-muted-foreground">{detail}</span>
+    <span aria-hidden="true" className="text-xs font-semibold text-link">View</span>
   </a></li>;
 }
 

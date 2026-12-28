@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Drawer } from "@/components/ui/drawer";
-import { Badge } from "@/components/ui/badge";
+import { badgeVariants } from "@/components/ui/badge";
 import { RowButton } from "@/components/ui/empty-state";
 import { formatDay } from "@/lib/format";
 import { csvDocument, downloadCsv } from "@/lib/csv-cell";
@@ -54,7 +54,10 @@ function Accountability({ policy, count }: { policy: PolicySummary; count: numbe
   return <dl className="!m-0 grid gap-3 rounded-lg border border-border bg-surface p-3 sm:grid-cols-3" data-policy-accountability="">
     <Fact label="Owner">{policy.Owner || <span className="text-muted-foreground">Not assigned</span>}</Fact>
     <Fact label="Named approver">{policy.Approver || <span className="text-muted-foreground">Any administrator</span>}</Fact>
-    <Fact label="Approvals required">{count} {count === 1 ? "approval" : "approvals"}, never the author</Fact>
+    <Fact label="Approvals required"><details className="compliance-list">
+      <summary>{count} {count === 1 ? "approval" : "approvals"}, never the author</summary>
+      {policy.approvals?.length ? policy.approvals.map(a => <p key={a.actor}>{a.actor} on {day(a.at)}</p>) : "No approvals recorded for this version."}
+    </details></Fact>
   </dl>;
 }
 
@@ -206,9 +209,10 @@ function Overview({ policy, workspace, role, act, onEdit, onRead }: {
       <Fact label="Policy type">{policy["Policy type"] || "Not classified"}</Fact>
       <Fact label="Last renewal">{policy.lastReviewedAt ? day(policy.lastReviewedAt) + " by " + policy.lastReviewedBy : "None recorded"}</Fact>
     </dl>
-    {type && type.requirements.length > 0 && <p className="!m-0 text-sm" data-policy-requirements="">
-      Supports {type.requirements.length} baseline {type.requirements.length === 1 ? "requirement" : "requirements"}: {type.requirements.map(r => r.title).join(", ")}.
-    </p>}
+    {type && type.requirements.length > 0 && <details className="compliance-list" data-policy-requirements=""><summary>
+      Supports {type.requirements.length} baseline {type.requirements.length === 1 ? "requirement" : "requirements"}</summary>
+      <ul>{type.requirements.map(r => <li key={r.title}>{r.title}</li>)}</ul>
+    </details>}
     {!policy["Policy type"] && <p className="!m-0 rounded-md border border-dashed border-border px-3 py-2 text-sm text-muted-foreground">
       Choose a policy type in Edit to link this policy to the requirements it supports.
     </p>}
@@ -254,6 +258,7 @@ function Changes({ before, after }: { before: string; after: string }) {
 }
 
 function Versions({ policy, refresh }: { policy: PolicySummary; refresh: number }) {
+  const [expanded, expand] = useState<number>();
   const [versions, setVersions] = useState<PublishedVersion[]>();
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
@@ -277,8 +282,11 @@ function Versions({ policy, refresh }: { policy: PolicySummary; refresh: number 
       return <section key={v.version} className="grid gap-2 rounded-lg border border-border p-3" data-policy-version={v.version}>
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="!m-0 text-sm font-semibold">Version {v.version}</h3>
-          {v.inForce && <Badge variant="success">In force</Badge>}
-          {v.virtual && <Badge variant="muted">Recorded on next change</Badge>}
+          {(v.inForce || v.virtual) && <button type="button" className="compliance-action" aria-expanded={expanded === v.version}
+            onClick={() => expand(expanded === v.version ? undefined : v.version)}>
+            {v.inForce && <span className={badgeVariants({variant:"success"})}>In force</span>}
+            {v.virtual && <span className={badgeVariants({variant:"muted"})}>Recorded on next change</span>}
+          </button>}
           <span className="text-xs text-muted-foreground">Published {day(v.publishedAt)}{v.publishedBy ? " by " + v.publishedBy : ""}</span>
         </div>
         <p className="!m-0 text-xs text-muted-foreground">
@@ -286,9 +294,9 @@ function Versions({ policy, refresh }: { policy: PolicySummary; refresh: number 
           {" "}{v.acknowledged} {v.acknowledged === 1 ? "acknowledgement" : "acknowledgements"}. SHA-256 <code title={v.digest}>{shortDigest(v.digest)}</code>
         </p>
         {v.changeNote && <p className="!m-0 text-sm">Change note: {v.changeNote}</p>}
-        <details><summary>Published text</summary><div className="pt-2"><Markdown text={v["Policy text"]} /></div></details>
+        <details open={expanded === v.version} onToggle={e => { if (e.currentTarget.open) expand(v.version); else expand(value => value === v.version ? undefined : value); }}><summary>Published text</summary><div className="pt-2"><Markdown text={v["Policy text"]} /></div></details>
         {prior && <details><summary>Changes from version {prior.version}</summary><div className="pt-2"><Changes before={prior["Policy text"]} after={v["Policy text"]} /></div></details>}
-        <a className="text-sm" href={"/api/policies/" + encodeURIComponent(policy.id) + "/versions/" + v.version + "/markdown"} download>Download Markdown</a>
+        <a className="compliance-download text-sm" href={"/api/policies/" + encodeURIComponent(policy.id) + "/versions/" + v.version + "/markdown"} download>Download Markdown</a>
       </section>;
     })}
   </div>;
@@ -318,19 +326,30 @@ function Campaigns({ policy, workspace, role, act, onRead }: {
     <p className="!m-0 text-sm">Version {policy.published.version} in force. {policy.acknowledged} {policy.acknowledged === 1 ? "person has" : "people have"} acknowledged it.
       {" "}<button type="button" className="!w-auto !border-0 !bg-transparent !p-0 text-primary underline" onClick={onRead}>Read the published text</button></p>
     {campaign && <section className="grid gap-2 rounded-lg border border-border p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="!m-0 text-sm font-semibold">{campaign.status === "Open" ? "Open campaign" : "Last campaign"}: v{campaign.version}</h3>
-        <Badge variant={campaign.status === "Open" ? (campaign.progress.overdue ? "destructive" : "info") : "muted"}>
-          {campaign.status === "Open" && campaign.progress.overdue ? "Overdue" : campaign.status}</Badge>
-        <span className="text-xs text-muted-foreground">{campaign.audience === "team" ? "Team " + campaign.team : "Everyone"}, due {day(campaign.dueDate)}, started by {campaign.createdBy}</span>
-      </div>
-      <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Acknowledged" aria-valuemin={0} aria-valuemax={100} aria-valuenow={campaign.progress.percent}>
-        <div className="h-full bg-primary" style={{ width: campaign.progress.percent + "%" }} />
-      </div>
-      <p className="!m-0 text-sm tabular-nums" data-campaign-progress={campaign.progress.acknowledged + "/" + campaign.progress.total}>
-        {campaign.status === "Open" ? campaign.progress.acknowledged : campaign.summary?.acknowledged ?? campaign.progress.acknowledged} of {campaign.progress.total} acknowledged
-        {campaign.status === "Open" ? ", " + pending.length + " pending" : campaign.closedAt ? ". Closed " + day(campaign.closedAt) + (campaign.closedBy ? " by " + campaign.closedBy : "") : ""}.
-      </p>
+      <details className="compliance-list">
+        <summary>
+          <span className="flex flex-wrap items-center gap-2">
+            <strong>{campaign.status === "Open" ? "Open campaign" : "Last campaign"}: v{campaign.version}</strong>
+            <span className={badgeVariants({variant: campaign.status === "Open" ? (campaign.progress.overdue ? "destructive" : "info") : "muted"})}>
+              {campaign.status === "Open" && campaign.progress.overdue ? "Overdue" : campaign.status}</span>
+            <span className="text-xs text-muted-foreground">{campaign.audience === "team" ? "Team " + campaign.team : "Everyone"}, due {day(campaign.dueDate)}, started by {campaign.createdBy}</span>
+          </span>
+          <span className="my-2 block h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Acknowledged" aria-valuemin={0} aria-valuemax={100} aria-valuenow={campaign.progress.percent}>
+            <span className="block h-full bg-primary" style={{ width: campaign.progress.percent + "%" }} />
+          </span>
+          <span className="!m-0 text-sm tabular-nums" data-campaign-progress={campaign.progress.acknowledged + "/" + campaign.progress.total}>
+            {campaign.status === "Open" ? campaign.progress.acknowledged : campaign.summary?.acknowledged ?? campaign.progress.acknowledged} of {campaign.progress.total} acknowledged
+            {campaign.status === "Open" ? ", " + pending.length + " pending" : campaign.closedAt ? ". Closed " + day(campaign.closedAt) + (campaign.closedBy ? " by " + campaign.closedBy : "") : ""}.
+          </span>
+        </summary>
+        <ul className="max-h-56 divide-y divide-border overflow-auto text-sm">
+          {campaign.recipients.map(person => <li key={person.email} className="flex justify-between gap-2 py-2">
+            <span>{person.name || person.email}{person.team && " / " + person.team}</span>
+            {campaign.status === "Open" && <span>{pending.some(p => p.email === person.email) ? "Pending" : "Acknowledged"}</span>}
+          </li>)}
+        </ul>
+        {!campaign.recipients.length && <p>No recipients listed.</p>}
+      </details>
       {pending.length > 0 && <details>
         <summary>Pending ({pending.length})</summary>
         <ul className="!m-0 grid max-h-56 gap-1 overflow-y-auto pl-5 text-sm">
@@ -371,11 +390,11 @@ function Campaigns({ policy, workspace, role, act, onRead }: {
   </div>;
 }
 
-export function PolicyDrawer({ policy, workspace, role, creating, onClose, onChanged, onRead, onCreated }: {
-  policy: PolicySummary | null; workspace: Workspace; role: string | null; creating?: boolean;
+export function PolicyDrawer({ initialTab = "overview", policy, workspace, role, creating, onClose, onChanged, onRead, onCreated }: {
+  initialTab?: Exclude<Tab, "edit">; policy: PolicySummary | null; workspace: Workspace; role: string | null; creating?: boolean;
   onClose: () => void; onChanged: (message: string) => Promise<void>; onRead: (policy: PolicySummary) => void; onCreated: (id: string, message: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>(creating ? "edit" : "overview");
+  const [tab, setTab] = useState<Tab>(creating ? "edit" : initialTab);
   const [refresh, setRefresh] = useState(0);
   const writer = role === "admin" || role === "editor";
   const act = async (path: string, body: object) => {
@@ -387,10 +406,14 @@ export function PolicyDrawer({ policy, workspace, role, creating, onClose, onCha
     ["versions", "Versions"], ["acknowledgements", "Acknowledgements"]];
   const title = creating ? "Draft a policy" : policy?.title || "Policy";
   return <Drawer open title={title} onClose={onClose} size="lg" className="policy-drawer"
-    description={policy && !creating ? <span className="flex flex-wrap items-center gap-2">
-      <Badge variant={stageBadge(policy.stage)}>{policy.stage}</Badge>
-      <span>v{policy.version || 1}{policy.published ? ", v" + policy.published.version + " in force" : ""}</span>
-    </span> : "Write in Markdown. A draft becomes a published version only after independent approval."}>
+    description={policy && !creating ? <div className="flex flex-wrap items-center gap-2">
+      <details className="compliance-list">
+        <summary><span className={badgeVariants({variant:stageBadge(policy.stage)})}>{policy.stage}</span></summary>
+        <p>Working version {policy.version || 1} / {policy["Review state"] || "Draft"}</p>
+        <p>{policy.approvals?.length ?? 0} recorded approvals. {workspace.approvalCount} required.</p>
+      </details>
+      <button type="button" className="compliance-action" onClick={() => setTab("versions")}>v{policy.version || 1}{policy.published ? ", v" + policy.published.version + " in force" : ""}</button>
+    </div> : "Write in Markdown. A draft becomes a published version only after independent approval."}>
     <div className="grid gap-4">
       {tabs.length > 1 && <div role="tablist" aria-label="Policy sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
         {tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key}

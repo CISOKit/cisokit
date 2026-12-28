@@ -62,9 +62,12 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
     : !assessment.ready ? assessment.reason : "Nothing missing. " + (report.nextDue ? "Next test due " + formatDay(report.nextDue) + "." : "Keep testing on schedule.");
   return <>
     <div data-control-gaps={health} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-card px-3 py-2.5">
-      {frameworkCount !== undefined && <OverlapBadge count={frameworkCount} />}
-      <StatusChip label={health} tone={healthTone[health]}/>
-      <span className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{summary}</span>
+      <button type="button" className="compliance-action flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-2 text-left"
+        onClick={() => openControlPlaybook(control.id)} aria-haspopup="dialog">
+        {frameworkCount !== undefined && <OverlapBadge count={frameworkCount} />}
+        <StatusChip inline label={health} tone={healthTone[health]}/>
+        <span className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{summary}</span>
+      </button>
       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
         {playbook.label}
         <ControlInfoPopover subject={subject} title={control.title} onOpenPlaybook={() => openControlPlaybook(control.id)}/>
@@ -85,8 +88,8 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
     </div>
     <details open className="grid gap-2"><summary className="cursor-pointer text-sm font-semibold">Control details</summary><Surface>
     <h4>Control effectiveness</h4>
-    <p>{assessment.tested ? "Tested within cadence" : "No current pass or fail"} &middot; {assessment.ready
-      ? "Verified with current evidence" : "Unverified (" + assessment.reason + ")"}</p>
+    <button type="button" className="compliance-action text-left" onClick={() => openControlPlaybook(control.id)}>{assessment.tested ? "Tested within cadence" : "No current pass or fail"} &middot; {assessment.ready
+      ? "Verified with current evidence" : "Unverified (" + assessment.reason + ")"}</button>
     <h4>Recent tests</h4>
     {!tests.length && <p>No test history yet.</p>}
     {tests.map(t=>!sample && t.source === "assigned" ?
@@ -94,7 +97,7 @@ export function Controls({control,data,approve,frameworkCount}:{frameworkCount?:
       <p key={t.id}>{[t.recordedAt ? "Recorded "+formatDateTime(t.recordedAt) : formatDateTime(t.at, t.at), t.result, t.detail].filter(Boolean).join(" · ")}</p>)}
     <h4>Evidence and requirements</h4>
     {!files.length && <p>No evidence linked to this control.</p>}
-    {files.map(f=><p key={f.id}><a href={(sample ? "/sample/evidence#" : "/evidence-vault#")+encodeURIComponent(f.id)}>{f.title}</a> {f.freshness}</p>)}
+    {files.map(f=><p key={f.id}><a aria-label={f.title} href={(sample ? "/sample/evidence#" : "/evidence-vault#")+encodeURIComponent(f.id)}>{f.title} {f.freshness}</a></p>)}
     {linked("control-crosswalk").map(m=><p key={m.id}>{m.Requirement}</p>)}
     {examples.length>0 && <details><summary>Illustrative library links</summary>
       {examples.map((e,i)=><p key={i}>{[e.library, e.ref, e.requirement].join(" · ")}</p>)}

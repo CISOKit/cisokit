@@ -39,7 +39,7 @@ export function ArchiveCheck() {
     }
   }
 
-  return <details className="mt-4 border-t border-border pt-4">
+  return <details className="admin-work admin-panel mt-4">
     <summary className="cursor-pointer font-medium">Check an encrypted archive before restore</summary>
     <p className="my-2 text-sm text-muted-foreground">This sends the file and passphrase to your Self-Hosted server for validation. Use HTTPS. Checking leaves workspace records and files unchanged.</p>
     <form className="export-form" onSubmit={validate} onChange={() => {setReport(undefined); setError("");}}>
@@ -49,13 +49,13 @@ export function ArchiveCheck() {
     </form>
     {error && <p role="alert">{error}</p>}
     {report && <div role="status" className="my-3 space-y-2 text-sm">
-      <strong>{report.ready ? "Archive checks passed" : "Restore blocked"}</strong>
+      <details open><summary><strong>{report.ready ? "Archive checks passed" : "Restore blocked"}</strong></summary>
       <p>CSK1 revision {report.schemaVersion} · {report.records} valid records · {report.files} stored files ({report.fileBytes.toLocaleString()} bytes)</p>
       <p>{report.manifestVerified ? "Attachment manifest verified." : "Older archive without a manifest. Only available fingerprints could be checked."}</p>
       {report.unsupported.map(({kind,count}, i) => <p key={i}>Unsupported collection {kind} ({count} records)</p>)}
       {report.invalid.map(({kind,count}) => <p key={kind}>Invalid records in {kind} ({count})</p>)}
       {report.ready ? <p>Use the local restore command on an isolated, empty instance. Questionnaire replies return to draft for review.</p>
-        : <p>Keep the original file. Use a compatible release or create a new export with valid records.</p>}
+        : <p>Keep the original file. Use a compatible release or create a new export with valid records.</p>}</details>
     </div>}
   </details>;
 }

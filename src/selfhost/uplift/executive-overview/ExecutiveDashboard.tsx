@@ -6,8 +6,8 @@
 import { useState } from "react";
 import { ArrowRight, CalendarClock, RefreshCw, User } from "lucide-react";
 import type { ExecutiveOverview, Priority, RecordRef } from "../../../../selfhost/uplift/executive-overview/metrics.mjs";
-import { DrillDrawer, Gauge, Legend, Panel, StackedBar, ViewToggle, plural, type Drill, type Tone } from "./parts";
-import { RiskMatrix } from "./RiskMatrix";
+import { DrillDrawer, Gauge, KpiTile, Legend, OpenPage, Panel, StackedBar, ViewToggle, plural, type Drill, type Tone } from "./parts";
+import { RiskMatrix, reviewDrill, severeDrill } from "./RiskMatrix";
 import { TrendPanel } from "./TrendPanel";
 import { formatDate, recordHref, relativeDays, useExecutiveOverview, type LoadState } from "./data";
 import "./executive.css";
@@ -106,6 +106,13 @@ export function ExecutiveDashboardView({ state, sample, admin, href, link }: Exe
   const toRef = (p: Priority): RecordRef => ({ kind: p.kind, id: p.recordId, title: p.title, owner: p.owner, detail: p.impact, date: p.deadline });
   const audit = d.audit;
   const auditHref = (id?: string) => (id ? link("audits", {}, id) : href("audits"));
+  const exposure = d.exposure;
+  const severeTone: Tone = exposure.value === null ? "neutral" : exposure.value === 0 ? "success" : exposure.value <= 20 ? "warning" : "danger";
+  const openSevere = () => setDrill(severeDrill(exposure, href("risks")));
+  const openReview = () => setDrill(reviewDrill(exposure, link("risks", { review: "due" })));
+  const queueDrill = () => setDrill({ title: "All prioritized work", description: "Ranked by business impact, audit proximity and deadline.", groups: [{ label: "Queue", bucket: { ...d.priorities.queue, records: d.priorities.queue.records.map(toRef) } }] });
+  const failed = ops.segments.failed;
+  const overdue = d.actions.overdue;
 
   return (
     <section className="exo" aria-labelledby="exo-title" data-exo="ready">
@@ -116,23 +123,22 @@ export function ExecutiveDashboardView({ state, sample, admin, href, link }: Exe
         </p>
       </div>
 
-      <div className="exo-row exo-row-3">
+      {/* Posture summary: health rings, risk exposure and four headline numbers, sized to sit above the fold. */}
+      <div className="exo-summary" data-exo-summary="">
         <Panel id="exo-health" title="Program health">
-          <div className="exo-gauges">
-            <Gauge label="Readiness" value={ready.value} tone={tone(ready.value)} onOpen={() => readinessDrill()}
+          <div className="exo-gauges" data-count="2">
+            <Gauge size="sm" label="Readiness" value={ready.value} tone={tone(ready.value)} onOpen={() => readinessDrill()}
               caption={ready.segments.Covered.count + " of " + plural(ready.total, "requirement") + " covered"}
               empty="No requirements mapped yet" />
-            <Gauge label="Operational health" value={ops.value} tone={tone(ops.value)} onOpen={operationsDrill}
+            <Gauge size="sm" label="Operational health" value={ops.value} tone={tone(ops.value)} onOpen={operationsDrill}
               caption={ops.segments.current.count + " of " + plural(ops.total, "control") + " passing on schedule"}
               empty="No controls yet" />
-            <Gauge label="Severe residual risk" value={d.exposure.value} inverse onOpen={() => setDrill({ title: "High and critical residual risks", groups: [{ label: "High or critical after controls", bucket: d.exposure.severe }, { label: "No residual assessment", bucket: d.exposure.residual.unplaced }], list: { label: "Open the risk register", href: href("risks") } })}
-              tone={d.exposure.value === null ? "neutral" : d.exposure.value === 0 ? "success" : d.exposure.value <= 20 ? "warning" : "danger"}
-              caption={d.exposure.severe.count + " of " + plural(d.exposure.assessed, "assessed risk") + " high or critical"}
-              empty={d.exposure.total ? "No residual assessments yet" : "No risks recorded"} />
           </div>
           <div className="exo-checks" data-checks-all-clear={checks.allClear ? "" : undefined}>
             <span className="exo-checks-title">Automated checks</span>
-            {checks.state === "no-data" ? <span className="exo-muted">No run recorded yet</span> : (
+            {checks.state === "no-data" ? (
+              <button type="button" className="exo-link exo-link-muted" onClick={() => checksDrill()}>No run recorded yet</button>
+            ) : (
               <ul className="exo-inline">
                 {(["Passed", "Failed", "Error", "Not run"] as const).map((k) => (
                   <li key={k}><button type="button" className="exo-link" data-tone={k === "Passed" ? "success" : k === "Not run" ? "neutral" : "danger"} onClick={() => checksDrill(k)}>
@@ -142,51 +148,100 @@ export function ExecutiveDashboardView({ state, sample, admin, href, link }: Exe
               </ul>
             )}
           </div>
-          <p className="exo-note">Three separate measures with no combined score. Self-Hosted does not estimate breach likelihood.</p>
         </Panel>
 
-        <Panel id="exo-readiness" title="Framework readiness" actions={ready.frameworks.length ? <ViewToggle table={readinessTable} onChange={setReadinessTable} label="framework readiness" /> : undefined}>
-          {ready.state === "no-data" ? (
-            <><p className="exo-empty">No requirements mapped yet. Load a framework or link controls to requirements.</p>
-              <a className="exo-cta" href={href("control-crosswalk")}>Open Crosswalk</a></>
-          ) : readinessTable ? (
-            <div className="exo-table-wrap">
-              <table className="exo-table" data-readiness-table="">
-                <caption className="sr-only">Requirements by framework</caption>
-                <thead><tr><th scope="col">Framework</th><th scope="col">Ready</th><th scope="col">Covered</th><th scope="col">Partial</th><th scope="col">Gap</th></tr></thead>
-                <tbody>{ready.frameworks.map((f) => (
-                  <tr key={f.id}><th scope="row"><button type="button" className="exo-link" onClick={() => readinessDrill(f.id)}>{f.title}</button></th>
-                    <td className="tabular-nums">{f.value === null ? "No data" : f.value + "%"}</td><td className="tabular-nums">{f.Covered}</td><td className="tabular-nums">{f.Partial}</td><td className="tabular-nums">{f.Gap}</td></tr>
-                ))}</tbody>
-              </table>
-            </div>
+        <Panel id="exo-exposure" title="Risk exposure" actions={<OpenPage href={href("risks")} label="Risk register" />}>
+          <div className="exo-exposure">
+            <Gauge size="sm" label="Severe residual risk" value={exposure.value} inverse onOpen={openSevere} tone={severeTone}
+              caption={exposure.severe.count + " of " + plural(exposure.assessed, "assessed risk") + " high or critical"}
+              empty={exposure.total ? "No residual assessments yet" : "No risks recorded"} />
+            {exposure.state === "no-data" ? (
+              <div className="exo-exposure-empty">
+                <p className="exo-empty">No risks recorded yet.</p>
+                <a className="exo-cta" href={href("risks")}>Add a risk</a>
+              </div>
+            ) : (
+              <ul className="exo-stat-list">
+                <li><button type="button" className="exo-stat" data-tone={exposure.severe.count ? "danger" : "success"} onClick={openSevere}>
+                  <strong className="tabular-nums">{exposure.severe.count}</strong><span>high or critical after controls</span></button></li>
+                <li><button type="button" className="exo-stat" data-tone={exposure.review.due ? "warning" : "success"} onClick={openReview} data-risk-review={exposure.review.due}>
+                  <strong className="tabular-nums">{exposure.review.due}</strong><span>to review</span></button></li>
+                <li><button type="button" className="exo-stat" data-tone="neutral" onClick={() => setDrill({ title: "Risks not on the matrix", description: "No residual likelihood and impact recorded. They are not counted as low.", groups: [{ label: "Not assessed", bucket: exposure.residual.unplaced }], list: { label: "Open the risk register", href: href("risks") } })}>
+                  <strong className="tabular-nums">{exposure.residual.unplaced.count}</strong><span>without a residual assessment</span></button></li>
+              </ul>
+            )}
+          </div>
+          <p className="exo-note">No combined score. Self-Hosted does not estimate breach likelihood.</p>
+        </Panel>
+
+        <div className="exo-kpis" role="group" aria-label="Headline numbers">
+          {ops.state === "no-data" ? (
+            <KpiTile id="failing" label="Failing controls" value="None yet" caption="No controls yet" href={href("controls")} action="Add controls" />
           ) : (
-            <ul className="exo-bars-h">
-              {ready.frameworks.map((f) => (
-                <li key={f.id}>
-                  <button type="button" className="exo-bar-row" onClick={() => readinessDrill(f.id)}
-                    aria-label={f.title + ": " + (f.value === null ? "no requirements" : f.value + " percent ready, " + f.Gap + " gaps, " + f.Partial + " partial") + ". Show requirements."}>
-                    <span className="exo-bar-name">{f.title}</span>
-                    <span className="exo-bar-value tabular-nums">{f.value === null ? "No data" : f.value + "%"}</span>
-                    <span className="exo-progress" aria-hidden="true">
-                      <span data-tone="success" style={{ width: (f.total ? (f.Covered / f.total) * 100 : 0) + "%" }} />
-                      <span data-tone="warning" style={{ width: (f.total ? (f.Partial / f.total) * 100 : 0) + "%" }} />
-                    </span>
-                    <span className="exo-bar-detail">{f.Gap} gaps · {f.Partial} partial</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <KpiTile id="failing" label="Failing controls" value={failed.count} tone={failed.count ? "danger" : "success"}
+              caption={"of " + plural(ops.total, "control") + ", failed or in error"}
+              onOpen={() => setDrill({ title: "Failing controls", description: "Controls whose latest test failed or ended in error.", groups: [{ label: "Failed or in error", bucket: failed }], list: { label: "Open failing controls", href: link("controls", { result: "Failed" }) } })} />
           )}
-          {ready.source === "baseline" && <p className="exo-note">Baseline requirement library. Load a framework for framework specific readiness.</p>}
+          {ev.coverage.state === "no-data" ? (
+            <KpiTile id="coverage" label="Control coverage" value="None yet" caption="No controls yet" href={href("evidence-mapping")} action="Map evidence" />
+          ) : (
+            <KpiTile id="coverage" label="Control coverage" value={ev.coverage.value + "%"} tone={tone(ev.coverage.value)}
+              caption={ev.coverage.covered.count + " of " + plural(ev.coverage.total, "control") + " with evidence"} onOpen={coverageDrill} />
+          )}
+          {d.actions.state === "unavailable" ? (
+            <KpiTile id="priorities" label="Open priorities" value={d.priorities.total} tone={d.priorities.total ? "warning" : "success"}
+              caption="ranked work items" onOpen={queueDrill} />
+          ) : d.actions.open === 0 && overdue.count === 0 ? (
+            <KpiTile id="overdue" label="Overdue actions" value="None open" caption="No open remediation actions" href={href("actions")} action="Open remediation" />
+          ) : (
+            <KpiTile id="overdue" label="Overdue actions" value={overdue.count} tone={overdue.count ? "danger" : "success"}
+              caption={d.actions.open === null ? "past their due date" : "of " + plural(d.actions.open, "open action") + " past due"}
+              onOpen={() => setDrill({ title: "Overdue remediation", description: "Open actions past their due date.", groups: [{ label: "Overdue", bucket: overdue }, { label: "Open with no due date", bucket: d.actions.undated }], list: { label: "Open overdue actions", href: link("actions", { due: "overdue" }) } })} />
+          )}
+          {exposure.state === "no-data" ? (
+            <KpiTile id="review" label="Risks to review" value="None yet" caption="No risks recorded" href={href("risks")} action="Add a risk" />
+          ) : (
+            <KpiTile id="review" label="Risks to review" value={exposure.review.due} tone={exposure.review.due ? "warning" : "success"}
+              caption="review date passed, missing or pending a decision" onOpen={openReview} />
+          )}
+        </div>
+      </div>
+
+      {/* Visual detail: where risk sits, how current the evidence is and the audit timeline. */}
+      <div className="exo-row exo-row-3">
+        <RiskMatrix exposure={exposure} onDrill={setDrill} registerHref={href("risks")} reviewHref={link("risks", { review: "due" })} />
+
+        <Panel id="exo-evidence" title="Evidence freshness" actions={<OpenPage href={href("evidence-vault")} label="Evidence Vault" />}>
+          {ev.state === "no-data" ? (
+            <><p className="exo-empty">No evidence files yet. Upload a file or write an attestation for a control.</p>
+              <a className="exo-cta" href={href("evidence-vault")}>Open Evidence Vault</a></>
+          ) : (
+            <>
+              <p className="exo-big"><button type="button" className="exo-link" onClick={() => evidenceDrill()}>
+                <strong className="tabular-nums">{ev.value}%</strong> fresh</button>
+                <span className="exo-muted"> of {plural(ev.total, "active file")}</span></p>
+              <StackedBar label="Evidence by freshness" onOpen={(n) => evidenceDrill(n as keyof typeof ev.segments)} segments={[
+                { name: "Fresh", count: ev.segments.Fresh.count, tone: "success" },
+                { name: "Due soon", count: ev.segments["Due soon"].count, tone: "warning" },
+                { name: "Stale", count: ev.segments.Stale.count, tone: "danger" },
+                { name: "Missing", count: ev.segments.Missing.count, tone: "neutral" },
+              ]} />
+              <Legend onOpen={(n) => evidenceDrill(n as keyof typeof ev.segments)} items={[
+                { name: "Fresh", count: ev.segments.Fresh.count, tone: "success" },
+                { name: "Due soon", count: ev.segments["Due soon"].count, tone: "warning" },
+                { name: "Stale", count: ev.segments.Stale.count, tone: "danger" },
+                { name: "Missing", count: ev.segments.Missing.count, tone: "neutral" },
+              ]} />
+            </>
+          )}
         </Panel>
 
-        <Panel id="exo-audit" title="Next audit">
+        <Panel id="exo-audit" title="Next audit" actions={<OpenPage href={href("audits")} label="Audits" />}>
           {audit.state !== "scheduled" ? (
             <>
               <p className="exo-empty">{audit.state === "undated" ? plural(audit.open, "open audit") + " without a due date or period end, so no countdown is shown." : "No open audit is scheduled."}</p>
               {audit.state === "undated" && <button type="button" className="exo-link" onClick={() => setDrill({ title: "Audits without dates", groups: [{ label: "Open audits", bucket: audit.undated }], list: { label: "Open Audits", href: href("audits") } })}>Show undated audits</button>}
-              <a className="exo-cta" href={href("audits")}>Open Audits</a>
+              <a className="exo-cta" href={href("audits")}>{audit.state === "undated" ? "Add audit dates" : "Plan an audit"}</a>
             </>
           ) : (
             <>
@@ -221,7 +276,7 @@ export function ExecutiveDashboardView({ state, sample, admin, href, link }: Exe
       </div>
 
       <Panel id="exo-priorities" title="Top three priorities" className="exo-priorities" actions={d.priorities.total > 3 ? (
-        <button type="button" className="exo-link" onClick={() => setDrill({ title: "All prioritized work", description: "Ranked by business impact, audit proximity and deadline.", groups: [{ label: "Queue", bucket: { ...d.priorities.queue, records: d.priorities.queue.records.map(toRef) } }] })}>
+        <button type="button" className="exo-link" onClick={queueDrill}>
           See all {d.priorities.total}
         </button>) : undefined}>
         {d.priorities.top.length === 0 ? (
@@ -246,43 +301,46 @@ export function ExecutiveDashboardView({ state, sample, admin, href, link }: Exe
         )}
       </Panel>
 
-      <div className="exo-row exo-row-3">
-        <RiskMatrix exposure={d.exposure} onDrill={setDrill} registerHref={href("risks")} reviewHref={link("risks", { review: "due" })} />
-
-        <Panel id="exo-evidence" title="Evidence health">
-          {ev.state === "no-data" ? (
-            <><p className="exo-empty">No evidence files yet. Upload a file or write an attestation for a control.</p>
-              <a className="exo-cta" href={href("evidence-vault")}>Open Evidence Vault</a></>
-          ) : (
-            <>
-              <p className="exo-big"><button type="button" className="exo-link" onClick={() => evidenceDrill()}>
-                <strong className="tabular-nums">{ev.value}%</strong> fresh</button>
-                <span className="exo-muted"> of {plural(ev.total, "active file")}</span></p>
-              <StackedBar label="Evidence by freshness" onOpen={(n) => evidenceDrill(n as keyof typeof ev.segments)} segments={[
-                { name: "Fresh", count: ev.segments.Fresh.count, tone: "success" },
-                { name: "Due soon", count: ev.segments["Due soon"].count, tone: "warning" },
-                { name: "Stale", count: ev.segments.Stale.count, tone: "danger" },
-                { name: "Missing", count: ev.segments.Missing.count, tone: "neutral" },
-              ]} />
-              <Legend onOpen={(n) => evidenceDrill(n as keyof typeof ev.segments)} items={[
-                { name: "Fresh", count: ev.segments.Fresh.count, tone: "success" },
-                { name: "Due soon", count: ev.segments["Due soon"].count, tone: "warning" },
-                { name: "Stale", count: ev.segments.Stale.count, tone: "danger" },
-                { name: "Missing", count: ev.segments.Missing.count, tone: "neutral" },
-              ]} />
-            </>
-          )}
-          <div className="exo-coverage">
-            <span className="exo-checks-title">Control coverage</span>
-            {ev.coverage.state === "no-data" ? <span className="exo-muted">No controls yet</span> : (
-              <button type="button" className="exo-bar-row" onClick={coverageDrill}
-                aria-label={ev.coverage.covered.count + " of " + ev.coverage.total + " controls have attached evidence. Show controls."}>
-                <span className="exo-bar-name">{ev.coverage.covered.count} of {plural(ev.coverage.total, "control")} with evidence</span>
-                <span className="exo-bar-value tabular-nums">{ev.coverage.value}%</span>
-                <span className="exo-progress" aria-hidden="true"><span data-tone="info" style={{ width: (ev.coverage.value ?? 0) + "%" }} /></span>
-              </button>
-            )}
+      <div className="exo-row exo-row-2">
+        <Panel id="exo-readiness" title="Framework readiness" actions={
+          <div className="exo-actions">
+            {ready.frameworks.length > 0 && <ViewToggle table={readinessTable} onChange={setReadinessTable} label="framework readiness" />}
+            <OpenPage href={href("control-crosswalk")} label="Crosswalk" />
           </div>
+        }>
+          {ready.state === "no-data" ? (
+            <><p className="exo-empty">No requirements mapped yet. Load a framework or link controls to requirements.</p>
+              <a className="exo-cta" href={href("control-crosswalk")}>Open Crosswalk</a></>
+          ) : readinessTable ? (
+            <div className="exo-table-wrap">
+              <table className="exo-table" data-readiness-table="">
+                <caption className="sr-only">Requirements by framework</caption>
+                <thead><tr><th scope="col">Framework</th><th scope="col">Ready</th><th scope="col">Covered</th><th scope="col">Partial</th><th scope="col">Gap</th></tr></thead>
+                <tbody>{ready.frameworks.map((f) => (
+                  <tr key={f.id}><th scope="row"><button type="button" className="exo-link" onClick={() => readinessDrill(f.id)}>{f.title}</button></th>
+                    <td className="tabular-nums">{f.value === null ? "No data" : f.value + "%"}</td><td className="tabular-nums">{f.Covered}</td><td className="tabular-nums">{f.Partial}</td><td className="tabular-nums">{f.Gap}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : (
+            <ul className="exo-bars-h">
+              {ready.frameworks.map((f) => (
+                <li key={f.id}>
+                  <button type="button" className="exo-bar-row" onClick={() => readinessDrill(f.id)}
+                    aria-label={f.title + ": " + (f.value === null ? "no requirements" : f.value + " percent ready, " + f.Gap + " gaps, " + f.Partial + " partial") + ". Show requirements."}>
+                    <span className="exo-bar-name">{f.title}</span>
+                    <span className="exo-bar-value tabular-nums">{f.value === null ? "No data" : f.value + "%"}</span>
+                    <span className="exo-progress" aria-hidden="true">
+                      <span data-tone="success" style={{ width: (f.total ? (f.Covered / f.total) * 100 : 0) + "%" }} />
+                      <span data-tone="warning" style={{ width: (f.total ? (f.Partial / f.total) * 100 : 0) + "%" }} />
+                    </span>
+                    <span className="exo-bar-detail">{f.Gap} gaps · {f.Partial} partial</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {ready.source === "baseline" && <p className="exo-note">Baseline requirement library. Load a framework for framework specific readiness.</p>}
         </Panel>
 
         <TrendPanel trend={d.trend} velocity={d.velocity} sample={sample} />

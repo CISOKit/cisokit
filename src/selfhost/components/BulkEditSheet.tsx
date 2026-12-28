@@ -17,10 +17,10 @@ export function BulkEditSheet({ title, edit, ids, names, onApply, onClose }: {
   const field = bulkField(edit);
   return <ActionDialog title={title} drawer={!!field} field={field} submit={field ? "Apply changes" : title}
     description={<div className="grid gap-3">
-      <strong>{ids.length} selected {ids.length === 1 ? "record" : "records"}</strong>
+      <details open className="compliance-list"><summary>{ids.length} selected {ids.length === 1 ? "record" : "records"}</summary>
       <ul className="max-h-48 overflow-auto break-words" tabIndex={0} aria-label="Records to update">
         {names.map((name, index) => <li key={ids[index]}>{name}</li>)}
-      </ul>
+      </ul></details>
       {edit === "Owner" ? "This replaces the current owner on each record." :
         edit === "Cadence days" ? "Set the interval for each control to 1 through 9999 days." :
         edit === "Rejected" ? "Reject access for these accounts and initiate any required removal work?" :

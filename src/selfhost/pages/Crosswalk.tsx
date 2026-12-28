@@ -28,7 +28,7 @@ const PILL: Record<StatusWord, string> = {
   "Not started": "bg-muted text-muted-foreground border-border",
 };
 
-export function StatusPill({ status, className = "", notStarted = false, inline = false }: { inline?: boolean; status: CrosswalkStatus | StatusWord; className?: string; notStarted?: boolean }) {
+export function StatusPill({ status, className = "", notStarted = false, inline = false, embedded = false }: { embedded?: boolean; inline?: boolean; status: CrosswalkStatus | StatusWord; className?: string; notStarted?: boolean }) {
   // Before any control is linked, a gap is "not started" rather than failing (same vocabulary as the Overview matrix).
   const word = notStarted && status === "Gap" ? "Not started" : status === "Covered" ? "Met" : (status as StatusWord);
   const hint = {
@@ -43,7 +43,7 @@ export function StatusPill({ status, className = "", notStarted = false, inline 
       title={inline ? undefined : hint}
       role={inline ? undefined : "note"}
       aria-label={inline ? undefined : word + ". " + hint}
-      tabIndex={inline ? undefined : 0}
+      tabIndex={inline || embedded ? undefined : 0}
       className={
         "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold whitespace-nowrap " +
         PILL[word] +
@@ -131,6 +131,15 @@ export function OverlapBadge({ count }: { count: number }) {
   </span>;
 }
 
+/** The frame resets filters. Segment and legend links remain independent targets. */
+function CoverageChart({ children, title, library }: { children: ReactNode; title: string; library?: string }) {
+  return <div className="coverage-chart">
+    <a className="coverage-all" aria-label={"Show all requirements for " + title}
+      href={(library ? "?framework=" + encodeURIComponent(library) : "?") + "#coverage-table"} />
+    {children}
+  </div>;
+}
+
 const stages = {
   Mapped: (row: CoverageRow) => row.controls.length > 0,
   Tested: (row: CoverageRow) => row.controls.some(c => c.tested || c.ready),
@@ -185,7 +194,7 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
   const requested = view.status === "Covered" ? "Met" : notStarted && view.status === "Gap" ? "Not started" : view.status;
   const status = statuses.includes(requested) ? requested : "";
   const query = view.q.trim().toLowerCase();
-  const stage = Object.entries(stages).find(([name]) => name === view.stage);
+  const stage = Object.entries({ ...stages, Unlinked: (row: CoverageRow) => !stages.Mapped(row) }).find(([name]) => name === view.stage);
   const shown = source.filter(r => (!stage || stage[1](r)) && (!status || label(r) === status) &&
     [r.requirement, r.ref, r.library, ...r.controls.map(c => c.title)].join(" ").toLowerCase().includes(query));
   if (view.sort === "az") shown.sort((a, b) => a.requirement.localeCompare(b.requirement));
@@ -225,18 +234,22 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
         </div>
       </div>
       {!library && source.length >= 5 && <div className="grid gap-4 md:grid-cols-2">
-        <Chart bare heading="h3" title="Requirements by status" counts={Object.fromEntries(
-          statuses.map(name => [name, source.filter(row => label(row) === name).length]))} />
-        <Chart bare heading="h3" title="Control links by requirement" counts={{
-          Linked: source.filter(stages.Mapped).length,
-          Unlinked: source.filter(row => !stages.Mapped(row)).length,
-        }} />
+        <CoverageChart title="Requirements by status">
+          <Chart bare heading="h3" title="Requirements by status" hrefFor={name => "?status=" + encodeURIComponent(name) + "#coverage-table"} counts={Object.fromEntries(
+            statuses.map(name => [name, source.filter(row => label(row) === name).length]))} />
+        </CoverageChart>
+        <CoverageChart title="Control links by requirement">
+          <Chart bare heading="h3" title="Control links by requirement" hrefFor={name => "?stage=" + (name === "Linked" ? "Mapped" : "Unlinked") + "#coverage-table"} counts={{
+            Linked: source.filter(stages.Mapped).length,
+            Unlinked: source.filter(row => !stages.Mapped(row)).length,
+          }} />
+        </CoverageChart>
       </div>}
       <div role="group" aria-label="Requirement progress" className="grid gap-3 sm:grid-cols-3">
         {Object.entries(stages).map(([name, matches]) => {
           const count = source.filter(matches).length;
           const percent = source.length ? Math.round(100 * count / source.length) : null;
-          return <button type="button" key={name} aria-pressed={stage?.[0] === name} disabled={!source.length}
+          return <button type="button" key={name} aria-pressed={stage?.[0] === name}
             className="grid gap-2 rounded-lg border border-border p-3 text-left aria-pressed:border-primary"
             onClick={() => change("stage", stage?.[0] === name ? "" : name, true)}>
             <span className="flex justify-between gap-2"><strong>{name}</strong>
@@ -280,18 +293,20 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
             Each reference is an illustrative link. Status describes the baseline requirement only. Check the full
             scope with your reviewer.
           </p>
-          <Chart
-            bare
-            heading="h3"
-            title={library + " supporting evidence"} tooltip
-            hrefFor={name => "?framework=" + encodeURIComponent(library) + "&status=" + encodeURIComponent(name) + "#coverage-table"}
-            counts={Object.fromEntries(
-              (["Covered", "Partial", "Gap"] as const).map((status) => [
-                notStarted && status === "Gap" ? "Not started" : statusWord(status),
-                selected.filter((row) => row.status === status).length,
-              ]),
-            )}
-          />
+          <CoverageChart title={library + " supporting evidence"} library={library}>
+            <Chart
+              bare
+              heading="h3"
+              title={library + " supporting evidence"} tooltip
+              hrefFor={name => "?framework=" + encodeURIComponent(library) + "&status=" + encodeURIComponent(name) + "#coverage-table"}
+              counts={Object.fromEntries(
+                (["Covered", "Partial", "Gap"] as const).map((status) => [
+                  notStarted && status === "Gap" ? "Not started" : statusWord(status),
+                  selected.filter((row) => row.status === status).length,
+                ]),
+              )}
+            />
+          </CoverageChart>
         </>
       )}
       <div
@@ -335,14 +350,18 @@ export function CoverageTable({ rows: initial, children, frameworkNames }: { fra
                 </th>
                 {library && <td className={CELL + " font-mono tabular-nums whitespace-nowrap"}>{r.ref}</td>}
                 <td className={CELL}>
-                  <StatusPill status={r.status} notStarted={notStarted} />
+                  <button type="button" className="compliance-action" aria-haspopup="dialog" onClick={event => { event.stopPropagation(); show(r.requirement); }}>
+                    <StatusPill embedded status={r.status} notStarted={notStarted} />
+                  </button>
                   <div className="mt-1 text-xs text-muted-foreground">{stages.Verified(r) ? "Verified" : stages.Tested(r) ? "Tested" : stages.Mapped(r) ? "Mapped only" : "Unmapped"}</div>
                 </td>
                 <td className={CELL}>
                   {r.controls.length
                     ? <ul className="fw-control-stack">{r.controls.map((c) => <li key={c.id}>
                       <span>{c.title} <span className="text-muted-foreground">({c.reason.toLowerCase()})</span></span>
-                      {frameworkNames && <OverlapBadge count={frameworkNames.get(c.id)?.length ?? 0} />}
+                      {frameworkNames && <button type="button" className="compliance-action" aria-haspopup="dialog" onClick={event => { event.stopPropagation(); show(r.requirement); }}>
+                        <OverlapBadge count={frameworkNames.get(c.id)?.length ?? 0} />
+                      </button>}
                     </li>)}</ul>
                     : "No control linked"}
                 </td>

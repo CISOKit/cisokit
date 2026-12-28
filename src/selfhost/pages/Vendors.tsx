@@ -18,7 +18,7 @@ export function reviewDaysOverdue(r:Row, today=new Date().toISOString().slice(0,
 export function Vendors({r,evidence,writable}:{r:Row;evidence:Row[];writable:boolean}) {
   const late = reviewDaysOverdue(r);
   return <>
-    {late>0 && <p role="note"><strong>Review overdue by {late} {late===1?"day":"days"}.</strong> Send the next questionnaire round and record a decision.</p>}
+    {late>0 && <details open className="admin-panel"><summary><strong>Review overdue by {late} {late===1?"day":"days"}.</strong></summary>Send the next questionnaire round and record a decision.</details>}
     {r.Tier && <p>Default review interval {r.Tier==="Critical"?180:r.Tier==="Low"?730:365} days</p>}
     <Questionnaire key={r.id+r.updated} vendor={sample ? undefined : {id:r.id,updated:r.updated}} rounds={(r.rounds || []) as unknown as Round[]} evidence={evidence} writable={writable}
       save={body => api("vendors/" + r.id + "/questionnaire", {...body, updated:r.updated})} />

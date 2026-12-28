@@ -1,6 +1,7 @@
 // Framework views built on the loaded packs: filter pills, mapped badges, the Unified Crosswalk,
 // the single framework view and the Overview readiness cards. Every count comes from the server.
 import { useEffect, useMemo, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { sample } from "../api";
 import { ArrowRight, Layers } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
@@ -48,25 +49,30 @@ export function MappedBadges({ control, frameworks, limit = 0 }: { control: Fram
   return (
     <span className="fw-mapped">
       {shown.map(({ f, codes }) => (
-        <span key={f.id} className="fw-map-badge" data-framework={f.id} title={f.shortName + ": " + codes.join(", ")}>
+        <a key={f.id} href={packHref(sample ? "/sample/crosswalk" : "/control-crosswalk", f.id)} className="fw-map-badge" data-framework={f.id} title={f.shortName + ": " + codes.join(", ")}>
           <b>{f.shortName}</b>
           <span>{codes.slice(0, 3).join(", ")}{codes.length > 3 ? " +" + (codes.length - 3) : ""}</span>
-        </span>
+        </a>
       ))}
-      {limit > 0 && groups.length > limit && <span className="fw-map-more">+{groups.length - limit} more</span>}
+      {limit > 0 && groups.length > limit && <a href={controlHref(control.id)} className="fw-map-more">+{groups.length - limit} more</a>}
     </span>
   );
 }
 
 /** Compact framework names for a Controls row. */
 export function FrameworkNameBadges({ names, limit = 2 }: { names: string[]; limit?: number }) {
-  if (!names.length) return <span className="fw-count-pill" data-overlap={0}>No frameworks</span>;
   return (
-    <span className="fw-mapped fw-mapped-compact" title={names.join(", ")}>
-      <span className="fw-count-pill" data-overlap={names.length}>{names.length + (names.length === 1 ? " framework" : " frameworks")}</span>
-      {names.slice(0, limit).map((n) => <span key={n} className="fw-name-badge">{n}</span>)}
-      {names.length > limit && <span className="fw-map-more">+{names.length - limit}</span>}
-    </span>
+    <Popover><PopoverTrigger asChild>
+      <button type="button" className="compliance-action fw-mapped fw-mapped-compact" title="View framework mappings">
+        <span className="fw-count-pill" data-overlap={names.length}>{names.length ? names.length + (names.length === 1 ? " framework" : " frameworks") : "No frameworks"}</span>
+        {names.slice(0, limit).map((n) => <span key={n} className="fw-name-badge">{n}</span>)}
+        {names.length > limit && <span className="fw-map-more">+{names.length - limit}</span>}
+      </button>
+    </PopoverTrigger><PopoverContent align="start" className="max-h-72 overflow-auto">
+      <strong>Framework mappings</strong>
+      {names.length ? <ul>{names.map(name => <li key={name}>{name}</li>)}</ul>
+        : <p>No loaded framework maps a requirement to this control.</p>}
+    </PopoverContent></Popover>
   );
 }
 
@@ -80,11 +86,11 @@ function ReadinessBar({ value, label }: { value: number; label: string }) {
 
 function Totals({ totals, select }: { select:(value:string)=>void; totals: Record<RequirementStatus, number> }) {
   return (
-    <dl className="fw-totals" aria-label="Requirement status">
+    <div role="group" className="fw-totals" aria-label="Requirement status">
       {STATUSES.map((s) => (
-        <div key={s}><dt><StatusPill status={s} /></dt><dd><button type="button" className="metric-count" aria-label={"Show " + totals[s] + " " + s.toLowerCase() + " requirements"} title={"Show " + s.toLowerCase() + " requirements"} onClick={() => select(s)}>{totals[s] ?? 0}</button></dd></div>
+        <button key={s} type="button" className="metric-count inline-flex items-center gap-1.5" aria-label={"Show " + totals[s] + " " + s.toLowerCase() + " requirements"} title={"Show " + s.toLowerCase() + " requirements"} onClick={() => select(s)}><StatusPill inline status={s} />{totals[s] ?? 0}</button>
       ))}
-    </dl>
+    </div>
   );
 }
 
@@ -137,7 +143,7 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
           <table className="fw-table"><thead><tr><th>Framework</th><th>Requirement</th><th>Status</th><th>Controls</th></tr></thead>
             <tbody>{requirements.map(({f,r,ids}) => <tr key={JSON.stringify([f.id,r.code,ids])}>
               <td><a href={packHref(sample ? "/sample/crosswalk" : "/control-crosswalk",f.id)}>{f.shortName}</a></td>
-              <th scope="row">{r.code} {r.title}</th><td><StatusPill status={r.status}/></td>
+              <th scope="row">{r.code} {r.title}</th><td><button type="button" className="compliance-action" title="Filter by requirement status" onClick={() => setFilter(filter === r.status ? "" : r.status)}><StatusPill embedded status={r.status}/></button></td>
               <td>{ids.length ? ids.map(id => <a key={id} className="block" href={controlHref(id)}>{titles.get(id) || "Control"}</a>) : "No control linked"}</td>
             </tr>)}
             {!requirements.length && <tr><td colSpan={4}>No matching requirements.</td></tr>}</tbody>
@@ -165,9 +171,9 @@ export function UnifiedCrosswalk({ state }: { state: FrameworkState }) {
                 <th scope="row">
                   <a href={controlHref(c.id)} className="fw-control-link">{c.title}</a>
                   <span className="fw-sub">{[c.key, c.domain].filter(Boolean).join(" | ")}</span>
-                  <OverlapBadge count={c.frameworks.length} />
+                  <a href={controlHref(c.id)}><OverlapBadge count={c.frameworks.length} /></a>
                 </th>
-                <td><StatusPill status={c.ready ? "Covered" : c.testResult === "Failed" ? "Gap" : "Partial"} /><span className="fw-sub">{c.reason}</span></td>
+                <td><a href={controlHref(c.id)}><StatusPill embedded status={c.ready ? "Covered" : c.testResult === "Failed" ? "Gap" : "Partial"} /></a><span className="fw-sub">{c.reason}</span></td>
                 <td><MappedBadges control={c} frameworks={frameworks} /></td>
               </tr>
             ))}
@@ -191,7 +197,10 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
   const overlap = new Map(state.controls.map(c => [c.id, c.frameworks.length]));
   const titles = useMemo(() => new Map(state.controls.map((c) => [c.id, c.title])), [state.controls]);
   const words = query.trim().toLowerCase();
-  const shown = framework.requirements.filter((r) => (!domain || r.domain === domain) && (!status || r.status === status) &&
+  const tested = new Set(state.controls.filter(c => c.tested).map(c => c.id));
+  const hasTest = (r: LoadedFramework["requirements"][number]) => r.controls.some(id => tested.has(id));
+  const shown = framework.requirements.filter((r) => (!domain || r.domain === domain) &&
+    (status === "Mapped" ? r.controls.length > 0 : status === "Tested" ? hasTest(r) : !status || r.status === status) &&
     (!words || [r.code, r.title, r.summary ?? "", r.domain, ...r.controls.map((id) => titles.get(id) ?? "")].join(" ").toLowerCase().includes(words)));
   function showStatus(value:string) {
     setStatus(value);
@@ -199,8 +208,7 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
     setQuery("");
     document.getElementById("pack-results")?.focus();
   }
-  const tested = new Set(state.controls.filter(c => c.tested).map(c => c.id));
-  const testedCount = framework.requirements.filter(r => r.controls.some(id => tested.has(id))).length;
+  const testedCount = framework.requirements.filter(hasTest).length;
   const domains = framework.domains;
   const domainTotals = (name: string) => {
     const rows = framework.requirements.filter((r) => r.domain === name);
@@ -214,12 +222,23 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
           <h3 className="!m-0">{framework.name}</h3>
           <p className="!m-0 text-sm text-muted-foreground">{framework.version}. {framework.description}</p>
         </div>
-        <button type="button" className="fw-readiness" title="Show requirements met with passing tests and fresh evidence" onClick={() => showStatus("Covered")}>
-          <strong className="tabular-nums">{framework.readiness}%</strong>
-          <span>ready</span>
-          <ReadinessBar value={framework.readiness} label={framework.shortName + " readiness"} />
-          <span className="text-xs text-muted-foreground">{framework.requirementCount} requirements &middot; {framework.mappedRequirements} mapped &middot; {testedCount} tested &middot; {framework.totals.Covered} verified</span>
-        </button>
+        <div className="grid gap-1">
+          <button type="button" className="fw-readiness"
+            aria-label={framework.readiness + "% ready " + framework.shortName + " readiness " + framework.readiness + " percent " + framework.requirementCount + " requirements \u00b7 " + framework.mappedRequirements + " mapped \u00b7 " + testedCount + " tested \u00b7 " + framework.totals.Covered + " verified"} title="Show requirements met with passing tests and fresh evidence" onClick={() => showStatus("Covered")}>
+            <strong className="tabular-nums">{framework.readiness}%</strong>
+            <span>ready</span>
+            <ReadinessBar value={framework.readiness} label={framework.shortName + " readiness"} />
+          </button>
+          <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
+            {[
+              ["", framework.requirementCount + " requirements"],
+              ["Mapped", framework.mappedRequirements + " mapped"],
+              ["Tested", testedCount + " tested"],
+              ["Covered", framework.totals.Covered + " verified"],
+            ].map(([value, label]) => <button key={value} type="button" className="compliance-action"
+              aria-pressed={status === value && !domain && !query} onClick={() => showStatus(value)}>{label}</button>)}
+          </div>
+        </div>
         <Totals select={showStatus} totals={framework.totals} />
       </div>
       <div className="fw-domain-grid" aria-label={framework.shortName + " domains"}>
@@ -251,7 +270,7 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
         </label>
         <label>Status
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All statuses</option>{STATUSES.map((s) => <option key={s} value={s}>{s === "Covered" ? "Met" : s}</option>)}
+            <option value="">All statuses</option><option>Mapped</option><option>Tested</option>{STATUSES.map((s) => <option key={s} value={s}>{s === "Covered" ? "Met" : s}</option>)}
           </select>
         </label>
       </div>
@@ -274,9 +293,9 @@ export function FrameworkRequirementsView({ framework, state }: { framework: Loa
                     </p>)}
                   </details> : null}
                   <span className="fw-sub">{r.domain}</span></th>
-                <td><StatusPill status={r.status} /></td>
+                <td><button type="button" className="compliance-action" title="Filter by requirement status" onClick={() => showStatus(status === r.status ? "" : r.status)}><StatusPill embedded status={r.status} /></button></td>
                 <td>{r.controls.length
-                  ? <ul className="fw-control-stack">{r.controls.map((id) => <li key={id}><a href={controlHref(id)}>{titles.get(id) ?? "Control"}</a><OverlapBadge count={overlap.get(id) ?? 0} /></li>)}</ul>
+                  ? <ul className="fw-control-stack">{r.controls.map((id) => <li key={id}><a href={controlHref(id)}>{titles.get(id) ?? "Control"}</a><a href={controlHref(id)}><OverlapBadge count={overlap.get(id) ?? 0} /></a></li>)}</ul>
                   : <span className="text-muted-foreground">No control loaded</span>}</td>
               </tr>
             ))}
@@ -363,7 +382,7 @@ export function ControlsFrameworkBar({ canLoad, enabled, total }: { canLoad: boo
         <p className="!m-0 text-sm text-muted-foreground">
           <Layers size={14} aria-hidden="true" className="mr-1 inline" />
           {formalFrameworks(state).length
-            ? state.totals.controls + " shared controls cover " + state.totals.requirements.toLocaleString() + " requirements across " + frameworks.length + " loaded frameworks."
+            ? <a href={sample ? "/sample/crosswalk" : "/control-crosswalk"}>{state.totals.controls} shared controls cover {state.totals.requirements.toLocaleString()} requirements across {frameworks.length} loaded frameworks.</a>
             : canLoad ? "Load a framework to filter controls by requirement." : "Shared controls"}
         </p>
         <ManageFrameworks canLoad={canLoad} />
@@ -397,8 +416,8 @@ export function LoadedFrameworkReadiness({ canLoad, enabled, crosswalk }: { canL
         <div className="grid gap-1">
           <h2 id="fw-readiness-title" className="!m-0">Framework readiness</h2>
           <p className="!m-0 text-sm text-muted-foreground">
-            {frameworks.length} loaded {frameworks.length === 1 ? "framework" : "frameworks"} share {state.totals.controls} controls
-            across {state.totals.requirements.toLocaleString()} requirements. Select a framework to see its requirements.
+            <a href={crosswalk}>{frameworks.length} loaded {frameworks.length === 1 ? "framework" : "frameworks"} share {state.totals.controls} controls
+            across {state.totals.requirements.toLocaleString()} requirements.</a> Select a framework to see its requirements.
           </p>
         </div>
         <ManageFrameworks canLoad={canLoad} />

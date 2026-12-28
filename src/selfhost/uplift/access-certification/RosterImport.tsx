@@ -46,7 +46,7 @@ export function RosterImport({refresh}:{refresh:()=>Promise<void>}) {
         "Could not confirm the import. Reload to check before retrying.");
     } finally { setBusy(false); }
   }
-  return <details className="border-t pt-3">
+  return <details className="admin-panel">
     <summary className="cursor-pointer font-medium">Import a CSV roster</summary>
     <p className="my-2 text-sm">Use one Email column and up to 500 accounts. Optional columns include Name, Department, Role, Last login (YYYY-MM-DD) and MFA (yes or no). Flags guide the reviewer. Every account starts pending.</p>
     <form onSubmit={inspect} onChange={()=>{setDraft(undefined);setError("");setNotice("");}}>
@@ -61,7 +61,7 @@ export function RosterImport({refresh}:{refresh:()=>Promise<void>}) {
       </fieldset>
     </form>
     {draft && <div className="my-3 grid min-w-0 gap-2">
-      <strong>{draft.preview.rows.length} rows · {draft.preview.rows.filter(r=>r.flags.length).length} flagged · {draft.preview.errors.length} errors</strong>
+      <details open><summary><strong>{draft.preview.rows.length} rows · {draft.preview.rows.filter(r=>r.flags.length).length} flagged · {draft.preview.errors.length} errors</strong></summary>
       {!!draft.preview.errors.length && <ul role="alert" className="max-h-40 overflow-auto">
         {draft.preview.errors.map((message,i)=><li key={i}>{message}</li>)}</ul>}
       {!!draft.preview.rows.length && <div className="max-h-72 overflow-auto">
@@ -74,6 +74,7 @@ export function RosterImport({refresh}:{refresh:()=>Promise<void>}) {
           </tr>)}</tbody>
         </table>
       </div>}
+      </details>
       {draft.preview.revision && <button disabled={busy} onClick={commit}>Import {draft.preview.rows.length} accounts</button>}
     </div>}
     {busy && <p role="status">Processing roster…</p>}

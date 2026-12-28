@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { ScheduledCollection } from "../uplift/scheduled-collection/ScheduledCollection";
+import { MetricDetails, MetricValue } from "../uplift/vendors/MetricDetails";
 import Surface from "@/components/primitives/Surface";
 import { RosterImport, type AccountFacts } from "../uplift/access-certification/RosterImport";
 
@@ -21,7 +22,12 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
   const accounts = new Map(rows.map(r => [r.id,r]));
   const signed = new Set(rows.flatMap(r=>r.review?.attestation ? r.review.members : []));
   const removals = rows.filter(r=>r.Decision==="Rejected");
-  const outstanding = removals.filter(r=>!r.reconciliation).length;
+  const metrics: [string, AccessEntry[]][] = [
+    ["Accounts signed", rows.filter(r => signed.has(r.id))],
+    ["Pending decisions", rows.filter(r => r.Decision === "Pending")],
+    ["Removals awaiting verification", removals.filter(r => !r.reconciliation)],
+    ["Verified", removals.filter(r => r.reconciliation)],
+  ];
   function form(row:AccessEntry, attest:boolean) {
     const field = attest ? "statement" : "note";
     const key = field+row.id;
@@ -54,7 +60,16 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
     <h2>Attestation and reconciliation</h2>
     {admin && <ScheduledCollection refresh={refresh}/>}
     {admin && <RosterImport refresh={refresh}/>}
-    {rows.length>0 && <p>{signed.size} of {rows.length} accounts signed · {rows.filter(r=>r.Decision==="Pending").length} pending decisions · {outstanding} removals awaiting verification · {removals.length-outstanding} verified</p>}
+    {rows.length > 0 && <div className="admin-metrics">{metrics.map(([label, entries]) =>
+      <MetricDetails tile key={label} title={label}
+        accessibleName={entries.length + (label === "Accounts signed" ? " of " + rows.length : "") + " " + label.toLowerCase()} trigger={<MetricValue label={label}
+        value={label === "Accounts signed" ? entries.length + " of " + rows.length : entries.length}/>}>
+        {entries.length ? <ul>{entries.map(r => <li key={r.id}>
+          <strong>{r.Account || "Missing account"}</strong> · {r.System} · {r.Decision}
+          <p>{r.campaign} · {r.Reviewer || "Unassigned"}</p>
+          {r.reconciliation && <p>Verified by {r.reconciliation.verifiedBy} · {r.reconciliation.note}</p>}
+        </li>)}</ul> : <p>No matching accounts.</p>}
+      </MetricDetails>)}</div>}
     <details><summary>Signature and removal rules</summary><p>Assign the reviewer's sign-in email. An approved account with an exception note counts as an exception.
       Signing locks campaign decisions. Start another campaign for changes.
       Remove rejected accounts in the source system, then record what you checked. Verification closes linked removal tasks.</p></details>
@@ -63,9 +78,9 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
       const {attestation, counts, canAttest} = r.review;
       const members = r.review.members.flatMap(id=>accounts.get(id) ?? []).sort((a,b)=>(b.roster?.flags.length ?? 0)-(a.roster?.flags.length ?? 0));
       const verified = members.filter(m=>m.Decision==="Rejected" && m.reconciliation).length;
-      return <details key={r.id} className="border-t pt-2">
+      return <details key={r.id} className="admin-panel">
         <summary className="cursor-pointer font-medium">{r.System || "No system"} - {r.Reviewer || "Unassigned"} {r.campaign} - {attestation ? "Attested" : "Unsigned"}</summary>
-        <p>{counts.approved} approved, {counts.revoked} marked for revocation ({verified} verified), {counts.exceptions} exceptions, {counts.pending} pending</p>
+        <details open><summary>{counts.approved} approved, {counts.revoked} marked for revocation ({verified} verified), {counts.exceptions} exceptions, {counts.pending} pending</summary>
         {r.roster?.directoryId ? <p>SCIM directory snapshot</p> : r.roster && <p>Import checks · {r.roster.days} days of inactivity · MFA checks {r.roster.requireMfa?"on":"off"} · {members.filter(m=>m.roster?.flags.length).length} flagged</p>}
         <ul className="mb-3 text-sm">
           {members.map(member => {
@@ -76,7 +91,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
                 {!!facts.flags.length && <strong className="block">{facts.flags.join(" · ")}</strong>}</div>}
             </li>;
           })}
-        </ul>
+        </ul></details>
         {attestation ? <>
           <p>Signed by <strong>{attestation.reviewer}</strong> on <time dateTime={attestation.at}>{new Date(attestation.at).toLocaleString()}</time></p>
           <p className="whitespace-pre-wrap break-words">{attestation.statement}</p>
@@ -85,7 +100,7 @@ export function AccessReview({rows, refresh, admin=false}:{rows:AccessEntry[]; r
         {result("statement"+r.id)}
       </details>;
     })}
-    {removals.map(r => <details key={"verify"+r.id} className="border-t pt-2">
+    {removals.map(r => <details key={"verify"+r.id} className="admin-panel">
       <summary className="cursor-pointer">{r.Account} - {r.System} {r.campaign} - {r.reconciliation ? "Removal verified" : "Awaiting verification"}</summary>
       {r.reconciliation ? <>
         <p>Removal verified by <strong>{r.reconciliation.verifiedBy}</strong> on <time dateTime={r.reconciliation.at}>{new Date(r.reconciliation.at).toLocaleString()}</time></p>

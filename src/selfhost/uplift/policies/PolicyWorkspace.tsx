@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { FileText, Plus } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
-import { Badge } from "@/components/ui/badge";
+import { badgeVariants } from "@/components/ui/badge";
 import { DataTable } from "@/components/ui/DataTable";
 import { Drawer, useDrawerParam } from "@/components/ui/drawer";
 import { EmptyState, RowButton } from "@/components/ui/empty-state";
@@ -76,6 +76,7 @@ export function PolicyWorkspace({ role, onChanged }: { role: string | null; onCh
   const [failed, setFailed] = useState(false);
   const [stage, setStage] = useState("");
   const [notice, setNotice] = useState("");
+  const [section, setSection] = useState<"overview" | "versions" | "acknowledgements">("overview");
   const [creating, setCreating] = useState(false);
   const [reading, setReading] = useState<{ id: string; title: string; version: number } | null>(null);
   const [selected, openPolicy, closePolicy] = useDrawerParam("policy");
@@ -102,21 +103,22 @@ export function PolicyWorkspace({ role, onChanged }: { role: string | null; onCh
   const policies = workspace.policies;
   const current = selected ? policies.find(p => p.id === selected) ?? null : null;
   const shown = stage ? policies.filter(p => p.stage === stage) : policies;
-  const open = (id: string) => { setCreating(false); openPolicy(id); };
+  const open = (id: string, tab: typeof section = "overview") => { setSection(tab); setCreating(false); openPolicy(id); };
   const columns = [
     { label: "Policy", sortValue: (p: PolicySummary) => p.title, render: (p: PolicySummary) =>
       <button type="button" className="!w-auto !border-0 !bg-transparent !p-0 text-left font-medium text-primary underline-offset-2 hover:underline"
         onClick={() => open(p.id)} data-open-policy={p.id}>{p.title}</button> },
-    { label: "Stage", facet: true, sortValue: (p: PolicySummary) => p.stage, render: (p: PolicySummary) => <Badge variant={stageBadge(p.stage)}>{p.stage}</Badge> },
+    { label: "Stage", facet: true, sortValue: (p: PolicySummary) => p.stage, render: (p: PolicySummary) => <button type="button" className="compliance-action" onClick={() => open(p.id)}><span className={badgeVariants({variant:stageBadge(p.stage)})}>{p.stage}</span></button> },
     { label: "Type", facet: true, sortValue: (p: PolicySummary) => p["Policy type"] || "Not classified", render: (p: PolicySummary) => p["Policy type"] || <span className="text-muted-foreground">Not classified</span> },
     { label: "Classification", facet: true, sortValue: (p: PolicySummary) => p.Classification || "Not classified", render: (p: PolicySummary) => p.Classification || <span className="text-muted-foreground">Not set</span> },
     { label: "Owner", sortValue: (p: PolicySummary) => p.Owner || "", render: (p: PolicySummary) => p.Owner || <span className="text-muted-foreground">Not assigned</span> },
     { label: "In force", className: "tabular-nums", sortValue: (p: PolicySummary) => p.published?.version ?? 0,
-      render: (p: PolicySummary) => p.published ? "v" + p.published.version + ", " + day(p.published.publishedAt) : <span className="text-muted-foreground">Not published</span> },
+      render: (p: PolicySummary) => p.published ? <button type="button" className="compliance-action" onClick={() => open(p.id, "versions")}>v{p.published.version}, {day(p.published.publishedAt)}</button> : <span className="text-muted-foreground">Not published</span> },
     { label: "Acknowledged", className: "tabular-nums", sortValue: (p: PolicySummary) => p.campaign?.status === "Open" ? p.campaign.progress.percent : p.acknowledged,
-      render: (p: PolicySummary) => p.campaign?.status === "Open"
+      render: (p: PolicySummary) => p.published ? <button type="button" className="compliance-action" onClick={() => open(p.id, "acknowledgements")}>
+        {p.campaign?.status === "Open"
         ? <span className={p.campaign.progress.overdue ? "text-destructive" : undefined}>{p.campaign.progress.acknowledged} of {p.campaign.progress.total}{p.campaign.progress.overdue ? ", overdue" : ""}</span>
-        : p.published ? String(p.acknowledged) : <span className="text-muted-foreground">After publication</span> },
+        : p.acknowledged}</button> : <span className="text-muted-foreground">After publication</span> },
     { label: "Next review", className: "tabular-nums", sortValue: (p: PolicySummary) => p["Review date"] || "9999", render: (p: PolicySummary) => day(p["Review date"]) },
   ];
 
@@ -141,21 +143,21 @@ export function PolicyWorkspace({ role, onChanged }: { role: string | null; onCh
     </div>
     {notice && <p role="status" className="!m-0 text-sm">{notice}</p>}
     {workspace.mine.length > 0 && <section aria-label="Your acknowledgements" className="grid gap-2 rounded-lg border border-info/40 bg-info/5 p-3" data-policy-mine="">
-      <h3 className="!m-0 text-sm font-semibold">Waiting for your acknowledgement ({workspace.mine.length})</h3>
+      <details className="compliance-list" open><summary>Waiting for your acknowledgement ({workspace.mine.length})</summary>
       <ul className="!m-0 grid list-none gap-2 !p-0">
         {workspace.mine.map(m => <li key={m.policy} className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span><b>{m.title}</b> v{m.version}{m.dueDate ? ", due " + day(m.dueDate) : ""}{m.dueDate && m.dueDate < workspace.today ? " (overdue)" : ""}</span>
           <RowButton primary onClick={() => setReading({ id: m.policy, title: m.title, version: m.version })}>Read and acknowledge</RowButton>
         </li>)}
-      </ul>
+      </ul></details>
     </section>}
     {policies.length === 0
       ? <EmptyState icon={FileText} message={writer ? "No policies yet. Draft one in Markdown, then send it for review." : "No policies yet."}
           action={writer ? "Draft a policy" : undefined} onAction={writer ? () => setCreating(true) : undefined} />
       : <DataTable rows={shown} columns={columns} label="Policies by lifecycle stage" rowKey={p => p.id} />}
-    {(current || creating) && <PolicyDrawer key={creating ? "new" : current?.id} policy={creating ? null : current} creating={creating}
+    {(current || creating) && <PolicyDrawer initialTab={section} key={creating ? "new" : current?.id} policy={creating ? null : current} creating={creating}
       workspace={workspace} role={role}
-      onClose={() => { setCreating(false); closePolicy(); }}
+      onClose={() => { setSection("overview"); setCreating(false); closePolicy(); }}
       onChanged={changed}
       onRead={p => p.published && setReading({ id: p.id, title: p.published.title, version: p.published.version })}
       onCreated={(id, message) => { setCreating(false); void changed(message).then(() => openPolicy(id)); }} />}

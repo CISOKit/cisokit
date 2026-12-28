@@ -1,0 +1,176 @@
+/*
+ * Drill-down tiles, filter chips and quiet buttons for the risk, audit,
+ * reporting and trust pages. Selectors are scoped to the three Self-Hosted
+ * layouts so they outrank the class-less button defaults in style.css.
+ */
+
+/* Metric tile: a link or button that opens the records behind the number. */
+.drill-tile {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 0.15rem;
+  min-width: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: 0.6rem;
+  background: rgb(var(--card));
+  color: rgb(var(--foreground));
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease, background-color 150ms ease;
+}
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) :is(a, button).drill-tile,
+:is(a, button).drill-tile {
+  width: auto;
+  max-width: none;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: 0.6rem;
+  background: rgb(var(--card));
+  color: rgb(var(--foreground));
+  font-weight: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) :is(a, button).drill-tile:is(:hover, [aria-pressed="true"]),
+:is(a, button).drill-tile:is(:hover, [aria-pressed="true"]) {
+  border-color: rgb(var(--primary) / 0.55);
+  background: rgb(var(--primary) / 0.04);
+  box-shadow: 0 4px 14px -8px rgb(var(--foreground) / 0.35);
+  transform: translateY(-1px);
+}
+:is(a, button).drill-tile:focus-visible {
+  outline: 2px solid rgb(var(--ring));
+  outline-offset: 2px;
+}
+.drill-tile[data-tone="danger"] { border-color: rgb(var(--danger) / 0.35); }
+.drill-tile[data-tone="warning"] { border-color: rgb(var(--warning) / 0.35); }
+.drill-tile[data-tone="success"] { border-color: rgb(var(--success) / 0.35); }
+.drill-tile[data-empty] { border-style: dashed; }
+.drill-tile-label {
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+  color: rgb(var(--muted-foreground));
+}
+.drill-tile-value {
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+.drill-tile[data-tone="danger"] .drill-tile-value { color: rgb(var(--danger)); }
+.drill-tile[data-tone="warning"] .drill-tile-value { color: rgb(var(--warning)); }
+.drill-tile[data-tone="success"] .drill-tile-value { color: rgb(var(--success)); }
+.drill-tile-hint {
+  font-size: 0.72rem;
+  color: rgb(var(--muted-foreground));
+}
+:is(a, button).drill-tile:is(:hover, :focus-visible) .drill-tile-hint {
+  color: rgb(var(--ink-primary, var(--primary)));
+}
+.drill-tiles {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Filter chip: a pressed state toggles a local filter. */
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) button.drill-chip,
+button.drill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: auto;
+  min-height: 0;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: 999px;
+  background: rgb(var(--card));
+  color: rgb(var(--foreground));
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+button.drill-chip[data-tone="danger"] { border-color: rgb(var(--danger) / 0.35); color: rgb(var(--danger)); background: rgb(var(--danger) / 0.06); }
+button.drill-chip[data-tone="warning"] { border-color: rgb(var(--warning) / 0.35); color: rgb(var(--warning)); background: rgb(var(--warning) / 0.06); }
+button.drill-chip[data-tone="success"] { border-color: rgb(var(--success) / 0.35); color: rgb(var(--success)); background: rgb(var(--success) / 0.06); }
+button.drill-chip[data-tone="info"] { border-color: rgb(var(--info) / 0.35); color: rgb(var(--info)); background: rgb(var(--info) / 0.06); }
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) button.drill-chip:enabled:hover,
+button.drill-chip:enabled:hover {
+  border-color: rgb(var(--primary) / 0.6);
+}
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) button.drill-chip[aria-pressed="true"],
+button.drill-chip[aria-pressed="true"] {
+  border-color: rgb(var(--primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--primary));
+}
+button.drill-chip:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+/* Quiet outline button for secondary actions next to a primary one. */
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) :is(button, a).drill-quiet,
+:is(button, a).drill-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: 0.5rem;
+  background: rgb(var(--card));
+  color: rgb(var(--foreground));
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+:is(.review, .auditor-layout, .guest-layout) :is(main, dialog) :is(button:enabled, a).drill-quiet:hover,
+:is(button:enabled, a).drill-quiet:hover {
+  border-color: rgb(var(--border-strong));
+  background: rgb(var(--surface, var(--muted)));
+}
+:is(a, button).drill-quiet:visited { color: rgb(var(--foreground)); }
+
+/* Native file picker styled as a dashed drop target. */
+.drill-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: fit-content;
+  padding: 0.6rem 0.9rem;
+  border: 1px dashed rgb(var(--border-strong));
+  border-radius: 0.6rem;
+  background: rgb(var(--card));
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.drill-file:hover { border-color: rgb(var(--primary)); background: rgb(var(--primary) / 0.04); }
+.drill-file:focus-within { outline: 2px solid rgb(var(--ring)); outline-offset: 2px; }
+
+/* Even cards inside the audit and reporting panels. */
+.drill-card {
+  border: 1px solid rgb(var(--border));
+  border-radius: 0.6rem;
+  background: rgb(var(--card));
+  padding: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drill-tile, button.drill-chip, .drill-quiet, .drill-file { transition: none; }
+  :is(.review, .auditor-layout, .guest-layout) :is(main, dialog) :is(a, button).drill-tile:is(:hover, [aria-pressed="true"]),
+  :is(a, button).drill-tile:is(:hover, [aria-pressed="true"]) { transform: none; }
+}
+@media print {
+  .drill-tile { box-shadow: none; transform: none; }
+}

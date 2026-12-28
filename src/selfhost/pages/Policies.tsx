@@ -19,11 +19,13 @@ export function PolicyAcknowledgements({ policy, rows, people }: { policy: Row; 
   const current = rows.filter(row => row.policy === policy.id && String(row.version) === String(policy.version));
   const count = current.length;
   const actors = new Set(current.map(a=>a.actor?.toLowerCase()));
-  return <><p>Version {policy.version || 1}. {count} {count === 1 ? "acknowledgement" : "acknowledgements"} for this version.</p>
+  return <><details className="compliance-list"><summary>Version {policy.version || 1}. {count} {count === 1 ? "acknowledgement" : "acknowledgements"} for this version.</summary>
+    {count ? <ul>{current.map((a,i) => <li key={a.id || i}>{a.actor || "Unknown account"}</li>)}</ul> : <p>No acknowledgements recorded.</p>}
+  </details>
     {people && policy["Review state"]==="Approved" && <details><summary>Acknowledgement status</summary>
       {["Acknowledged","Pending","Departed"].map(label=>{
         const group = people.filter(p=>(p.Status==="Left"?"Departed":actors.has(p.Email?.toLowerCase())?"Acknowledged":"Pending")===label);
-        return <p key={label}>{label} ({group.length}) {group.map(p=>p.title).join(", ")}</p>;
+        return <details key={label} className="compliance-list" open><summary>{label} ({group.length})</summary>{group.map(p=>p.title).join(", ") || "No matching people."}</details>;
       })}
     </details>}</>;
 }
@@ -43,7 +45,10 @@ export function pendingPeople(policy: Row, rows: Row[], people: Row[] = []): Row
 export function AcknowledgedCount({ policy, rows, people }: { policy: Row; rows: Row[]; people?: Row[] }) {
   const [copied, setCopied] = useState("");
   const count = rows.filter(a => a.policy === policy.id && String(a.version) === String(policy.version)).length;
-  if (!people) return <span className="tabular-nums">{count}</span>;
+  if (!people) return <Popover>
+    <PopoverTrigger asChild><button type="button" className="compliance-action tabular-nums">{count}</button></PopoverTrigger>
+    <PopoverContent><PolicyAcknowledgements policy={policy} rows={rows}/></PopoverContent>
+  </Popover>;
   const pending = pendingPeople(policy, rows, people);
   const emails = pending.map(p => p.Email).filter(Boolean);
   const copy = () => navigator.clipboard?.writeText(emails.join(", "))

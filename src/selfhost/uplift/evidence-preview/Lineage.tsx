@@ -53,12 +53,15 @@ export function ReviewHistory({ reviews }: { reviews: LineageReview[] }) {
   if (!reviews.length) return <p className="!m-0 text-sm text-muted-foreground">No review decisions recorded yet.</p>;
   return <ol className="grid gap-1.5 text-sm">{[...reviews].reverse().map(review =>
     <li key={review.reviewId || review.reviewedAt} className="grid gap-0.5 border-l-2 border-border pl-3">
-      <span className="flex flex-wrap items-center gap-2">
-        <StatusChip label={decisionLabel(review)}/>
+      <div className="flex flex-wrap items-center gap-2">
+        <details className="compliance-list"><summary><StatusChip inline label={decisionLabel(review)}/></summary>
+          <span className="block break-all text-xs">SHA-256 {review.digest || "not recorded"}</span>
+          <span>{review.current ? "Applies to the current revision." : "Applies to an earlier revision."}</span>
+        </details>
         <span>{review.reviewer || "Unknown reviewer"} on {formatDay(review.reviewedAt)}</span>
         {review.version && <span className="text-xs text-muted-foreground">Version {review.version}</span>}
         <span className="text-xs text-muted-foreground">{review.current ? "Current decision" : "History"}</span>
-      </span>
+      </div>
       {review.note && <span className="whitespace-pre-wrap text-xs">{review.note}</span>}
     </li>)}</ol>;
 }
@@ -80,12 +83,17 @@ export function EvidenceLineage({ row }: { row: Row }) {
         <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Versions</h4>
         {lineage.versions.length ? <ol className="grid gap-2">{[...lineage.versions].reverse().map(v =>
           <li key={v.version} className="grid gap-1 text-sm">
-            <span className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <strong>Version {v.version}</strong>
-              {v.current && <StatusChip label="Current" tone="info"/>}
+              {v.current && <details className="compliance-list"><summary><StatusChip inline label="Current" tone="info"/></summary>
+                <span>{freshnessText(lineage.freshness)}</span>
+              </details>}
               <span>{v.form === "attestation" ? "Written attestation" : v.filename || "File"} · {formatDay(v.uploadedAt)}{v.uploadedBy && " · " + v.uploadedBy}</span>
-              {!!v.reviews.length && <span className="text-xs text-muted-foreground">{v.reviews.length} {v.reviews.length === 1 ? "decision" : "decisions"}</span>}
-            </span>
+              {!!v.reviews.length && <details className="compliance-list">
+                <summary>{v.reviews.length} {v.reviews.length === 1 ? "decision" : "decisions"}</summary>
+                <ReviewHistory reviews={lineage.reviews.filter(review => v.reviews.includes(review.reviewId))}/>
+              </details>}
+            </div>
             <code tabIndex={0} title="SHA-256 file fingerprint" className="text-xs [overflow-wrap:anywhere]">{v.digest || "No stored digest"}</code>
             {!v.current && v.previewKind && (previewing === v.version
               ? <EvidencePreview row={{ ...row, previewKind: v.previewKind, digest: v.digest || "" }} version={v.version} defaultOpen

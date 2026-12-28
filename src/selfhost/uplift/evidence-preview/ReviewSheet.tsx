@@ -43,7 +43,7 @@ export function ReviewSheet({ row, close, refresh }: { row: Row; close: () => vo
       {current.digest && <> · <code className="text-xs [overflow-wrap:anywhere]">SHA-256 {current.digest}</code></>}</p>}
     {row.previewKind ? <EvidencePreview row={row} defaultOpen compact/>
       : (row.object || String(row.inline) === "true") && <p className="text-sm">Inline preview is available for images and PDFs. Download this version to inspect it.</p>}
-    {(row.object || String(row.inline) === "true") && <a href={"/api/file/" + encodeURIComponent(row.id)}>Download this version</a>}
+    {(row.object || String(row.inline) === "true") && <a className="compliance-download" href={"/api/file/" + encodeURIComponent(row.id)}>Download this version</a>}
     <label>Decision<select value={decision} onChange={e => setDecision(e.target.value)}>
       <option>Reviewed</option>
       <option disabled={!independent}>Adequate</option>
@@ -53,7 +53,7 @@ export function ReviewSheet({ row, close, refresh }: { row: Row; close: () => vo
     {!independent && <p className="text-sm">Adequacy requires a sealed item and a reviewer other than the recorded uploader.</p>}
     {decision !== "Clear" && <label>Reason or requested changes<textarea name="note" maxLength={2000}
       defaultValue={row.note} required={decision !== "Reviewed"}/></label>}
-    {!!lineage?.reviews.length && <details>
+    {!!lineage?.reviews.length && <details className="compliance-list">
       <summary className="cursor-pointer text-sm font-semibold">Decision history ({lineage.reviews.length})</summary>
       <ReviewHistory reviews={lineage.reviews}/>
     </details>}

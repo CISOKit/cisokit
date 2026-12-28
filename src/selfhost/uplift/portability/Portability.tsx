@@ -80,10 +80,10 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
     });
   }
 
-  return <section className="grid gap-4" aria-labelledby="cloud-return">
+  return <section className="admin-work grid gap-4" aria-labelledby="cloud-return">
     <h3 id="cloud-return">Bring a Cloud workspace here</h3>
     <p>Only new records are added. Conflicts stay unchanged. Imported policies start as drafts, tests and decisions reset, and accounts and invitations stay separate. Local reports use local calculations.</p>
-    <form onSubmit={submit}>
+    <form className="admin-panel" onSubmit={submit}>
       <fieldset disabled={busy} className="grid gap-3">
         <label className="grid gap-1">Transfer step
           <select value={pack?"package":"preview"} onChange={e=>{
@@ -117,7 +117,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
     <div role="status">{busy?"Working…":message}</div>
     {error && <p role="alert">{error}</p>}
     {summary && <>
-      <p className="break-all">Cloud organization {summary.organization} · {summary.discovered} records reviewed · {summary.files} files to import ({summary.bytes} bytes)</p>
+      <details open className="admin-panel"><summary className="break-all">Cloud organization {summary.organization} · {summary.discovered} records reviewed · {summary.files} files to import ({summary.bytes} bytes)</summary>
       <div className="overflow-x-auto"><table>
         <caption>Reconciliation by collection</caption>
         <thead><tr>{["Collection","New","Unchanged","Conflicts kept","Excluded","Broken links"].map(h=><th key={h}>{h}</th>)}</tr></thead>
@@ -133,6 +133,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
         <button disabled={!issuePage} onClick={()=>setIssuePage(n=>n-1)}>Previous 25</button>
         <button disabled={(issuePage+1)*25>=summary.issues.length} onClick={()=>setIssuePage(n=>n+1)}>Next 25</button>
       </details>}
+      </details>
       {token && <button disabled={busy} onClick={()=>void perform(async()=>{
         const result = await (await request("commit",{token})).json();
         setMessage("Imported "+result.summary.create+" records. Refresh other open views to see the changes.");
@@ -142,7 +143,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
     {runs.length>0 && <div className="grid gap-2">
       <h4>Recent imports</h4>
       {runs.map(run=><div key={run.id} className="flex flex-wrap items-center justify-between gap-2">
-        <span className="break-all">{new Date(run.updated).toLocaleString()} · {run.count} records · {run.organization} · Run {run.id.slice(0,8)}</span>
+        <details className="min-w-0"><summary className="break-all">{new Date(run.updated).toLocaleString()} · {run.count} records · {run.organization} · Run {run.id.slice(0,8)}</summary><p className="break-all">Import ID {run.id} · {run.undone ? "Undo completed" : "Imported"}</p></details>
         {run.undone?"Undone":<button disabled={busy} onClick={()=>void perform(async()=>{
           setUndo(await (await request("check-undo",{run:run.id})).json());
         })}>Preview undo</button>}
@@ -150,7 +151,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
       {more && <button disabled={busy} onClick={()=>{setUndo(undefined);setBefore(runs[runs.length-1].id);}}>Older imports</button>}
       {before && <button disabled={busy} onClick={()=>{setUndo(undefined);setBefore("");}}>Latest imports</button>}
       {undo && <div className="grid gap-2">
-        <p>Run {undo.run.slice(0,8)} · {undo.changed} changed records · {undo.linked} later references</p>
+        <details open className="admin-panel"><summary>Run {undo.run.slice(0,8)} · {undo.changed} changed records · {undo.linked} later references</summary><p>{undo.count} imported records. Later edits or references can prevent undo.</p></details>
         {undo.ready ? <>
           <p>Undo removes all {undo.count} imported records. The audit history and sealed files are retained.</p>
           <button disabled={busy} onClick={()=>void perform(async()=>{
@@ -161,7 +162,7 @@ export function Portability({saveFile,onChange}:{saveFile:(file:Blob,name:string
       </div>}
     </div>}
     <h3>Stream a register report</h3>
-    <form method="post" action={base+"report"} className="grid gap-3">
+    <form method="post" action={base+"report"} className="admin-panel grid gap-3">
       <label className="grid gap-1">Register<select name="kind">{kinds.map(k=><option key={k} value={k}>{sections[k][0]}</option>)}</select></label>
       <label><input type="checkbox" required name="confirm" value="yes"/> I understand this CSV is unencrypted and may contain confidential information. I will store it securely.</label>
       <button type="submit">Download unencrypted CSV</button>

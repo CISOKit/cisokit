@@ -101,4 +101,6 @@ export const cellLabel = (row: string, column: string, count: number) =>
   `${row} tier, ${column.toLowerCase()} exposure: ${count} ${count === 1 ? "vendor" : "vendors"}`;
 
 export const vendorHref = (id: string) => "/vendors#" + encodeURIComponent(id);
+/** Open the record through the workspace table's deep-link controller. */
+export const vendorRecordHref = (id: string) => "/vendors?record=" + encodeURIComponent(id);
 export const riskHref = (id: string) => "/risks?risk=" + encodeURIComponent(id);

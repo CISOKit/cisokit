@@ -1,5 +1,6 @@
 /** Admin view of workspace accounts: directory role, assignments, suspensions and sessions. */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MetricDetails, MetricValue } from "../vendors/MetricDetails";
 import Surface from "@/components/primitives/Surface";
 import { api, RequestError } from "../../api";
 
@@ -35,9 +36,12 @@ export function IdentityAdmin() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const request = useRef(0);
   const load = useCallback(async (next = query) => {
+    const sequence = ++request.current;
     const params = new URLSearchParams({ q: next.q, role: next.role, status: next.status, page: String(next.page), size: "50" });
     const value = await api<Report>("identity/accounts?" + params.toString());
+    if (sequence !== request.current) return value;
     setReport(value);
     setSelected(current => current ? value.rows.find(r => r.email === current.email) ?? null : null);
     return value;
@@ -81,11 +85,25 @@ export function IdentityAdmin() {
       {" "}Default role: {roleLabel(provisioning.defaultRole === "none" ? null : provisioning.defaultRole)}.
       {provisioning.lastDirectoryChange?.at && <> Last directory change {new Date(provisioning.lastDirectoryChange.at).toLocaleString()}.</>}
     </p>
-    <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4 lg:grid-cols-8" data-identity-summary="">
+    <div className="admin-metrics" data-identity-summary="">
       {([["Accounts", summary.accounts], ["Active", summary.active], ["Suspended", summary.suspended], ["Deactivated", summary.deactivated],
-        ["Admins", summary.roles.admin ?? 0], ["Signed in", summary.signedIn], ["Assignments", summary.assigned], ["Mapped groups", summary.mappedGroups]] as const)
-        .map(([label, value]) => <div key={label} className="rounded-lg border border-border p-2"><dt className="text-muted-foreground">{label}</dt><dd className="text-lg font-semibold tabular-nums">{value}</dd></div>)}
-    </dl>
+        ["Admins", summary.roles.admin ?? 0]] as const).map(([label, value]) =>
+        <button type="button" className="admin-tile" key={label} disabled={busy} onClick={() => {
+          update({ q: "", role: label === "Admins" ? "admin" : "", status: statuses.includes(label) ? label : "" });
+          document.getElementById("identity-results")?.focus();
+        }}><MetricValue label={label} value={value}/></button>)}
+      {([["Signed in", summary.signedIn, "Accounts with a session. Check the Session column for each account.", (r: Account) => r.signedIn],
+        ["Assignments", summary.assigned, "Accounts with an explicitly assigned role, including people awaiting first sign-in.", (r: Account) => r.assignedRole],
+        ["Mapped groups", summary.mappedGroups, "Active groups with a role mapping. Accounts can belong to multiple groups.", (r: Account) => r.groups.length]] as const)
+        .map(([label, value, help, matches]) => <MetricDetails key={label} tile title={label + " · " + value}
+          trigger={<MetricValue label={label} value={value}/>}>
+          <p>{help}</p>
+          <h4>Matching accounts on this page</h4>
+          {report.rows.some(matches) ? <ul>{report.rows.filter(matches).map(r => <li key={r.email}>
+            {r.email} {label === "Mapped groups" ? r.groups.join(", ") : label === "Assignments" ? roleLabel(r.assignedRole) : ""}
+          </li>)}</ul> : <p>No matches on this page.</p>}
+        </MetricDetails>)}
+    </div>
     {!summary.roles.admin && <p role="alert">No identity-provider account resolves to admin. Assign one before turning off operator sign-in.</p>}
     <div className="flex flex-wrap items-end gap-2">
       <label className="grow">Search accounts<input type="search" value={query.q} maxLength={120} onChange={e => update({ q: e.target.value })}/></label>
@@ -98,7 +116,7 @@ export function IdentityAdmin() {
     </div>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    <div role="region" aria-label="Workspace accounts" tabIndex={0} className="overflow-x-auto rounded-xl border border-border">
+    <div id="identity-results" role="region" aria-label="Workspace accounts" tabIndex={0} className="relative overflow-x-auto rounded-xl border border-border">
       <table aria-label="Workspace accounts" className="w-full text-left text-sm [&_td]:p-2 [&_th]:p-2">
         <thead className="bg-surface"><tr><th>Account</th><th>Status</th><th>Workspace role</th><th>Directory role</th><th>Mapped groups</th><th>Session</th><th><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>

@@ -79,13 +79,13 @@ export function Guides() {
   const current = blocks.find(g => g.slug === slug);
   return <Surface>
     <h2>Workspace guides</h2>
-    {location.pathname.split("/")[2] ? <a href="/help">All guides</a> : <div className="guide-links">
+    {location.pathname.split("/")[2] ? <a href="/help">All guides</a> : <nav aria-label="Workspace guides" className="guide-links">
       {[...new Set(guides.map(g => g.group))].map(group => <div key={group}>
-        <b>{group}</b>
+        <h3>{group}</h3>
         {guides.filter(g => g.group === group).map(g => <a key={g.slug}
           aria-current={slug === g.slug ? "page" : undefined} href={path(g.slug)}>{g.title}</a>)}
       </div>)}
-    </div>}
+    </nav>}
     {current ? <article className="guide">
       <h2>{current.title}</h2>
       <div className="guide-toc">{current.parts.filter(p => p.text.startsWith("## ")).map(p =>

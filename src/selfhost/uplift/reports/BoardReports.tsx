@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Download, FileText, Lock, Minus, Presentation, Printer, ShieldCheck, ShieldAlert } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { StatusChip } from "../../components/StatusChip";
+import { DrillLink } from "../risk-register/Drill";
 import { OUTCOMES } from "../../../../selfhost/uplift/reports/periods.mjs";
 import {
   ReportError, exportUrl, listSnapshots, loadDraft, metricLabel, moveText, openSnapshot, recordOutcome, sealBody, sealSnapshot,
@@ -66,8 +67,10 @@ function RiskMovement({ movement }: { movement: Movement }) {
   const groups: [string, typeof movement.risks.added][] = [["New", movement.risks.added], ["Escalated", movement.risks.escalated],
     ["Improved", movement.risks.improved], ["Closed or removed", movement.risks.resolved]];
   return <dl className="!m-0 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    {groups.map(([label, rows]) => <div key={label} className="rounded-md border border-border p-2">
-      <dt className="text-xs font-semibold">{label} ({rows.length})</dt>
+    {groups.map(([label, rows]) => <div key={label} className="drill-card !p-2">
+      <dt className="text-xs font-semibold">{rows.length ? <a href={"/risks?ids=" + encodeURIComponent(rows.map(r => r.id).join(","))}
+        title={"Show these " + rows.length + " risks in the register"} aria-label={"Show " + label.toLowerCase() + " risks (" + rows.length + ") in the register"}>{label} ({rows.length})</a>
+        : <>{label} ({rows.length})</>}</dt>
       <dd className="!m-0 text-sm"><ul className="!m-0 list-none !p-0">
         {rows.slice(0, 5).map(r => <li key={r.id}><a href={"/risks#" + encodeURIComponent(r.id)}>{r.title}</a>
           <span className="text-xs text-muted-foreground"> {r.from ? r.from + " to " : ""}{r.band || "Unrated"}</span></li>)}
@@ -117,11 +120,24 @@ function DecisionCard({ decision, outcome, record }: { decision: Decision; outco
   </li>;
 }
 
-function Headline({ metrics }: { metrics: Record<string, number | null> }) {
-  return <dl className="!m-0 grid grid-cols-2 gap-2 md:grid-cols-4">
-    {["readiness", "operations", "severeRisks", "overdueActions"].map(key => <div key={key} className="rounded-md bg-surface p-2">
-      <dt className="text-xs text-muted-foreground">{({ readiness: "Requirement readiness", operations: "Controls operating", severeRisks: "High and critical risks", overdueActions: "Overdue actions" } as Record<string, string>)[key]}</dt>
-      <dd className="!m-0 text-xl font-semibold tabular-nums">{metricLabel(key, metrics[key])}</dd>
+/** Where each headline figure leads. Sealed values are history, so the link opens today's records. */
+export const HEADLINE_LINKS: Record<string, { label: string; href: string; hint: string }> = {
+  readiness: { label: "Requirement readiness", href: "/control-crosswalk", hint: "Open the crosswalk" },
+  operations: { label: "Controls operating", href: "/controls", hint: "Open controls" },
+  severeRisks: { label: "High and critical risks", href: "/risks?kpi=high-or-critical", hint: "Open these risks" },
+  overdueActions: { label: "Overdue actions", href: "/actions?f.Work=Open&due=overdue", hint: "Open overdue actions" },
+};
+
+function Headline({ metrics, sealed }: { metrics: Record<string, number | null>; sealed?: boolean }) {
+  return <dl className="!m-0 grid grid-cols-2 gap-2 md:grid-cols-4" data-board-headline="">
+    {Object.entries(HEADLINE_LINKS).map(([key, link]) => <div key={key} className="grid">
+      <dt className="sr-only">{link.label}</dt>
+      <dd className="!m-0 grid">
+        <DrillLink href={link.href} label={link.label} value={metricLabel(key, metrics[key])} testid={"board-" + key}
+          hint={link.hint + (sealed ? " (current records)" : "")}
+          title={sealed ? "Sealed value. The link opens the current records." : "Open the records behind this figure."}
+          empty={metrics[key] === null}/>
+      </dd>
     </div>)}
   </dl>;
 }
@@ -239,7 +255,7 @@ function SnapshotView({ id, onLoaded }: { id: string; onLoaded?: (label: string)
       </div>
     </div>
     {content.summary && <p className="!m-0 whitespace-pre-wrap text-sm">{content.summary}</p>}
-    <Headline metrics={content.metrics}/>
+    <Headline metrics={content.metrics} sealed/>
     <section aria-labelledby="snapshot-decisions" className="grid gap-2">
       <h3 id="snapshot-decisions" className="!m-0 !text-base">Decisions ({content.decisions.length})</h3>
       {!content.decisions.length && <p className="!m-0 text-sm text-muted-foreground">No decisions were requested this period.</p>}
@@ -258,7 +274,7 @@ function SnapshotView({ id, onLoaded }: { id: string; onLoaded?: (label: string)
     {content.frameworks.length > 0 && <section aria-labelledby="snapshot-frameworks" className="grid gap-2">
       <h3 id="snapshot-frameworks" className="!m-0 !text-base">Framework coverage at sealing</h3>
       <ul className="!m-0 grid list-none gap-1 !p-0 text-sm">{content.frameworks.map(f => <li key={f.id} className="flex justify-between gap-2">
-        <span>{f.title}</span><span className="tabular-nums text-muted-foreground">{f.Covered} covered, {f.Partial} partial, {f.Gap} gaps</span></li>)}</ul>
+        <a href={"/control-crosswalk?framework=" + encodeURIComponent(f.title) + "#baseline"} title={"Open current coverage for " + f.title}>{f.title}</a><span className="tabular-nums text-muted-foreground">{f.Covered} covered, {f.Partial} partial, {f.Gap} gaps</span></li>)}</ul>
     </section>}
   </div>;
 }

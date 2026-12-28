@@ -1,7 +1,7 @@
 /** Workspace forms for assignments, private documents and validated imports. */
 import { useState } from "react";
 import Surface from "@/components/primitives/Surface";
-import { api } from "../api";
+import { api, sample } from "../api";
 import { refreshFrameworks, type FrameworkState } from "../components/framework-state";
 
 type Row = Record<string,string>;
@@ -36,9 +36,12 @@ export function AssignedRuns({controls, tests, files, writable}:{controls:Row[];
     </form>}
     {message && <p role="status">{message}</p>}
     {runs.map(t => <article key={t.id} id={"run-"+t.id} className="border-t pt-2 target:ring-2 target:ring-primary">
-      <strong><a href={"/controls?control="+encodeURIComponent(t.control)}>{t.title}</a></strong> | {t.status} | {t.Owner} | Due {t.dueDate}
-      {["Scheduled","In progress"].includes(t.status) && t.dueDate <= today &&
-        <strong> {t.dueDate === today ? "Due today" : "Overdue"}</strong>}
+      <a aria-label={t.title} className="inline-flex flex-wrap items-center gap-2" href={(sample ? "/sample" : "") + "/controls?control="+encodeURIComponent(t.control)}>
+        <strong>{t.title}</strong><span className="rounded-full border border-border bg-card px-2 text-xs">{t.status}</span>
+        {t.Owner} | Due {t.dueDate}
+        {["Scheduled","In progress"].includes(t.status) && t.dueDate <= today &&
+          <strong> {t.dueDate === today ? "Due today" : "Overdue"}</strong>}
+      </a>
       {writable && <button type="button" className="ml-3" disabled={!!run} onClick={() => { report(""); edit(t); }}>Edit run</button>}
       <p>{t.note}</p>{t.evidenceId && <a href={"/evidence-vault#" + encodeURIComponent(t.evidenceId)}>Linked evidence</a>}
       <small className="block">Recorded by {t.recordedBy} on {new Date(t.recordedAt).toLocaleString()}</small>
@@ -65,7 +68,7 @@ export function TicketDraw({audit}:{audit:string}) {
         refresh(); report("Ticket sample saved. Open Recorded samples above to review the seed and selected rows.");
       } catch { report("Draw failed. Check the audit is open, IDs are unique, cells contain no formulas and the sample fits the population."); }
     }}>
-      <label>Ticket population<input name="file" type="file" accept=".csv" required/></label>
+      <label>Ticket population<input name="file" className="compliance-file" type="file" accept=".csv" required/></label>
       <label>Sample size<input name="size" type="number" min="1" max="5000" required/></label>
       <label>Replay seed (optional)<input name="seed" pattern="([a-f0-9]{2}){16,64}" placeholder="Leave blank to generate a seed"/></label>
       <p>To repeat a draw, use the same CSV, sample size and seed from Recorded samples. Enter 16 to 64 pairs of lowercase hexadecimal digits.</p>
@@ -76,7 +79,7 @@ export function TicketDraw({audit}:{audit:string}) {
 
 export function Libraries({admin,state}:{admin:boolean;state:FrameworkState|null}) {
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<{body:object;count:number}>();
+  const [preview, setPreview] = useState<{body:{content:string};count:number}>();
   const [message, report] = useState("");
   const custom = state?.loadedFrameworks.filter(f => f.custom) || [];
   if (!admin && !custom.length) return null;
@@ -100,16 +103,16 @@ export function Libraries({admin,state}:{admin:boolean;state:FrameworkState|null
         <label>Pack title<input name="title" required maxLength={160}/></label>
         <label>Version<input name="version" required maxLength={80}/></label>
         <label>Source<input name="source" required maxLength={300}/></label>
-        <label>Library file<input type="file" name="file" accept=".json,.csv" required/></label>
+        <label>Library file<input className="compliance-file" type="file" name="file" accept=".json,.csv" required/></label>
         <button>Preview library</button></fieldset>
       </form>
       {/* Commit the exact previewed input. The server validates it again under admin authorization. */}
-      {preview && <p>1 pack, {preview.count} requirements. <button type="button" disabled={busy} onClick={async () => {
+      {preview && <><details className="compliance-list"><summary>1 pack, {preview.count} requirements.</summary><pre className="max-h-60 overflow-auto">{String(preview.body.content)}</pre></details><button type="button" disabled={busy} onClick={async () => {
         setBusy(true);
         try { await api("frameworks/import",{...preview.body,mode:"commit"}); setPreview(undefined); await refreshFrameworks(); report("Library imported. Select a requirement and a control below to link them."); }
         catch { report("Import failed. Check whether this pack version already exists."); }
         finally { setBusy(false); }
-      }}>Confirm import</button></p>}
+      }}>Confirm import</button></>}
     </details>}
     {!!custom.length && <details><summary>Map a custom requirement</summary>
       {!state?.controls.length ? <p>Add a control in <a href="/controls">Controls</a> before mapping requirements.</p> : <form onSubmit={async e => {

@@ -5,9 +5,31 @@ import { Panel, ViewToggle, plural, type Drill } from "./parts";
 const LIKELIHOOD = ["Very High", "High", "Medium", "Low", "Very Low"];
 const IMPACT = ["Very Low", "Low", "Medium", "High", "Very High"];
 
+/** Records behind the "high or critical after controls" count. */
+export const severeDrill = (exposure: Exposure, registerHref: string): Drill => ({
+  title: "High and critical residual risks",
+  description: "Risks whose residual likelihood and impact fall in the illustrative high or critical bands.",
+  groups: [{ label: "High or critical after controls", bucket: exposure.severe }, { label: "No residual assessment", bucket: exposure.residual.unplaced }],
+  list: { label: "Open the risk register", href: registerHref },
+});
+
+/** Records behind the "to review" count. */
+export const reviewDrill = (exposure: Exposure, reviewHref: string): Drill => ({
+  title: "Risks to review",
+  description: "Past their review date, missing a review date, or waiting on an acceptance decision. Automated monitoring flags the same records.",
+  groups: [
+    { label: "Acceptance expired or pending", bucket: exposure.review.segments.acceptance },
+    { label: "No review date", bucket: exposure.review.segments.missing },
+    { label: "Review date passed", bucket: exposure.review.segments.past },
+  ],
+  list: { label: "Open risks to review", href: reviewHref },
+});
+
 /** Interactive five by five matrix. Inherent and residual views use the same illustrative bands as the Risk register. */
-export function RiskMatrix({ exposure, onDrill, registerHref, reviewHref }: {
-  exposure: Exposure; onDrill: (drill: Drill) => void; registerHref: string; reviewHref: string;
+export function RiskMatrix({ exposure, onDrill, registerHref }: {
+  exposure: Exposure; onDrill: (drill: Drill) => void; registerHref: string;
+  /** Kept for callers; the review count now lives on the Risk exposure card. */
+  reviewHref?: string;
 }) {
   const [mode, setMode] = useState<"residual" | "inherent">("residual");
   const [table, setTable] = useState(false);
@@ -19,27 +41,16 @@ export function RiskMatrix({ exposure, onDrill, registerHref, reviewHref }: {
     groups: [{ label: "Risks in this cell", bucket: { count: cell.count, records: cell.records, truncated: false } }],
     list: { label: "Open the risk register", href: registerHref },
   });
-  const review = exposure.review;
-  const reviewDrill = () => onDrill({
-    title: "Risks to review",
-    description: "Past their review date, missing a review date, or waiting on an acceptance decision. Automated monitoring flags the same records.",
-    groups: [
-      { label: "Acceptance expired or pending", bucket: review.segments.acceptance },
-      { label: "No review date", bucket: review.segments.missing },
-      { label: "Review date passed", bucket: review.segments.past },
-    ],
-    list: { label: "Open risks to review", href: reviewHref },
-  });
   if (exposure.state === "no-data") {
     return (
-      <Panel id="exo-risk" title="Risk exposure">
+      <Panel id="exo-risk" title="Risk heatmap">
         <p className="exo-empty">No risks recorded yet. Add risks to place them on the matrix.</p>
         <a className="exo-cta" href={registerHref}>Open the risk register</a>
       </Panel>
     );
   }
   return (
-    <Panel id="exo-risk" title="Risk exposure" actions={
+    <Panel id="exo-risk" title="Risk heatmap" actions={
       <div className="exo-actions">
         <div role="group" aria-label="Matrix view" className="exo-seg">
           {(["residual", "inherent"] as const).map((m) => (
@@ -49,15 +60,6 @@ export function RiskMatrix({ exposure, onDrill, registerHref, reviewHref }: {
         <ViewToggle table={table} onChange={setTable} label="risk matrix" />
       </div>
     }>
-      <p className="exo-sub">
-        <button type="button" className="exo-link" onClick={() => onDrill({ title: "High and critical residual risks", groups: [{ label: "High or critical after controls", bucket: exposure.severe }], list: { label: "Open the risk register", href: registerHref } })}>
-          <strong className="tabular-nums">{exposure.severe.count}</strong> high or critical after controls
-        </button>
-        {" · "}
-        <button type="button" className="exo-link" onClick={reviewDrill} data-risk-review={review.due}>
-          <strong className="tabular-nums">{review.due}</strong> to review
-        </button>
-      </p>
       {table ? (
         <div className="exo-table-wrap">
           <table className="exo-table" data-matrix-table="">
@@ -107,7 +109,7 @@ export function RiskMatrix({ exposure, onDrill, registerHref, reviewHref }: {
           </button>{" "}are not placed and not counted as low.
         </p>
       )}
-      <p className="exo-note">Illustrative bands. This shows where risks sit, not the chance of a breach.</p>
+      <p className="exo-note">Illustrative bands: where risks sit, not the chance of a breach.</p>
     </Panel>
   );
 }

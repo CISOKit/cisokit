@@ -1,3 +1,4 @@
+import { vendorRecordHref } from "../vendors/client";
 import { useEffect, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { api } from "../../api";
@@ -54,13 +55,13 @@ export function ReassessmentQueue({vendors,writable}:{vendors:Vendor[];writable:
     .sort((a,b)=>Number(b.urgent)-Number(a.urgent) || (a.due || "9999").localeCompare(b.due || "9999"));
   if (!vendors.length && !update) return null;
   return <Surface as="section" className="grid gap-3">
-    <h2>Supplier reassessment ({queue.length})</h2>
+    <details open className="admin-panel"><summary><h2 className="inline">Supplier reassessment ({queue.length})</h2></summary>
     {update && <p role="status">{update} <button type="button" onClick={()=>location.reload()}>Refresh page</button></p>}
     <p>Reviews use the earlier of the recorded date and the tier interval after the last review. Open high or critical findings bring a supplier back here immediately. Open vendor details below to share or review an active round.</p>
     {!queue.length && <p>No reviews due in the next 30 days.</p>}
     {error && <p role="alert">{error}</p>}
     {queue.map(({vendor:v,due,active,reasons})=><div key={v.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-      <div><strong>{v.title}</strong> / {v.Owner || "Unassigned"} {due && " / "+due}
+      <div><strong><a href={vendorRecordHref(v.id)}>{v.title}</a></strong> / {v.Owner || "Unassigned"} {due && " / "+due}
         {active && " / "+v["Questionnaire status"]}
         <p>{reasons.join(" / ")}</p></div>
       {!active && writable && <button type="button" disabled={busy} onClick={async ()=>{
@@ -71,5 +72,6 @@ export function ReassessmentQueue({vendors,writable}:{vendors:Vendor[];writable:
         } catch { setError("Could not start a round. Refresh and check the vendor."); setBusy(false); }
       }}>Start review for {v.title}</button>}
     </div>)}
+    </details>
   </Surface>;
 }

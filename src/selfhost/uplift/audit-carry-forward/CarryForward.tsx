@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FilterChip, FilterNotice } from "../risk-register/Drill";
 
 type Row = Record<string, string>;
 type Preview = {
@@ -37,10 +38,12 @@ export function CarryForward({ audit }: { audit: Row }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [existing, setExisting] = useState("");
+  const [show, setShow] = useState<"" | "verified" | "attention">("");
   const origin = audit.carryForward as unknown as Origin | undefined;
 
   function edit(key: keyof typeof fields, value: string) {
     setPreview(undefined);
+    setShow("");
     setError("");
     setExisting("");
     setFields({ ...fields, [key]: value });
@@ -72,7 +75,7 @@ export function CarryForward({ audit }: { audit: Row }) {
     }
   }
 
-  return <section className="my-3 grid min-w-0 gap-2 rounded-lg border border-border p-4">
+  return <section className="drill-card my-3 grid min-w-0 gap-2 !p-4">
     {origin && <>
       <a href={link(origin.source)}>View original audit</a>
       {!!origin.warnings.length && <details>
@@ -101,11 +104,20 @@ export function CarryForward({ audit }: { audit: Row }) {
         {preview.objectives && <p>{preview.objectives}</p>}
         <p>Lead {preview.lead || "unassigned"} &middot; Auditor {preview.auditor || "unassigned"}</p>
         <strong>{preview.requests.length} open requests &middot; {preview.requests.filter(r => r.evidence).length} verified references &middot; {preview.requests.filter(r => r.warning).length} need attention</strong>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter the carried requests">
+          {([["verified", "Verified references", preview.requests.filter(r => r.evidence).length, "success"],
+            ["attention", "Need attention", preview.requests.filter(r => r.warning).length, "warning"]] as const).map(([key, label, count, tone]) =>
+            <FilterChip key={key} label={label + ": " + count} pressed={show === key} disabled={!count && show !== key} tone={count ? tone : "neutral"}
+              controls={"carry-" + audit.id} name={show === key ? "Show every request. Showing " + label.toLowerCase() : "Show " + count + " requests: " + label.toLowerCase()}
+              onToggle={() => setShow(show === key ? "" : key)}/>)}
+        </div>
+        {show && <FilterNotice shown={preview.requests.filter(r => show === "verified" ? r.evidence : r.warning).length} total={preview.requests.length}
+          label={show === "verified" ? "verified references" : "requests that need attention"} onClear={() => setShow("")}/>}
         {!!preview.skipped && <p>Withdrawn requests excluded ({preview.skipped})</p>}
-        <ul className="max-h-72 divide-y overflow-auto">{preview.requests.map((r, i) => <li className="py-2" key={i}>
+        <ul id={"carry-" + audit.id} className="max-h-72 divide-y overflow-auto">{preview.requests.map((r, i) => (!show || (show === "verified" ? r.evidence : r.warning)) && <li className="py-2" key={i}>
           <strong>{r.title}</strong> &middot; {r.owner || "Unassigned"} &middot; Due {r.due}
           <p>{r.control} &middot; {r.description}</p>
-          {r.warning ? <p className="font-medium">Refresh needed &mdash; {r.warning}</p> :
+          {r.warning ? <p className="font-medium">Refresh needed: {r.warning}</p> :
             <p>{r.evidence ? r.evidence + " (expires " + r.expires + ")" : "No evidence attached"}</p>}
         </li>)}</ul>
         <p className="text-sm">Requests start open. Responses, decisions, discussions, samples, milestones and invitations stay with the original audit.</p>

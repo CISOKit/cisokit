@@ -72,10 +72,10 @@ export function CloudExport({saveFile}: {saveFile:(file:Blob, name:string) => vo
     }
   }
 
-  return <section className="grid gap-3" aria-labelledby="cloud-migration">
+  return <section className="admin-work grid gap-3" aria-labelledby="cloud-migration">
     <h3 id="cloud-migration">Move to CISOKit Cloud</h3>
     <p>Pause changes and keep a verified backup. The version 2 export includes risks, policies, evidence, audits, linked records, history and a directory roster. Access grants stay here.</p>
-    <form onSubmit={submit}>
+    <form className="admin-panel" onSubmit={submit}>
       <fieldset disabled={busy} className="grid gap-3">
         <label className="grid gap-1">Migration file
           <select value={mode} onChange={e => {setMode(e.target.value); setError(""); setResult(undefined);}}>
@@ -105,10 +105,10 @@ export function CloudExport({saveFile}: {saveFile:(file:Blob, name:string) => vo
     </form>
     {error && <p role="alert">{error}</p>}
     {result && <div role="status" className="grid gap-2 rounded-lg border border-border p-3 break-all">
-      <p>Download started for {result.name}.</p>
-      {result.summary && <p className="break-normal">{result.summary}</p>}
+      <details open><summary>Download started for {result.name}. {result.summary}</summary>
+
       <p>Download SHA-256 <code>{result.digest}</code></p>
-      {encrypted && <p>Unlocked ZIP SHA-256 <code>{result.zipDigest}</code></p>}
+      {encrypted && <p>Unlocked ZIP SHA-256 <code>{result.zipDigest}</code></p>}</details>
     </div>}
     <p>Save the ZIP checksum separately. In Cloud, open Team &amp; Seats → Import from Self-Hosted as an owner or administrator. Preview the ZIP and compare its checksum and counts with manifest.json. Some records may remain in import history and larger files may need separate transfer.</p>
     <p>Check links, assignments and evidence before switching over. Keep the source for recovery and securely delete unencrypted copies after verification.</p>

@@ -64,7 +64,7 @@ export function Questionnaire({rounds, evidence, writable, save, vendor}: {
     try { await save({action,items}); location.reload(); }
     catch { setBusy(false); setMessage("Could not save. Refresh to check for a newer round or missing evidence."); }
   }
-  return <section>
+  return <section className="admin-work grid min-w-0 gap-3">
     <h3>Supplier questionnaire</h3>
     {!current && <p>{writable ? "Start a round, download the questions and share them with the supplier. Import or enter their answers here." : "No supplier questionnaire rounds yet."}</p>}
     {writable && <button disabled={busy || (!!current && items !== current.items)} onClick={() => submit("open")}>{current ? "Start another round" : "Start questionnaire"}</button>}
@@ -86,8 +86,8 @@ export function Questionnaire({rounds, evidence, writable, save, vendor}: {
         } catch { setMessage("Use a CSV under 1 MiB with Question and Answer columns and unique questions."); }
         finally { setBusy(false); e.target.value = ""; }
       }}/></label>}
-      {items.map((item,i) => <fieldset key={item.question} disabled={!writable || busy}>
-        <legend>{item.question}</legend>
+      {items.map((item,i) => <fieldset className="admin-panel" data-awaiting={item.status !== "Accepted" || undefined} key={item.question} disabled={!writable || busy}>
+        <legend tabIndex={-1}>{item.question}</legend>
         <label>Answer<textarea value={item.answer} onChange={e=>update(i,{answer:e.target.value,status:e.target.value.trim()?"Answered":"Open"})}/></label>
         <label>Evidence<select aria-label={"Evidence for question " + (i + 1)} value={item.evidence} onChange={e=>update(i,{evidence:e.target.value,status:item.answer.trim()?"Answered":"Open"})}>
           <option value="">No attachment</option>{evidence.map(r=><option value={r.id} key={r.id}>{r.title}</option>)}
@@ -98,7 +98,7 @@ export function Questionnaire({rounds, evidence, writable, save, vendor}: {
         </select></label>
         {item.reviewer && <p>Last updated by {item.reviewer}</p>}
       </fieldset>)}
-      {outstanding > 0 && <p>Answers awaiting acceptance: {outstanding}. Accept every answer and record a vendor decision to complete the review.</p>}
+      {outstanding > 0 && <div><button type="button" className="admin-detail" onClick={e => e.currentTarget.closest("details")?.querySelector<HTMLElement>("[data-awaiting] legend")?.focus()}>Answers awaiting acceptance: {outstanding}</button> Accept every answer and record a vendor decision to complete the review.</div>}
       {missingComment >= 0 && <p role="alert">Add a reviewer comment for question {missingComment + 1} to explain the follow up.</p>}
       {writable && <button disabled={busy || missingComment >= 0} onClick={()=>submit("review")}>Save answers and review</button>}
     </details>}

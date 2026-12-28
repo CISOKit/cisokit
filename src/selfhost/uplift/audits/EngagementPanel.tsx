@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Surface from "@/components/primitives/Surface";
 import { formatDateTime } from "@/lib/format";
 import { StatusChip } from "../../components/StatusChip";
+import { FilterChip, FilterNotice, reveal } from "../risk-register/Drill";
 import {
   MILESTONE_FIELDS, EngagementError, countdown, engagementRequest, filterCards, milestoneCountdown, versionLabel,
   type Blocker, type Board, type Card,
@@ -16,6 +17,19 @@ type Control = Record<string, string>;
 // Other audit actions on this page announce record changes. The board reloads on each.
 const CHANGED = "cisokit:records-changed";
 const short = (sha?: string | null) => (sha ? sha.slice(0, 12) : "");
+
+/** Board filters behind the summary chips. Each keeps the cards in that state. */
+export type Focus = "" | "overdue" | "dueSoon" | "review" | "revision" | "accepted";
+export const FOCUS_LABEL: Record<Exclude<Focus, "">, string> = {
+  overdue: "overdue requests", dueSoon: "requests due soon", review: "requests awaiting review",
+  revision: "returned requests", accepted: "accepted requests",
+};
+export function matchesFocus(card: Card, focus: Focus): boolean {
+  if (!focus) return true;
+  if (focus === "overdue") return card.overdue;
+  if (focus === "dueSoon") return card.dueSoon;
+  return card.stage === focus;
+}
 
 function Notice({ error, notice }: { error: string; notice: string }) {
   return <>{error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}</>;
@@ -49,7 +63,7 @@ function MilestoneStrip({ board }: { board: Board }) {
     <h5 className="font-semibold">Milestones</h5>
     {next && <p><strong>Next: {next.label}</strong> on {next.date} ({milestoneCountdown(next).toLowerCase()})</p>}
     {points.length ? <ol className="flex flex-wrap gap-2">
-      {points.map(p => <li key={p.key} className="rounded border px-3 py-2 text-sm" data-state={p.state}
+      {points.map(p => <li key={p.key} className="drill-card !px-3 !py-2 text-sm" data-state={p.state}
         aria-current={next?.key === p.key ? "step" : undefined}>
         <span className="block font-medium">{p.label}</span>
         <span className="block">{p.date}</span>
@@ -60,12 +74,14 @@ function MilestoneStrip({ board }: { board: Board }) {
   </section>;
 }
 
-function Bottlenecks({ board }: { board: Board }) {
+function Bottlenecks({ board, owner, setOwner }: { board: Board; owner: string; setOwner: (owner: string) => void }) {
   if (!board.bottlenecks.length) return <section aria-label="Bottlenecks"><h5 className="font-semibold">Bottlenecks</h5><p>No owner is holding up this engagement.</p></section>;
   return <section aria-label="Bottlenecks" className="grid gap-2">
     <h5 className="font-semibold">Bottlenecks</h5>
     <ul className="grid gap-1">{board.bottlenecks.slice(0, 6).map(b => <li key={b.owner} className="flex flex-wrap items-center gap-2">
-      <strong>{b.owner}</strong> <span>{b.open} active</span>
+      <FilterChip label={b.owner + " · " + b.open + " active"} pressed={owner === b.owner} controls={"board-" + board.audit.id}
+        name={owner === b.owner ? "Show every owner. Showing requests for " + b.owner : "Show the " + b.open + " active requests for " + b.owner}
+        onToggle={() => { setOwner(owner === b.owner ? "" : b.owner); reveal("#board-" + CSS.escape(board.audit.id)); }}/>
       {b.reasons.map(r => <StatusChip key={r} label={r}/>)}
       {b.oldestIdle > 0 && <span className="text-sm text-muted-foreground">oldest idle {b.oldestIdle} days</span>}
     </li>)}</ul>
@@ -166,23 +182,29 @@ function RequestCard({ card, board, admin, controls, onSaved }: { card: Card; bo
   </li>;
 }
 
-function RequestBoard({ board, admin, controls, onSaved }: { board: Board; admin: boolean; controls: Control[]; onSaved: () => void }) {
+function RequestBoard({ board, admin, controls, onSaved, owner, setOwner, focus, setFocus }: {
+  board: Board; admin: boolean; controls: Control[]; onSaved: () => void;
+  owner: string; setOwner: (owner: string) => void; focus: Focus; setFocus: (focus: Focus) => void;
+}) {
   const [query, setQuery] = useState("");
-  const [owner, setOwner] = useState("");
   const owners = useMemo(() => [...new Set(board.stages.flatMap(s => s.items.map(c => c.owner)).filter(Boolean))].sort(), [board]);
-  return <section aria-label="Request board" className="grid gap-2">
+  const all = board.stages.flatMap(s => s.items);
+  const shown = all.filter(c => matchesFocus(c, focus) && filterCards([c], query, owner).length).length;
+  const filters = [focus && FOCUS_LABEL[focus], owner && "owner " + owner].filter(Boolean).join(", ");
+  return <section aria-label="Request board" className="grid gap-2" id={"board-" + board.audit.id}>
     <div className="flex flex-wrap items-end gap-3">
       <h5 className="font-semibold">Request board</h5>
       <label>Search requests<input type="search" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <label>Owner<select value={owner} onChange={e => setOwner(e.target.value)}>
         <option value="">Every owner</option>{owners.map(o => <option key={o}>{o}</option>)}
       </select></label>
-      <a href={"/api/audits/" + encodeURIComponent(board.audit.id) + "/board.csv"} download>Download request CSV</a>
+      <a className="drill-quiet" href={"/api/audits/" + encodeURIComponent(board.audit.id) + "/board.csv"} download>Download request CSV</a>
     </div>
+    {filters && <FilterNotice shown={shown} total={all.length} label={filters} onClear={() => { setFocus(""); setOwner(""); }}/>}
     <div className="overflow-x-auto" role="region" aria-label="Request stages" tabIndex={0}>
       <div className="grid min-w-[56rem] grid-cols-5 gap-2">
         {board.stages.map(stage => {
-          const items = filterCards(stage.items, query, owner);
+          const items = filterCards(stage.items, query, owner).filter(c => matchesFocus(c, focus));
           return <section key={stage.key} aria-label={stage.label} className="rounded border bg-muted/40 p-2">
             <h6 className="mb-2 flex items-center justify-between font-semibold"><span>{stage.label}</span><span>{items.length}</span></h6>
             {items.length ? <ul className="grid gap-2">{items.map(card =>
@@ -288,6 +310,8 @@ function ClosurePanel({ board, admin, onSaved }: { board: Board; admin: boolean;
 export function EngagementPanel({ auditId, admin, controls }: { auditId: string; admin: boolean; controls: Control[] }) {
   const [board, setBoard] = useState<Board | null>();
   const [version, setVersion] = useState(0);
+  const [owner, setOwner] = useState("");
+  const [focus, setFocus] = useState<Focus>("");
   const reload = useCallback(() => setVersion(v => v + 1), []);
   useEffect(() => {
     window.addEventListener(CHANGED, reload);
@@ -300,9 +324,15 @@ export function EngagementPanel({ auditId, admin, controls }: { auditId: string;
     return () => { active = false; };
   }, [auditId, version]);
   if (board === undefined) return <p role="status">Loading engagement...</p>;
-  if (board === null) return <p role="alert">Engagement unavailable. <button type="button" onClick={reload}>Retry</button></p>;
+  if (board === null) return <p role="alert">Engagement unavailable. <button type="button" className="drill-quiet" onClick={reload}>Retry</button></p>;
   const { counts } = board;
   const writable = admin && !board.audit.closedAt;
+  const boardId = "board-" + board.audit.id;
+  const pick = (next: Exclude<Focus, "">) => { setFocus(focus === next ? "" : next); reveal("#" + CSS.escape(boardId)); };
+  const chip = (key: Exclude<Focus, "">, label: string, count: number, tone: "danger" | "warning" | "info" | "success") =>
+    <FilterChip key={key} label={label} pressed={focus === key} disabled={!count && focus !== key} controls={boardId}
+      tone={count ? tone : "neutral"} onToggle={() => pick(key)}
+      name={focus === key ? "Show every request. Showing " + FOCUS_LABEL[key] : "Show " + count + " " + FOCUS_LABEL[key] + " on the board"}/>;
   return <Surface variant="outline" className="grid gap-4" aria-label="Audit engagement">
     <header className="grid gap-2">
       <h4 className="font-semibold">Engagement</h4>
@@ -312,16 +342,17 @@ export function EngagementPanel({ auditId, admin, controls }: { auditId: string;
         <span>{counts.accepted} of {counts.total - counts.withdrawn} requests accepted ({board.progress}%)</span>
         <progress className="block w-full accent-primary" aria-label="Requests accepted" value={counts.accepted} max={Math.max(1, counts.total - counts.withdrawn)}/>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <StatusChip label={counts.overdue + " Overdue"} tone={counts.overdue ? "danger" : "neutral"}/>
-        <StatusChip label={counts.dueSoon + " Due soon"} tone={counts.dueSoon ? "warning" : "neutral"}/>
-        <StatusChip label={counts.review + " awaiting review"} tone={counts.review ? "info" : "neutral"}/>
-        <StatusChip label={counts.revision + " returned"} tone={counts.revision ? "warning" : "neutral"}/>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter the request board">
+        {chip("overdue", counts.overdue + " Overdue", counts.overdue, "danger")}
+        {chip("dueSoon", counts.dueSoon + " Due soon", counts.dueSoon, "warning")}
+        {chip("review", counts.review + " awaiting review", counts.review, "info")}
+        {chip("revision", counts.revision + " returned", counts.revision, "warning")}
+        {chip("accepted", counts.accepted + " accepted", counts.accepted, "success")}
       </div>
     </header>
     <MilestoneStrip board={board}/>
-    <Bottlenecks board={board}/>
-    <RequestBoard board={board} admin={writable} controls={controls} onSaved={reload}/>
+    <Bottlenecks board={board} owner={owner} setOwner={setOwner}/>
+    <RequestBoard board={board} admin={writable} controls={controls} onSaved={reload} owner={owner} setOwner={setOwner} focus={focus} setFocus={setFocus}/>
     {writable && <NewRequest board={board} onSaved={reload}/>}
     {writable && <PlanForm board={board} controls={controls} onSaved={reload}/>}
     <ClosurePanel board={board} admin={writable} onSaved={reload}/>

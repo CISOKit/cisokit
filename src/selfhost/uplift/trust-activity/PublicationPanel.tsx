@@ -2,6 +2,7 @@
 import Surface from "@/components/primitives/Surface";
 import { formatDateTime } from "@/lib/format";
 import { api, RequestError } from "../../api";
+import "../risk-register/drill.css";
 
 type Review = {
   published:boolean; requestsOnly:boolean; revision:string|null; status:boolean; actor?:string; updated?:string;
@@ -42,7 +43,7 @@ export function PublicationPanel() {
           {page.updated && <small>Last decision by {page.actor} · {formatDateTime(page.updated)}</small>}
           {page.published && <>
             <a href="/public" target="_blank" rel="noreferrer">Open public page</a>
-            <button onClick={async () => {
+            <button className="drill-quiet" onClick={async () => {
               try { await navigator.clipboard.writeText(location.origin + "/public"); setNotice("Public link copied."); }
               catch { setNotice("Copy this link manually: " + location.origin + "/public"); }
             }}>Copy public link</button>
@@ -53,7 +54,7 @@ export function PublicationPanel() {
         <fieldset disabled={busy} className="grid gap-3">
           <legend>Review public content</legend>
           {!page.items.length && <p>Save a public or restricted statement to include it here.</p>}
-          {page.items.map(item => <div className="rounded-lg border border-border p-3" key={item.key}>
+          {page.items.map(item => <div className="drill-card" key={item.key}>
             <label><input type="checkbox" checked={item.selected} onChange={e => {
               const selected = e.target.checked;
               setPage({...page, items:page.items.map(i => i === item ? {...i,selected} : i)});
@@ -66,8 +67,8 @@ export function PublicationPanel() {
           <div className="flex flex-wrap gap-2">
             <button disabled={!page.status && !page.items.some(i => i.selected)} onClick={() => save(true)}>
               {page.published ? "Approve and update page" : "Approve and publish"}</button>
-            {page.published && <button onClick={() => save(false)}>Unpublish</button>}
-            {page.requestsOnly && <button onClick={() => save(false)}>Close public requests</button>}
+            {page.published && <button className="drill-quiet" onClick={() => save(false)}>Unpublish</button>}
+            {page.requestsOnly && <button className="drill-quiet" onClick={() => save(false)}>Close public requests</button>}
           </div>
         </fieldset>
       </>}

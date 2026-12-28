@@ -142,10 +142,7 @@
 .review main .onboarding [data-step-panel] button.fw-card[data-state="loaded"] {
   border-color: rgb(var(--success) / 0.45);
   background: rgb(var(--success-soft) / 0.35);
-  cursor: default;
-}
-.review main button.fw-card[aria-disabled="true"]:not([data-state="loaded"]) {
-  cursor: default;
+  cursor: pointer;
 }
 .review .fw-card-top {
   display: flex;
@@ -371,18 +368,10 @@
   gap: 0.5rem 0.9rem;
   margin: 0;
 }
-.review .fw-totals > div {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-.review .fw-totals dd {
-  margin: 0;
-  font-weight: 700;
-}
 .review .fw-stat-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  /* Six measures fit on one row from laptop widths up, so none is left orphaned on a second row. */
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
   gap: 0.75rem;
 }
 .review .fw-stat {
@@ -637,4 +626,157 @@
   html[data-playbook-open] .review .shell:has([data-record-list]) {
     padding-right: 720px;
   }
+}
+
+/* Interactive compliance summaries share the workspace's theme tokens. */
+.review button.compliance-action {
+  width: auto;
+  max-width: 100%;
+  border: 0;
+  border-radius: .375rem;
+  padding: .15rem .25rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.review main button.compliance-tile,
+.review main button.fw-stat,
+.review main button.fw-readiness,
+.review main [aria-label="Requirement progress"] button {
+  display: grid;
+  align-content: space-between;
+  gap: .375rem;
+  min-width: 0;
+  padding: .75rem;
+  text-align: left;
+  border: 1px solid rgb(var(--border));
+  border-radius: .75rem;
+  color: rgb(var(--foreground));
+  background: rgb(var(--card));
+  cursor: pointer;
+}
+.review main :is(button.fw-stat, [aria-label="Requirement progress"] button)[aria-pressed="true"] {
+  border-color: rgb(var(--primary));
+  background: rgb(var(--primary) / .08);
+}
+.review .compliance-list > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: .875rem;
+  border-radius: .375rem;
+  padding: .25rem;
+}
+.review .compliance-list[open] > summary { margin-bottom: .375rem; }
+.review .compliance-list ul { overflow-wrap: anywhere; }
+.review input.compliance-file {
+  max-width: 100%;
+  min-width: 0;
+  padding: .375rem;
+  color: rgb(var(--muted-foreground));
+  background: rgb(var(--surface));
+  border: 1px dashed rgb(var(--border-strong));
+  border-radius: .625rem;
+}
+.review input.compliance-file::file-selector-button,
+.review a.compliance-download {
+  display: inline-flex;
+  width: fit-content;
+  margin-right: .625rem;
+  padding: .45rem .75rem;
+  background: rgb(var(--card));
+  border: 1px solid rgb(var(--border-strong));
+  border-radius: .5rem;
+  font: inherit;
+  font-weight: 600;
+  color: rgb(var(--foreground));
+  text-decoration: none;
+  cursor: pointer;
+}
+.review input.compliance-file:hover::file-selector-button,
+.review :is(.compliance-action, .compliance-download, .compliance-list > summary, .fw-map-badge, .fw-table a):hover,
+.review :is([data-evidence-preview], [data-policy-workspace], .policy-drawer, [data-my-items]) :is(button:enabled, a, summary):hover {
+  box-shadow: 0 0 0 1px rgb(var(--primary) / .5);
+  background-color: rgb(var(--primary) / .08);
+}
+.review main :is(button.compliance-tile, button.fw-stat, button.fw-readiness, button.fw-card, button.fw-domain,
+  [aria-label="Requirement progress"] button, .fw-ready-card):enabled:hover,
+.review main a.fw-ready-card:hover {
+  border-color: rgb(var(--primary) / .65);
+  box-shadow: 0 2px 8px rgb(var(--foreground) / .09);
+}
+.review :is(.compliance-action, .compliance-tile, .compliance-file, .compliance-download, .compliance-list > summary):focus-visible,
+.review :is(.fw-picker, .fw-table, .fw-totals, [data-framework-view], [data-framework-crosswalk],
+  [data-crosswalk], [data-control-gaps], [data-evidence-vault], [data-evidence-preview],
+  [data-policy-workspace], .policy-drawer, [data-my-items]) :is(button, a, summary):focus-visible,
+.review a.fw-ready-card:focus-visible {
+  outline: 2px solid rgb(var(--primary));
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review :is(.fw-card, .fw-domain, .fw-ready-card, [data-evidence-vault] [aria-label="Upload evidence"]) {
+    transition: none;
+  }
+}
+
+.review .coverage-chart {
+  position: relative;
+  padding: .875rem;
+  border: 1px solid rgb(var(--border));
+  border-radius: .75rem;
+  background: rgb(var(--card));
+}
+.review .coverage-chart .coverage-all {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.review .coverage-all:hover { box-shadow: inset 0 0 0 1px rgb(var(--primary) / .55); }
+.review .coverage-chart [data-chart-panel] { pointer-events: none; }
+.review .coverage-chart [data-chart-panel] a { pointer-events: auto; }
+.review .compliance-action[aria-pressed="true"] {
+  color: rgb(var(--primary-text));
+  background: rgb(var(--primary) / .09);
+}
+/* The generic class-less input rule in style.css outranks the search field padding, so the icon
+   sat on top of the placeholder. Match its specificity here. */
+.review main label.fw-search > input:not([class]) {
+  padding-left: 2.4rem;
+}
+/* Picker actions carry a class, so the shared button rule does not size them. Give them the same
+   shape as other buttons, with a clear disabled state instead of a faded box. */
+.review main button:is(.fw-primary, .fw-secondary, .fw-link-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: auto;
+  min-height: 2.25rem;
+  padding: 0.5rem 0.9rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.review main button:is(.fw-primary, .fw-secondary, .fw-link-button, .fw-icon-button):focus-visible {
+  outline: 2px solid rgb(var(--ring));
+  outline-offset: 2px;
+}
+.review main button.fw-primary:disabled,
+.review main .onboarding [data-step-panel] button.fw-primary:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  border-color: rgb(var(--border-strong));
+  background: rgb(var(--muted));
+  color: rgb(var(--muted-foreground));
+}
+.review main button:is(.fw-secondary, .fw-link-button):disabled {
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review main button:is(.fw-primary, .fw-secondary, .fw-link-button) { transition: none; }
 }

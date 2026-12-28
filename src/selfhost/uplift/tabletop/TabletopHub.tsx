@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Clock, Download, Pause, Play, Plus, ShieldAlert, ShieldCheck, Users } from "lucide-react";
 import Surface from "@/components/primitives/Surface";
 import { StatusChip } from "../../components/StatusChip";
+import { FilterChip, FilterNotice, reveal } from "../risk-register/Drill";
 import {
   TabletopError, answer, assign, clock, control, listRuns, listScenarios, openRun, parseParticipants, qualityLabel, reportUrl, startRun,
   type Detail, type Finding, type RunRow, type Scenario, type Step,
@@ -24,6 +25,15 @@ const message = (error: unknown) => (error instanceof TabletopError ? error.mess
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString() : "";
 const modeLabel = (mode: string) => mode === "facilitated" ? "Facilitated" : "Self guided";
 const inTwoWeeks = () => new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
+
+/** Follow up filters. They match the server counts in the tracking summary. */
+export type TrackFilter = "" | "open" | "overdue" | "closed" | "verified";
+export const TRACK_FILTERS: Record<Exclude<TrackFilter, "">, (row: { verification: string; overdue: boolean }) => boolean> = {
+  open: r => r.verification === "Open",
+  overdue: r => r.overdue,
+  closed: r => r.verification !== "Open",
+  verified: r => r.verification === "Verified",
+};
 
 function StartForm({ scenario, onStarted, onCancel }: { scenario: Scenario; onStarted: (d: Detail) => void; onCancel: () => void }) {
   const [mode, setMode] = useState<"self" | "facilitated">("facilitated");
@@ -64,7 +74,7 @@ function Library({ scenarios, canStart, onStarted }: { scenarios: Scenario[]; ca
     <h2>Scenario library</h2>
     <p className="text-sm text-muted-foreground">Each scenario is versioned. A run keeps the exact version it started with, so a later edit never changes a past result.</p>
     <ul className="!m-0 mt-3 grid list-none gap-3 !p-0 md:grid-cols-2" data-tabletop-scenarios={scenarios.length}>
-      {scenarios.map(s => <li key={s.key} className="rounded-md border border-border p-3" data-scenario={s.key}>
+      {scenarios.map(s => <li key={s.key} className="drill-card" data-scenario={s.key}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="!m-0 text-base font-semibold">{s.title}</h3>
           <StatusChip label={s.difficulty} tone="info"/>
@@ -221,7 +231,9 @@ function Report({ detail, onChange }: { detail: Detail; onChange: (d: Detail) =>
   const [summary, setSummary] = useState("");
   const [error, setError] = useState("");
   const [custom, setCustom] = useState(false);
+  const [track, setTrack] = useState<TrackFilter>("");
   const assigned = new Set(tracking.rows.map(r => r.finding));
+  const trackRows = track ? tracking.rows.filter(TRACK_FILTERS[track]) : tracking.rows;
   const complete = run.status === "Completed";
   const signOff = async (e: React.FormEvent) => {
     e.preventDefault(); setError("");
@@ -233,7 +245,8 @@ function Report({ detail, onChange }: { detail: Detail; onChange: (d: Detail) =>
         <h2 className="!m-0">After-action report</h2>
         <a className={SECONDARY} href={reportUrl(run.id)} download><Download size={14} aria-hidden="true"/>Download Markdown</a>
       </div>
-      {complete ? <p className="text-2xl font-semibold" data-tabletop-score={run.score.pct}>{run.score.pct}% <span className="text-base font-normal">{run.score.grade}</span></p>
+      {complete ? <p className="flex flex-wrap items-baseline gap-3 text-2xl font-semibold" data-tabletop-score={run.score.pct}><span>{run.score.pct}% <span className="text-base font-normal">{run.score.grade}</span></span>
+        {findings.length > 0 && <button type="button" className="drill-quiet !text-sm" onClick={() => reveal("[data-tabletop-findings]")}>Review {findings.length} {findings.length === 1 ? "finding" : "findings"}</button>}</p>
         : <p className="text-sm">This exercise was abandoned: {run.abandonReason}</p>}
       <p className="text-sm text-muted-foreground">{run.score.earned} of {run.score.max} points · {Math.round(run.score.seconds / 60)} minutes of decisions · {run.score.overtime} over time · {run.score.missed} missed</p>
       {run.signedOffAt ? <div className="rounded-md border border-border p-3 text-sm"><h3 className="!m-0 text-sm font-semibold">Facilitator summary</h3>
@@ -248,7 +261,7 @@ function Report({ detail, onChange }: { detail: Detail; onChange: (d: Detail) =>
     {complete && <Surface>
       <h2>Findings</h2>
       {!findings.length ? <p className="text-sm">No findings. Every decision met the expected practice in time.</p> :
-        <ul className="!m-0 grid list-none gap-2 !p-0" data-tabletop-findings={findings.length}>{findings.map(f => <li key={f.key} className="rounded-md border border-border p-3">
+        <ul className="!m-0 grid list-none gap-2 !p-0 scroll-mt-24" data-tabletop-findings={findings.length}>{findings.map(f => <li key={f.key} className="drill-card">
           <div className="flex flex-wrap items-center gap-2"><StatusChip label={f.severity}/><strong className="text-sm">{f.step}</strong><span className="text-xs text-muted-foreground">{f.category}</span></div>
           <p className="text-sm">{f.detail}</p>
           <p className="text-sm"><strong>Proposed:</strong> {f.proposed}</p>
@@ -260,9 +273,16 @@ function Report({ detail, onChange }: { detail: Detail; onChange: (d: Detail) =>
     <Surface>
       <h2>Follow up tracking</h2>
       <p className="text-sm text-muted-foreground">{tracking.open} open · {tracking.overdue} overdue · {tracking.closed} closed · {tracking.verified} verified. Actions live in <a href="/actions">Remediation</a>, where owners close them and someone else verifies.</p>
-      {!!tracking.rows.length && <div className="overflow-x-auto"><table className="w-full text-sm" data-tabletop-actions={tracking.rows.length}>
+      {!!tracking.rows.length && <div className="flex flex-wrap gap-2" role="group" aria-label="Filter follow up actions">
+        {([["open", tracking.open, "warning"], ["overdue", tracking.overdue, "danger"], ["closed", tracking.closed, "info"], ["verified", tracking.verified, "success"]] as const).map(([key, count, tone]) =>
+          <FilterChip key={key} label={count + " " + key} pressed={track === key} disabled={!count && track !== key} tone={count ? tone : "neutral"} controls={"tabletop-actions-" + run.id}
+            name={track === key ? "Show every follow up action. Showing " + key + " actions" : "Show " + count + " " + key + " follow up actions"}
+            onToggle={() => setTrack(track === key ? "" : key)}/>)}
+      </div>}
+      {track && <FilterNotice shown={trackRows.length} total={tracking.rows.length} label={track + " follow up actions"} onClear={() => setTrack("")}/>}
+      {!!tracking.rows.length && <div className="overflow-x-auto" id={"tabletop-actions-" + run.id}><table className="w-full text-sm" data-tabletop-actions={tracking.rows.length}>
         <thead><tr><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Status</th></tr></thead>
-        <tbody>{tracking.rows.map(a => <tr key={a.id}><th scope="row" className="font-medium"><a href={"/actions#" + a.id}>{a.title}</a></th><td>{a.owner}</td><td>{a.due}</td>
+        <tbody>{trackRows.map(a => <tr key={a.id}><th scope="row" className="font-medium"><a href={"/actions#" + a.id}>{a.title}</a></th><td>{a.owner}</td><td>{a.due}</td>
           <td><StatusChip label={a.overdue ? "Overdue" : a.verification === "Open" ? "Open" : a.verification}/></td></tr>)}</tbody>
       </table></div>}
     </Surface>

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ArrowRight } from "lucide-react";
 import { Drawer } from "@/components/ui/drawer";
 import type { Bucket, RecordRef } from "../../../../selfhost/uplift/executive-overview/metrics.mjs";
 import { formatDate } from "./data";
@@ -16,10 +17,12 @@ export interface Drill {
 export const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
 
 /** Radial gauge. A null value draws an empty track and says why, instead of showing zero. */
-export function Gauge({ label, value, caption, tone, empty, onOpen, inverse }: {
+export function Gauge({ label, value, caption, tone, empty, onOpen, inverse, size }: {
   label: string; value: number | null; caption: string; tone: Tone; empty: string; onOpen?: () => void;
   /** True when a higher number is worse, for the accessible description. */
   inverse?: boolean;
+  /** Compact rings for the summary row. */
+  size?: "sm";
 }) {
   const r = 34, c = 2 * Math.PI * r;
   const shown = value === null ? 0 : Math.max(0, Math.min(100, value));
@@ -39,8 +42,8 @@ export function Gauge({ label, value, caption, tone, empty, onOpen, inverse }: {
     </>
   );
   return onOpen ? (
-    <button type="button" className="exo-gauge" onClick={onOpen} data-gauge={label} aria-label={name + " Show the records behind this measure."}>{body}</button>
-  ) : <div className="exo-gauge" data-gauge={label}>{body}</div>;
+    <button type="button" className="exo-gauge" onClick={onOpen} data-gauge={label} data-size={size} aria-label={name + " Show the records behind this measure."}>{body}</button>
+  ) : <div className="exo-gauge" data-gauge={label} data-size={size}>{body}</div>;
 }
 
 /** Chart and table switch. The table carries the same numbers as the chart. */
@@ -133,4 +136,34 @@ export function Panel({ id, title, children, actions, className = "" }: { id: st
       {children}
     </section>
   );
+}
+
+/**
+ * One headline number. It opens the records behind it in the drilldown drawer, or follows
+ * a link when there is nothing to list yet (for example "Add a risk"). Never a dead card.
+ */
+export function KpiTile({ id, label, value, caption, tone = "neutral", onOpen, href, action }: {
+  id: string; label: string; value: ReactNode; caption: string; tone?: Tone;
+  onOpen?: () => void;
+  /** Used when there is no drilldown, usually the page where the first record is added. */
+  href?: string;
+  /** Short call to action shown on empty tiles. */
+  action?: string;
+}) {
+  const body = (
+    <>
+      <span className="exo-kpi-label">{label}</span>
+      <span className="exo-kpi-value tabular-nums">{value}</span>
+      <span className="exo-kpi-caption">{caption}</span>
+      {action && <span className="exo-kpi-action">{action}<ArrowRight size={12} aria-hidden="true" /></span>}
+    </>
+  );
+  const common = { className: "exo-kpi", "data-tone": tone, "data-exo-tile": id, "data-empty": action ? "" : undefined };
+  if (onOpen) return <button type="button" {...common} onClick={onOpen}>{body}</button>;
+  return <a {...common} href={href}>{body}</a>;
+}
+
+/** Header link to the page that owns a panel. */
+export function OpenPage({ href, label }: { href: string; label: string }) {
+  return <a className="exo-open" href={href}>{label}<ArrowRight size={13} aria-hidden="true" /></a>;
 }

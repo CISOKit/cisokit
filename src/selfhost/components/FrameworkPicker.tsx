@@ -2,6 +2,7 @@
 // Loading is an administrator action. The server decides access; this only hides the button.
 import { useId, useMemo, useState } from "react";
 import { Check, CheckCircle2, Layers, Search, Star, X } from "lucide-react";
+import { Drawer } from "@/components/ui/drawer";
 import Surface from "@/components/primitives/Surface";
 import { RequestError } from "../api";
 import { FRAMEWORK_CATEGORIES, filterFrameworks, type FrameworkSummary } from "./framework-filter";
@@ -28,6 +29,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const [details, setDetails] = useState<FrameworkSummary>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LoadResult | null>(null);
   const [failure, setFailure] = useState("");
@@ -43,7 +45,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
   const requirementTotal = picks.reduce((n, f) => n + f.requirementCount, 0);
 
   const toggle = (f: FrameworkSummary) => {
-    if (f.loaded || !canLoad) return;
+    if (f.loaded || !canLoad) return setDetails(f);
     setResult(null);
     setSelected((list) => list.includes(f.id) ? list.filter((id) => id !== f.id) : [...list, f.id]);
   };
@@ -76,7 +78,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
       <div className="fw-picker-head">
         <div className="grid gap-1">
           <p role="status" className="fw-eyebrow"><Layers size={14} aria-hidden="true" />
-            {state ? standard + " compliance frameworks plus Essentials" : "Loading frameworks"}
+            {state ? <button type="button" className="compliance-action" title="Show the full catalog" onClick={() => { setQuery(""); setCategory(""); document.getElementById(titleId + "-catalog")?.focus(); }}>{standard} compliance frameworks plus Essentials</button> : "Loading frameworks"}
           </p>
           <Heading id={titleId} className="!m-0">Pick your frameworks</Heading>
           <p className="!m-0 max-w-3xl text-sm text-muted-foreground">
@@ -101,7 +103,7 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
             const n = c ? counts[c] : filterFrameworks(catalog, query, "").length;
             return (
               <button key={c || "all"} type="button" className="fw-pill" aria-pressed={category === c}
-                disabled={!!c && !n && category !== c} onClick={() => setCategory(c)}>
+                onClick={() => setCategory(c)}>
                 {c || "All"}<span className="fw-pill-count">{n}</span>
               </button>
             );
@@ -120,14 +122,14 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
         </div>
       )}
 
-      <ul className="fw-grid" aria-label="Frameworks">
+      <ul id={titleId + "-catalog"} tabIndex={-1} className="fw-grid" aria-label="Frameworks">
         {shown.map((f) => {
           const on = selected.includes(f.id);
           return (
             <li key={f.id}>
               <button type="button" className="fw-card" data-framework={f.id} data-state={f.loaded ? "loaded" : on ? "selected" : "idle"}
-                aria-pressed={f.loaded || on} aria-disabled={f.loaded || !canLoad || undefined} onClick={() => toggle(f)}
-                title={f.loaded ? f.shortName + " is already loaded" : undefined}>
+                aria-pressed={f.loaded || !canLoad ? undefined : on} aria-haspopup={f.loaded || !canLoad ? "dialog" : undefined} onClick={() => toggle(f)}
+                title={f.loaded || !canLoad ? "View " + f.shortName + " domains" : undefined}>
                 <span className="fw-card-top">
                   <span className="fw-badge" data-category={f.category}>{f.category}</span>
                   {f.recommended && f.category !== "Starter" && <span className="fw-recommended"><Star size={12} aria-hidden="true" />Top pick</span>}
@@ -150,19 +152,29 @@ export function FrameworkPicker({ canLoad, heading = "h2", onLoaded, onClose }: 
         })}
       </ul>
 
+      {details && <Drawer open title={details.name} onClose={() => setDetails(undefined)}
+        description={details.version + " - " + details.description}>
+        <h3>Requirements by domain</h3>
+        {details.domains.length ? <ul className="divide-y divide-border">
+          {details.domains.map(domain => <li key={domain.name} className="flex justify-between gap-3 py-2">
+            <span>{domain.name}</span><strong className="tabular-nums">{domain.requirementCount}</strong>
+          </li>)}
+        </ul> : <p>No domains listed for this framework.</p>}
+      </Drawer>}
       {(canLoad || result || failure) && (
         <div className="fw-selection" data-framework-selection="">
           <div className="grid gap-0.5">
-            <strong>{picks.length ? plural(picks.length, "framework") + " selected" : result ? "Frameworks loaded" : "No frameworks selected"}</strong>
-            <span className="text-sm text-muted-foreground">
-              {picks.length
-                ? picks.map((f) => f.shortName).join(", ") + ". " + plural(requirementTotal, "requirement") + " before shared controls are combined."
-                : result
-                  ? "Added " + plural(result.addedControls, "control") + " and " + plural(result.addedRequirements, "requirement") + ". " +
-                    "Your workspace now tracks " + plural(result.totalRequirements, "requirement") + " with " + plural(result.totalControls, "shared control") + ". " +
-                    (result.sharedControlLinks > 0 ? plural(result.sharedControlLinks, "control link") + " reuse a control another framework already uses, so you collect that evidence once." : "")
-                  : canLoad ? "Select one or more frameworks above." : ""}
-            </span>
+            <details className="compliance-list" open><summary>{picks.length ? plural(picks.length, "framework") + " selected" : result ? "Frameworks loaded" : "No frameworks selected"}</summary>
+              <span className="text-sm text-muted-foreground">
+                {picks.length
+                  ? picks.map((f) => f.shortName).join(", ") + ". " + plural(requirementTotal, "requirement") + " before shared controls are combined."
+                  : result
+                    ? "Added " + plural(result.addedControls, "control") + " and " + plural(result.addedRequirements, "requirement") + ". " +
+                      "Your workspace now tracks " + plural(result.totalRequirements, "requirement") + " with " + plural(result.totalControls, "shared control") + ". " +
+                      (result.sharedControlLinks > 0 ? plural(result.sharedControlLinks, "control link") + " reuse a control another framework already uses, so you collect that evidence once." : "")
+                    : canLoad ? "Select one or more frameworks above." : ""}
+              </span>
+            </details>
             {failure && <span role="alert" className="text-sm text-destructive">{failure}</span>}
           </div>
           {canLoad && <span className="flex flex-wrap gap-2">

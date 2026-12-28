@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FileUp } from "lucide-react";
+import { FilterChip } from "../risk-register/Drill";
 import { api, RequestError } from "../../api";
 import { csvDocument, downloadCsv } from "@/lib/csv-cell";
 import { fields, parseCsv, suggest, validMapping } from "../../../../selfhost/uplift/bulk-pbc/csv.mjs";
@@ -16,20 +17,24 @@ export function errorReport(rows: PreviewRow[]) {
 
 function Review({ preview }: { preview: Preview }) {
   const errors = preview.rows.filter(row => row.errors.length);
+  const [only, setOnly] = useState(false);
+  const rows = only ? errors : preview.rows;
   return <section className="grid min-w-0 gap-2" aria-label="Request preview">
     <h4>{preview.title} · {preview.auditor}</h4>
     <p role="status">{preview.rows.length} requests · {errors.length} with errors</p>
+    {errors.length > 0 && <FilterChip label={only ? "Showing " + errors.length + " rows with errors" : "Show only rows with errors (" + errors.length + ")"}
+      pressed={only} tone="danger" controls="pbc-preview" onToggle={() => setOnly(!only)}/>}
     {errors.length > 0 && <>
       <p>Fix the marked rows and choose the corrected file. No requests have been saved.</p>
-      <button type="button" className="btn-secondary justify-self-start" onClick={() =>
+      <button type="button" className="drill-quiet justify-self-start" onClick={() =>
         downloadCsv(errorReport(preview.rows), "pbc-errors.csv")}>Download error report</button>
     </>}
-    <div tabIndex={0} role="region" aria-label="Mapped requests" className="max-h-96 overflow-auto rounded-md border border-border">
+    <div tabIndex={0} role="region" aria-label="Mapped requests" id="pbc-preview" className="max-h-96 overflow-auto rounded-md border border-border">
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-card"><tr>
           {["Line", "Validation", ...fields].map(h => <th key={h} scope="col">{h}</th>)}
         </tr></thead>
-        <tbody>{preview.rows.map(({ line, errors, data, controlTitle }) =>
+        <tbody>{rows.map(({ line, errors, data, controlTitle }) =>
           <tr key={line}>
             <th scope="row">{line}</th>
             <td className={errors.length ? "min-w-48 text-destructive" : ""}>{errors.join(" ") || "Ready"}</td>
@@ -94,14 +99,15 @@ export function BulkPbc({ audit, refresh }: Props) {
   }
 
   const mapped = file && validMapping(mapping, file.headers.length);
-  return <details className="min-w-0 rounded-lg border border-border p-3">
+  return <details className="drill-card min-w-0">
     <summary className="cursor-pointer font-semibold"><FileUp className="mr-2 inline size-4" aria-hidden="true"/>Import PBC requests</summary>
     <div className="mt-3 grid min-w-0 gap-3 text-sm" aria-busy={busy}>
       <p>Import prepared-by-client requests into <strong>{audit.title}</strong>. Use a UTF-8 CSV with a header and up to 500 requests (1 MiB).</p>
       <p>Each request needs a unique title and an evidence description. Use YYYY-MM-DD for due dates and a scoped control title or ID. Blank dates and controls use the engagement’s response window and primary control.</p>
-      <button type="button" className="btn-secondary justify-self-start" onClick={() =>
+      <button type="button" className="drill-quiet justify-self-start" onClick={() =>
         downloadCsv(csvDocument([fields]), "pbc-template.csv")}>Download CSV template</button>
-      <label className="cursor-pointer justify-self-start rounded-md border border-border px-3 py-2 font-semibold focus-within:ring-2">
+      <label className="drill-file justify-self-start">
+        <FileUp className="size-4" aria-hidden="true"/>
         {file ? "Replace CSV file" : "Choose CSV file"}
         <input className="sr-only" type="file" accept=".csv,text/csv" disabled={busy}
           onChange={e => { const source = e.target.files?.[0]; e.target.value = ""; if (source) choose(source); }}/>
@@ -128,7 +134,7 @@ export function BulkPbc({ audit, refresh }: Props) {
         <button type="button" disabled={busy || !mapped || preview?.revision === null} onClick={submit}>
           {busy ? "Working…" : preview?.revision ? "Import all " + preview.rows.length + " requests" : "Preview requests"}
         </button>
-        <button type="button" disabled={busy} className="btn-secondary" onClick={() => choose()}>Clear file</button>
+        <button type="button" disabled={busy} className="drill-quiet" onClick={() => choose()}>Clear file</button>
       </div>}
     </div>
   </details>;

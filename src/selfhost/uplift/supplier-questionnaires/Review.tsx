@@ -31,7 +31,7 @@ export function ReviewTools({row,disabled,save,reuse}:{
     return ()=>{active=false;clearTimeout(timer);};
   },[search,open,offset]);
   return <fieldset disabled={disabled} className="grid min-w-0 gap-3">
-    <details>
+    <details className="admin-panel">
       <summary>Assignment and discussion ({row.notes?.length || 0}) / {row.assignee || "Unassigned"} {row.due}</summary>
       <div className="flex flex-wrap items-end gap-2 py-2">
         <label>Owner name or email<input maxLength={160} value={owner} onChange={e=>setOwner(e.target.value)}/></label>
@@ -46,7 +46,7 @@ export function ReviewTools({row,disabled,save,reuse}:{
       <label>Internal comment<textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label>
       <button type="button" disabled={!note.trim()} onClick={()=>save({action:"comment",note})}>Add comment</button>
     </details>
-    <details onToggle={e=>setOpen(e.currentTarget.open)}>
+    <details className="admin-panel" onToggle={e=>setOpen(e.currentTarget.open)}>
       <summary>Answer library{row.library && " / Saved"}</summary>
       <p>Only approved replies can be saved. Editing a saved reply removes it from the library. Check the sources again before approving reused text.</p>
       {row.state==="Approved" && <button type="button" onClick={()=>save({action:"library",library:!row.library})}>

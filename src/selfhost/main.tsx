@@ -6,6 +6,7 @@
 import { Appearance, createTheme } from "./uplift/theme-navigation/Appearance";
 import { useNavigation } from "./uplift/theme-navigation/navigation";
 import { RecordLinks } from "./uplift/theme-navigation/records";
+import { groupNavigation } from "./uplift/theme-navigation/nav-groups";
 import { ArchiveCheck } from "./uplift/importer/ArchiveCheck";
 import { CloudExport } from "./uplift/cloud-export/CloudExport";
 import { Portability } from "./uplift/portability/Portability";
@@ -37,7 +38,7 @@ import type { BulkAction } from "@/components/ui/BulkBar";
 import { OnboardingStepper } from "@/components/onboarding/OnboardingStepper";
 import {
   Building2, ClipboardCheck, FileText, Globe, Link2, ListChecks, Network, Plug, Plus, Server, ShieldAlert,
-  ShieldCheck, UserCheck, Users, type LucideIcon,
+  ShieldCheck, UserCheck, Users, X, type LucideIcon,
 } from "lucide-react";
 import { ControlChip } from "./pages/Evidence";
 import { Controls, ControlPlaybookHost, RECORDS_CHANGED_EVENT, playbookRoutes } from "./pages/Controls";
@@ -46,7 +47,7 @@ import { BulkPbc } from "./uplift/bulk-pbc/BulkPbc";
 import { frictionFor } from "./friction";
 import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
 import { csvDocument } from "@/lib/csv-cell";
-import React, { useState, useEffect, useRef } from "react";
+import React, { Fragment, useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { InsurerLinks, InsurerReport } from "./uplift/insurer-link/InsurerLinks";
 import Surface from "@/components/primitives/Surface";
@@ -178,15 +179,7 @@ import { openActions, risksToReview } from "@/components/overview/KpiStrip";
 import { EmailBatch, EmailEnabled, EmailPanel, ResetPassword } from "./components/Email";
 import { HostingPrompt, LICENSE_NOTE, DISCLAIMER } from "./components/HostingPrompt";
 
-// Sidebar groups. Keys are routes; a group renders only when one of its routes is visible.
-const navGroups: [string, string[]][] = [
-  ["Program", ["sample", "overview", "my-items", "board-reports", "setup"]],
-  ["Compliance", ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "policies"]],
-  ["Risk", ["risks", "vendors", "actions", "tabletop"]],
-  ["Audit", ["audits", "auditor", "access"]],
-  ["Inventory", ["assets", "people", "integrations"]],
-  ["Trust", ["trust"]],
-];
+// Sidebar sections live in uplift/theme-navigation/nav-groups.ts. A section renders only when one of its routes is visible.
 const navLabels: Record<string, string> = { trust: "Trust Center", public: "Trust Center", "my-items": "My open items" };
 // File names for the visible CSV and JSON exports on each module table.
 const exportNames: Record<string, string> = {
@@ -268,6 +261,7 @@ const referencePrompt: Record<string, string> = {
   Audit: "Select an audit", Control: "Select a control", Evidence: "Select evidence",
 };
 const readyKey = "cisokit.workspace-ready";
+const onboardingKey = "cisokit.selfhost.onboarding-hidden";
 const readinessKey = "cisokit.readiness";
 /** Browser-local readiness history must be cleared on sign out. */
 function readinessTrend(current: Record<string, number>) {
@@ -528,6 +522,14 @@ export function App() {
   const [workspaceReady, setWorkspaceReady] = useState(() => {
     try { return route === "overview" && sessionStorage.getItem(readyKey) === "1"; } catch { return false; }
   });
+  // The Overview framework setup card can be hidden. The choice stays in this browser only.
+  const [onboardingHidden, setOnboardingHidden] = useState(() => {
+    try { return localStorage.getItem(onboardingKey) === "1"; } catch { return false; }
+  });
+  const setOnboarding = (hidden: boolean) => {
+    setOnboardingHidden(hidden);
+    try { if (hidden) localStorage.setItem(onboardingKey, "1"); else localStorage.removeItem(onboardingKey); } catch { /* Storage disabled. */ }
+  };
   const role = config?.role ?? null;
   useEffect(() => {
     if (!role || sample) return;
@@ -1007,8 +1009,10 @@ export function App() {
   const title = login ? (config.tourOnly ? "Explore CISOKit Self-Hosted" : "Sign in") : known ? pages[route] : config ? "Page unavailable" : "Loading workspace";
   const subtitle = login ? (config.tourOnly ? "This instance is ready for a read-only tour." : config.provider ? "Use your operator passphrase or sign in through your organization." : "Use the operator passphrase for your live workspace.") : known ? subtitles[route] : undefined;
   const trustNav = visible("trust") ? "trust" : visible("public") ? "public" : null;
-  const navKeys = (keys: string[]) =>
-    keys.flatMap((k): string[] => k === "trust" ? (trustNav ? [trustNav] : []) : k in pages && visible(k) ? [k] : []);
+  // Help and System health have no sample page, so the read-only sample workspace leaves them out.
+  const navKey = (k: string): string[] => k === "trust" ? (trustNav ? [trustNav] : []) :
+    ["help", "system"].includes(k) && sample ? [] : k in pages && visible(k) ? [k] : [];
+  const navSections = groupNavigation(navKey);
   const trustTabs = ([["trust", admin ? "Settings" : "Statements"], ["trust-requests", "Requests"], ["public", "Public preview"]] as const)
     .filter(([k]) => visible(k));
   const showTrustTabs = ready && !login && trustRoutes.includes(route) && trustTabs.length > 1;
@@ -1413,28 +1417,22 @@ export function App() {
           {menuOpen ? "Close menu" : "Menu"}
         </button>
         <nav id="workspace-nav" data-open={menuOpen} aria-label="Workspace">
-          {navGroups.map(([group, keys]) => {
-            const items = navKeys(keys);
-            if (!items.length) return null;
-            const id = "nav-" + group.toLowerCase();
-            return (
-              <div key={group} className="nav-group" role="group" aria-labelledby={id}>
-                <span className="nav-heading" id={id}>{group}</span>
-                {items.map(k => (
-                  <a key={k} href={pageHref(k)}
+          {navSections.map(({ group: { label, id }, items }) => (
+            <div key={id} className="nav-group" role="group" aria-labelledby={id} data-nav-group={id}>
+              <span className="nav-heading" id={id}>{label}</span>
+              {items.map(k => (
+                <Fragment key={k}>
+                  <a href={pageHref(k)}
                     aria-current={route === k || (k === trustNav && trustRoutes.includes(route)) ? "page" : undefined}>
                     {navLabels[k] ?? pages[k]}
                   </a>
-                ))}
-                {items.includes("vendors") && canDraft && !sample && <a href="/vendors#security-questionnaires">Questionnaires</a>}
-              </div>
-            );
-          })}
+                  {k === "vendors" && canDraft && !sample && <a href="/vendors#security-questionnaires">Questionnaires</a>}
+                </Fragment>
+              ))}
+            </div>
+          ))}
           <div className="sidebar-foot">
             <Appearance theme={theme}/>
-            {["help", "system"].filter(k => !sample && visible(k)).map(k => (
-              <a key={k} href={pageHref(k)} aria-current={route === k ? "page" : undefined}>{pages[k]}</a>
-            ))}
           </div>
         </nav>
       </aside>
@@ -1726,7 +1724,16 @@ export function App() {
                   </Surface>
                 )}
                 {/* Setup has its own stepper, so the setup checklist only appears on the Overview. */}
-                {route === "overview" && !sample && admin && !activePacks && <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />}
+                {/* Compact, dismissible onboarding while no framework is loaded. Hidden setup comes back from the Overview toolbar. */}
+                {route === "overview" && !sample && admin && !activePacks && !onboardingHidden && (
+                  <div className="overview-onboarding" data-overview-onboarding="">
+                    <LoadedFrameworkReadiness canLoad={admin} enabled={frameworkEnabled} crosswalk={pageHref("control-crosswalk")} />
+                    <button type="button" className="overview-onboarding-dismiss" onClick={() => setOnboarding(true)}
+                      aria-label="Hide framework setup" title="Hide framework setup">
+                      <X size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
                 {route === "overview" && sample && !activePacks && (
                   <p role="status">{frameworkError ? "Sample framework data could not be loaded. Reload to retry." : "Loading sample frameworks..."}</p>
                 )}
@@ -1734,7 +1741,8 @@ export function App() {
                   <Overview canDraft={canDraft} loadedFrameworks={activePacks} sample={sample} admin={admin} staff={staff} company={config?.company}
                     setupDone={!!config?.setup} summary={summary} lists={sample ? attention : dashboardLists(attention, today)}
                     checks={checks.length ? checks : snapshotChecks} available={available} snapshot={snapshot && !sample ? { ...snapshot, title: summarizeChecks(snapshotChecks).title } : snapshot}
-                    trend={trend} steps={workspaceSteps} href={pageHref} today={today} />
+                    trend={trend} steps={workspaceSteps} href={pageHref} today={today}
+                    onboarding={!sample && admin && !activePacks && onboardingHidden ? { label: "Show framework setup", show: () => setOnboarding(false) } : undefined} />
                 )}
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}
                 {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}

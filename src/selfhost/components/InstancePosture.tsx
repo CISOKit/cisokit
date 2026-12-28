@@ -20,7 +20,14 @@ export function InstancePosture() {
     {error && <p role="alert">Could not load the security posture. Check your connection and try again.</p>}
     {loading && !data && <p role="status">Checking instance security...</p>}
     {data && <div className="grid gap-4" aria-live="polite">
-      <div className="flex flex-wrap items-center gap-2"><StatusChip label={{fail:"Action required",warn:"Review recommended",pass:"Ready"}[data.status]} tone={{fail:"danger",warn:"warning",pass:"success"}[data.status] as "danger" | "warning" | "success"}/>
+      <div className="flex flex-wrap items-center gap-2">
+        {/* The overall result opens the checks behind it: failures first, then reviews. A ready instance shows every check. */}
+        <button className="metric-count" type="button" data-posture-overall={data.status}
+          aria-pressed={data.status !== "pass" && filter === data.status}
+          title={data.status === "pass" ? "Show all checks" : "Show the checks behind this result"}
+          onClick={() => setFilter(data.status === "pass" || filter === data.status ? "" : data.status)}>
+          <StatusChip label={{fail:"Action required",warn:"Review recommended",pass:"Ready"}[data.status]} tone={{fail:"danger",warn:"warning",pass:"success"}[data.status] as "danger" | "warning" | "success"}/>
+        </button>
         {([["fail","failed","danger"],["warn","need review","warning"],["pass","passed","success"]] as const).map(([key,label,tone]) =>
           <button key={key} className="metric-count" type="button" aria-pressed={filter === key}
             title={filter === key ? "Show all checks" : "Filter checks by this result"} onClick={() => setFilter(filter === key ? "" : key)}>
