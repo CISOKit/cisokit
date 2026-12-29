@@ -157,7 +157,7 @@ const pageKind = vaultKind(route);
 const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
-  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises" }),
+  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises", "owner-evidence": "Owner evidence" }),
   ...(sample ? {} : { "policy-monitoring": "Policy monitoring" }),
   setup: "Set up your workspace",
   ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
@@ -171,6 +171,7 @@ import { lastRequestId, api, RequestError, sample } from "./api";
 import { ConnectorReviews } from "./uplift/connectors/ConnectorReviews";
 import { PolicyMonitoring } from "./uplift/policy-monitoring/PolicyMonitoring";
 import { TabletopHub } from "./uplift/tabletop/TabletopHub";
+import { OwnerEvidence } from "./uplift/owner-evidence/OwnerEvidence";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
   Control: "controls",
@@ -203,6 +204,7 @@ const subtitles: Record<string, string> = {
   "my-items": "Open actions, failed tests, stale evidence and due reviews in one queue.",
   "board-reports": "Sealed period snapshots, movement since the last one and the decisions leadership needs to make.",
   tabletop: "Rehearse incident decisions against the clock, then assign and track what the team learned.",
+  "owner-evidence": "Last year's evidence beside this year's for each control owner, with guides to produce it again.",
   setup: "Connect sign-in, storage and keys, then add the starter program.",
   controls: "Owners, test procedures and the latest result for each control.",
   "control-crosswalk": "Map each control to the requirements it satisfies.",
@@ -1763,6 +1765,7 @@ export function App() {
                 {route === "board-reports" && staff && !sample && <BoardReports />}
                 {route === "policy-monitoring" && staff && !sample && <PolicyMonitoring admin={admin} writable={canDraft} />}
                 {route === "tabletop" && staff && !sample && <TabletopHub />}
+                {route === "owner-evidence" && staff && !sample && <OwnerEvidence />}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}

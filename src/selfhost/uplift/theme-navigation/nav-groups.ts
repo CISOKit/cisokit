@@ -13,7 +13,7 @@ export interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   { label: "Workspace", id: "nav-workspace", keys: ["sample", "overview", "my-items", "setup"] },
-  { label: "Compliance", id: "nav-compliance", keys: ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "policies"] },
+  { label: "Compliance", id: "nav-compliance", keys: ["controls", "control-crosswalk", "evidence-vault", "evidence-mapping", "owner-evidence", "policies"] },
   { label: "Risk & Audits", id: "nav-risk-audits", keys: ["risks", "vendors", "actions", "tabletop", "audits", "auditor", "access"] },
   { label: "Reporting & Trust", id: "nav-reporting-trust", keys: ["board-reports", "trust"] },
   { label: "Settings & Tools", id: "nav-settings-tools", keys: ["assets", "people", "integrations", "help", "system"] },

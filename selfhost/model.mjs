@@ -107,6 +107,8 @@ export const routes = [
   // Guided tabletop exercises and their after-action reports. Client route only; the API stores its own record kinds.
   "tabletop",
   "policy-monitoring",
+  // Owner-grouped year-over-year evidence and reproduce guides. Client route only; the API stores its own record kinds.
+  "owner-evidence",
   "setup",
   ...Object.keys(sections),
   "system",
