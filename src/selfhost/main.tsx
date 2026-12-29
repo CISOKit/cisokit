@@ -30,6 +30,7 @@ import { Overview, OVERVIEW_ACTIONS, type OverviewLists } from "./pages/Overview
 import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
+import { AISettings } from "./uplift/evidence-verdict/AISettings";
 import { MyItems } from "./pages/MyItems";
 import { BoardReports } from "./uplift/reports/BoardReports";
 import { actionSort, linkedTo } from "@/lib/remediation";
@@ -1815,6 +1816,7 @@ export function App() {
                 {route === "help" && <Guides />}
                 {(route==="system" || location.pathname==="/help") && <a href="/hosting">Hosting and support</a>}
                 {route === "hosting" && admin && !sample && <AIAdvice settings/>}
+                {route === "hosting" && admin && !sample && <AISettings/>}
                 {route === "hosting" && (
                   <Surface as="section" aria-labelledby="hosting-compare-title" className="grid gap-4" data-hosting-compare="">
                     <div className="grid gap-1">

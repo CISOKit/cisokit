@@ -84,6 +84,7 @@ export const packageFiles = [
     "ACCESS_MATRIX",
     "DATA_MODEL",
     "ADMIN_GUIDE",
+    "ASSURANCE",
     "WORKSPACE",
     "CLOUD_PARITY_UPGRADE_PLAN",
     "BACKUP_AND_DR",
