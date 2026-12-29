@@ -119,15 +119,25 @@ export function lockEvidenceKey(code, at = new Date()) {
   if (!lockState.evidenceLocked) Object.assign(lockState, { evidenceLocked: true, evidenceCode: String(code || "locked"), evidenceAt: at.toISOString() });
   return keyLockState();
 }
-export const keyLockState = () => ({ ...lockState });
-/** Called at the top of every repository operation and object read or write. */
+export const keyLockState = () => ({ ...lockState, verifiedUntil: deadline.until ? new Date(deadline.until).toISOString() : null });
+// Cached key authorization expires unless a verification succeeds in time. The periodic
+// verifier arms this on its first run and extends it on every success, so a hung or
+// starved check cannot keep cached keys usable indefinitely.
+const deadline = { until: 0, clock: () => Date.now() };
+export function armKeyDeadline(maxAgeMs, clock = deadline.clock) {
+  deadline.clock = clock;
+  deadline.until = clock() + maxAgeMs;
+}
+/** Called at the top of every repository operation and object read or write, and at each key use. */
 export function assertKeyUsable(scope = "data") {
+  if (!lockState.locked && deadline.until && deadline.clock() > deadline.until) lockKeys("verification-overdue", new Date(deadline.clock()));
   if (lockState.locked) throw new KeyLocked("data");
   if (scope === "evidence" && lockState.evidenceLocked) throw new KeyLocked("evidence");
 }
 /** Test support only: clears process lock state and tracked rings. */
 export function resetKeyLockForTests() {
   Object.assign(lockState, { locked: false, code: null, at: null, evidenceLocked: false, evidenceCode: null, evidenceAt: null });
+  Object.assign(deadline, { until: 0, clock: () => Date.now() });
   rings.clear();
 }
 
@@ -178,6 +188,21 @@ export async function verifyRotation({ tenant, rows, keys, version, ids, objectV
 export function retireAllowed(progress, newestVersion) {
   return !!progress && progress.kind === "dek" && progress.state === "verified" && progress.toVersion === newestVersion && !!progress.verifiedAt;
 }
+
+// Key maintenance exit status: an interrupted reseal or rekey, a failed verify and a refused
+// retire all exit nonzero so a scripted guided sequence stops before the next step.
+export const failedMaintenanceStates = ["interrupted", "verify-failed", "refused"];
+export const maintenanceExitCode = (state) => failedMaintenanceStates.includes(state) ? 2 : 0;
+
+// Key versions still referenced by policy exception and policy audit history. Audit rows are
+// immutable and cannot be resealed, so retire keeps these key rows. Field values are "<version>:<sealed>".
+export const policyHistoryVersionsSql = `SELECT DISTINCT split_part(x,':',1)::int AS version FROM (
+  SELECT unnest(ARRAY[p.owner,p.compensating_controls,p.rationale,p.revocation_reason,p.approver,p.revoked_by]) AS x
+    FROM policy_exceptions p WHERE p.tenant=$1
+  UNION ALL
+  SELECT unnest(ARRAY[a.actor_label,a.reason,a.metadata->>'owner',a.metadata->>'compensating_controls'])
+    FROM policy_check_audit_log a WHERE a.tenant=$1
+) s WHERE x ~ '^[0-9]{1,9}:'`;
 
 // Crypto-shredding runs in one transaction. Records reference key rows, so they go first; the commit
 // removes the wrapped DEKs and every remaining ciphertext or object becomes unreadable.

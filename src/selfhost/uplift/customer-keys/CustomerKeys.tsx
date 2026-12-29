@@ -50,7 +50,7 @@ export function CustomerKeys() {
       Both services check key access every 5 minutes. If the check fails, cached keys are erased and protected data stays locked until access is restored and services restart.</p>
     {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
     {status && <>
-      {status.state === "locked" && <p role="alert" className="font-semibold">Customer key unavailable since {when(status.lockedAt)}. Restore key access, then restart the API and worker.</p>}
+      {status.state === "locked" && <p role="alert" className="font-semibold">Customer key unavailable since {when(status.lockedAt)}{status.lockedCode ? " (reason: " + status.lockedCode + ")" : ""}. Restore key access, then restart the API and worker.</p>}
       <p className="text-sm">{status.oneTenant}</p>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
         <dt>Status</dt><dd data-testid="key-state">{stateText[status.state]}</dd>

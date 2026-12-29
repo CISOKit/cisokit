@@ -120,6 +120,10 @@ export async function rawObject(id) {
   const result = await client.send(new GetObjectCommand({ Bucket, Key: tenant + "/" + id }));
   return result.Body.transformToString();
 }
+export async function removeRawObject(id) {
+  if (local) throw Error("Evidence SSE key requires S3 evidence storage");
+  await client.send(new DeleteObjectCommand({ Bucket, Key: tenant + "/" + id }));
+}
 export async function putRawObject(id, body, keyId) {
   if (local || !keyId) throw Error("Evidence SSE key requires S3 evidence storage");
   await client.send(new PutObjectCommand({ Bucket, Key: tenant + "/" + id, ServerSideEncryption: "aws:kms", SSEKMSKeyId: keyId, Body: body }));

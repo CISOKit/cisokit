@@ -7,19 +7,19 @@ import { encode } from "../selfhost/operator.mjs";
 import { checkConfig } from "../selfhost/config-check.mjs";
 import { createServer } from "node:net";
 import { validateKeyId, keyLabel } from "../selfhost/key-ids.mjs";
-const names = ["target","domain","tls","sso","sso-domain","siem-mode","siem-url","backup-schedule","key-mode","kms-key-id","evidence-kms-key-id","out"];
+const names = ["target","domain","tls","sso","sso-domain","siem-mode","siem-url","backup-schedule","key-mode","kms-key-id","aws-region","evidence-bucket","evidence-kms-key-id","out"];
 const options = Object.fromEntries(names.map(n => [n,{type:"string"}]));
 for (const n of ["non-interactive","force","skip-preflight","json","help","rotate-backup-passphrase"]) options[n] = {type:"boolean"};
 try {
   if (existsSync("STOP")) throw Error("STOP file present");
   const {values:v} = parseArgs({options});
-  if (v.help) { console.log("Usage: cisokit-setup [--target docker-local|docker-prod|aws-terraform] [--domain NAME] [--tls caddy|internal-proxy|none] [--sso none|okta|entra|google] [--sso-domain NAME] [--siem-mode off|stdout|webhook|both] [--siem-url URL] [--backup-schedule hourly|daily|weekly] [--key-mode local|kms] [--kms-key-id KEY_ARN|ALIAS] [--evidence-kms-key-id KEY_ARN] [--out PATH] [--non-interactive] [--force] [--rotate-backup-passphrase] [--skip-preflight] [--json]\n\nKeys: --key-mode local keeps the generated local key in the protected volume. --key-mode kms (docker-prod only) writes KMS_KEY_ID and optional EVIDENCE_KMS_KEY_ID. Ids are key ARNs, alias ARNs, key ids or alias/name. Setup never asks for key bytes. See docs/BYOK.md."); process.exit(0); }
+  if (v.help) { console.log("Usage: cisokit-setup [--target docker-local|docker-prod|aws-terraform] [--domain NAME] [--tls caddy|internal-proxy|none] [--sso none|okta|entra|google] [--sso-domain NAME] [--siem-mode off|stdout|webhook|both] [--siem-url URL] [--backup-schedule hourly|daily|weekly] [--key-mode local|kms] [--kms-key-id KEY_ARN|ALIAS] [--aws-region REGION] [--evidence-bucket NAME --evidence-kms-key-id KEY_ARN] [--out PATH] [--non-interactive] [--force] [--rotate-backup-passphrase] [--skip-preflight] [--json]\n\nKeys: --key-mode local keeps the generated local key in the protected volume. --key-mode kms (docker-prod only) writes KMS_KEY_ID and AWS_REGION, and with --evidence-bucket also EVIDENCE_BUCKET and the required EVIDENCE_KMS_KEY_ID. A separate evidence key needs S3 evidence storage; the bundled local store has no server side encryption. The API and worker both receive these settings and need AWS credentials from the host environment or a workload role. Ids are key ARNs, alias ARNs, key ids or alias/name. Setup never asks for key bytes. See docs/BYOK.md."); process.exit(0); }
   const defaults = {target:"docker-local",domain:"127.0.0.1",tls:"none",sso:"none","siem-mode":"off","backup-schedule":"daily","key-mode":"local",out:".env"};
   const choices = {target:["docker-local","docker-prod","aws-terraform"],tls:["caddy","internal-proxy","none"],sso:["none","okta","entra","google"],"siem-mode":["off","stdout","webhook","both"],"backup-schedule":["hourly","daily","weekly"],"key-mode":["local","kms"]};
   if (!v["non-interactive"]) {
     const rl = createInterface({input:process.stdin,output:process.stderr});
     console.error("Press Enter for the value in parentheses. For a local workspace, keep the defaults. For production, enter your domain and choose TLS. Use a private output path outside the checkout.");
-    try { for (const n of ["target","domain","tls","sso","sso-domain","siem-mode","siem-url","backup-schedule","key-mode","kms-key-id","evidence-kms-key-id","out"]) if (!v[n] && !(n === "sso-domain" && (v.sso || defaults.sso) === "none") && !(n === "siem-url" && !["webhook","both"].includes(v["siem-mode"] || defaults["siem-mode"])) && !(n.endsWith("kms-key-id") && (v["key-mode"] || defaults["key-mode"]) !== "kms")) v[n] = (await rl.question(`${n}${choices[n] ? " [" + choices[n].join("|") + "]" : ""}${defaults[n] ? " (" + defaults[n] + ")" : ""}: `)).trim() || defaults[n]; } finally { rl.close(); }
+    try { for (const n of ["target","domain","tls","sso","sso-domain","siem-mode","siem-url","backup-schedule","key-mode","kms-key-id","aws-region","evidence-bucket","evidence-kms-key-id","out"]) if (!v[n] && !(n === "sso-domain" && (v.sso || defaults.sso) === "none") && !(n === "siem-url" && !["webhook","both"].includes(v["siem-mode"] || defaults["siem-mode"])) && !((n.endsWith("kms-key-id") || n === "aws-region" || n === "evidence-bucket") && (v["key-mode"] || defaults["key-mode"]) !== "kms") && !(n === "evidence-kms-key-id" && !v["evidence-bucket"])) v[n] = (await rl.question(`${n}${choices[n] ? " [" + choices[n].join("|") + "]" : ""}${defaults[n] ? " (" + defaults[n] + ")" : ""}: `)).trim() || defaults[n]; } finally { rl.close(); }
   }
   for (const [k,val] of Object.entries(defaults)) v[k] ||= val;
   for (const [k,allowed] of Object.entries(choices)) if (!allowed.includes(v[k])) throw Error("Choose --" + k + " from " + allowed.join(", ") + ".");
@@ -73,7 +73,7 @@ try {
 // BYOK step. Key ids are identifiers, not secrets, but only labels are printed.
 function keyChoice(v) {
   if (v["key-mode"] === "local") {
-    if (v["kms-key-id"] || v["evidence-kms-key-id"]) throw Error("Key ids need --key-mode kms.");
+    if (v["kms-key-id"] || v["evidence-kms-key-id"] || v["evidence-bucket"] || v["aws-region"]) throw Error("Key ids, region and evidence bucket need --key-mode kms.");
     return {mode:"local", env:{}};
   }
   if (v["key-mode"] !== "kms") throw Error("Choose --key-mode from local, kms.");
@@ -81,10 +81,17 @@ function keyChoice(v) {
   if (v.target !== "docker-prod") throw Error("Customer KMS keys need --target docker-prod. Local Compose uses the generated local key.");
   const data = validateKeyId(v["kms-key-id"] || "");
   if (!data.ok) throw Error("--kms-key-id: " + data.reason);
-  const out = {KMS_KEY_ID:v["kms-key-id"]};
-  if (v["evidence-kms-key-id"]) {
-    const evidence = validateKeyId(v["evidence-kms-key-id"]);
-    if (!evidence.ok) throw Error("--evidence-kms-key-id: " + evidence.reason);
+  const region = v["aws-region"] || process.env.AWS_REGION || "";
+  if (!/^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/.test(region)) throw Error("--aws-region: enter the AWS region of the key, for example us-east-1.");
+  const out = {KMS_KEY_ID:v["kms-key-id"], AWS_REGION:region};
+  // The evidence key is S3 server side encryption, so it needs an S3 bucket. The bundled store has no SSE.
+  if (v["evidence-kms-key-id"] && !v["evidence-bucket"]) throw Error("--evidence-kms-key-id needs --evidence-bucket. The bundled local evidence store has no server side encryption.");
+  if (v["evidence-bucket"]) {
+    if (!/^(?!xn--)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v["evidence-bucket"]) || v["evidence-bucket"].includes("..")) throw Error("--evidence-bucket: enter an S3 bucket name.");
+    const evidence = validateKeyId(v["evidence-kms-key-id"] || "");
+    if (!evidence.ok) throw Error("--evidence-kms-key-id: S3 evidence storage requires an evidence key. " + evidence.reason);
+    if (evidence.type === "alias" || evidence.type === "alias-arn") throw Error("--evidence-kms-key-id: use the key ARN or key id. S3 reports the key ARN, so an alias cannot be verified during rotation.");
+    out.EVIDENCE_BUCKET = v["evidence-bucket"];
     out.EVIDENCE_KMS_KEY_ID = v["evidence-kms-key-id"];
   }
   return {mode:"kms", env:out, label:keyLabel(out.KMS_KEY_ID), evidenceLabel:out.EVIDENCE_KMS_KEY_ID ? keyLabel(out.EVIDENCE_KMS_KEY_ID) : null};

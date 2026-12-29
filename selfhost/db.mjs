@@ -139,22 +139,29 @@ export async function initialize() {
 }
 // Every repository call first checks the process key lock, so a revoked or mismatched
 // customer key fails closed with KeyLocked (HTTP 423) instead of using zeroed buffers.
+// Nested stores (policies) are guarded too. Entry checks alone are not enough: a call can
+// wait for a connection while a lock zeroes the ring, so every key use below also checks
+// synchronously (useKey, keyFor) right before sealing, opening or indexing.
 function guardRepository(store) {
-  for (const [name, value] of Object.entries(store))
+  for (const [name, value] of Object.entries(store)) {
     if (typeof value === "function") store[name] = value.constructor.name === "AsyncFunction"
       ? async function (...args) { assertKeyUsable(); return value.apply(this, args); }
       : function (...args) { assertKeyUsable(); return value.apply(this, args); };
+    else if (value && typeof value === "object" && !Array.isArray(value)) guardRepository(value);
+  }
   return store;
 }
 export function repository(ring, txFor = tx) {
   trackRing(ring);
   const { key, keys, version: v } = ring;
+  const useKey = () => { assertKeyUsable(); return key; };
+  const keyFor = (version) => { assertKeyUsable(); return keys.get(version); };
   function parameters(kind, data, id, lookup) {
     lookup ??= contact(kind, data);
-    const ciphertext = seal(key, [tenant, kind, id, v], JSON.stringify(data));
-    return [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)];
+    const ciphertext = seal(useKey(), [tenant, kind, id, v], JSON.stringify(data));
+    return [tenant, kind, id, v, lookup ? index(useKey(), lookup) : null, ciphertext, recordTerms(useKey(), kind, data)];
   }
-  const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
+  const bucket = (source) => "login:" + index(useKey(), String(source || "unknown")).slice(0, 24);
   return guardRepository({
     policies: policyStore(txFor,tenant,ring),
     migrationSourceId: () => createHash("sha256").update("cisokit-cloud-migration-source:" + tenant).digest("hex"),
@@ -175,7 +182,7 @@ export function repository(ring, txFor = tx) {
         const increment = async (scope, cap) => {
           const {rows} = await c.query(
             "INSERT INTO transient(tenant,purpose,lookup,ciphertext,expires) VALUES ($1,'scim-limit',$2,'1',now()+interval '1 minute') ON CONFLICT (tenant,purpose,lookup) DO UPDATE SET ciphertext=least(transient.ciphertext::int+1,$3::int)::text RETURNING ciphertext::int AS attempts",
-            [tenant,index(key,scope),cap],
+            [tenant,index(useKey(),scope),cap],
           );
           return rows[0].attempts;
         };
@@ -238,14 +245,14 @@ export function repository(ring, txFor = tx) {
       });
     },
     async remember(purpose, token, value, seconds) {
-      const hash = index(key, token);
+      const hash = index(useKey(), token);
       await txFor(async (c) => {
         await c.query("DELETE FROM transient WHERE expires<=now()");
         await c.query("INSERT INTO transient VALUES ($1,$2,$3,$4,now()+$5*interval '1 second')", [
           tenant,
           purpose,
           hash,
-          seal(key, [tenant, purpose, hash], JSON.stringify(value)),
+          seal(useKey(), [tenant, purpose, hash], JSON.stringify(value)),
           seconds,
         ]);
       });
@@ -253,7 +260,7 @@ export function repository(ring, txFor = tx) {
     // consume deletes the row; touch extends an idle session by 30 minutes; neither leaves it as is.
     async recall(purpose, token, consume = false, touch = true) {
       if (typeof token !== "string" || !/^[a-f0-9-]{36,64}$/.test(token)) return;
-      const hash = index(key, token);
+      const hash = index(useKey(), token);
       const sql = consume
         ? "DELETE FROM transient WHERE tenant=$1 AND purpose=$2 AND lookup=$3 AND expires>now() RETURNING ciphertext"
         : touch
@@ -262,14 +269,14 @@ export function repository(ring, txFor = tx) {
       const {
         rows: [row],
       } = await txFor((c) => c.query(sql, [tenant, purpose, hash]));
-      if (row) return JSON.parse(open(key, [tenant, purpose, hash], row.ciphertext));
+      if (row) return JSON.parse(open(useKey(), [tenant, purpose, hash], row.ciphertext));
     },
     async signedInAccounts() {
       const {rows} = await txFor(c=>c.query(
         "SELECT lookup,ciphertext FROM transient WHERE tenant=$1 AND purpose='session' AND expires>now()", [tenant]));
       const accounts = new Set();
       for (const row of rows) {
-        const user = JSON.parse(open(key,[tenant,"session",row.lookup],row.ciphertext));
+        const user = JSON.parse(open(useKey(),[tenant,"session",row.lookup],row.ciphertext));
         if (!user.local && !user.invite && user.email) accounts.add(user.email.toLowerCase());
       }
       return accounts;
@@ -278,7 +285,7 @@ export function repository(ring, txFor = tx) {
       await txFor(async c => {
         const { rows } = await c.query("SELECT lookup,ciphertext FROM transient WHERE tenant=$1 AND purpose='session' AND expires>now() FOR UPDATE", [tenant]);
         for (const row of rows) {
-          const user = JSON.parse(open(key, [tenant, "session", row.lookup], row.ciphertext));
+          const user = JSON.parse(open(useKey(), [tenant, "session", row.lookup], row.ciphertext));
           if (userName === null ? user.local : !user.local && !user.invite && user.email?.toLowerCase() === userName.toLowerCase())
             await c.query("DELETE FROM transient WHERE tenant=$1 AND purpose='session' AND lookup=$2", [tenant, row.lookup]);
         }
@@ -290,18 +297,18 @@ export function repository(ring, txFor = tx) {
         c.query("DELETE FROM transient WHERE tenant=$1 AND purpose=$2 AND lookup=$3", [
           tenant,
           purpose,
-          index(key, token),
+          index(useKey(), token),
         ]),
       );
     },
     async search(tokens) {
       const { rows } = await txFor(c => c.query(
         "SELECT kind,id,version,ciphertext FROM records WHERE tenant=$1 AND kind=ANY($2) AND search_terms @> $3::text[] ORDER BY updated DESC,id LIMIT 50",
-        [tenant, searchable, queryTerms(key, tokens)],
+        [tenant, searchable, queryTerms(useKey(), tokens)],
       ));
       return rows.map(r => ({
         kind: r.kind, id: r.id,
-        data: JSON.parse(open(keys.get(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext)),
+        data: JSON.parse(open(keyFor(r.version), [tenant, r.kind, r.id, r.version], r.ciphertext)),
       }));
     },
     async removeRecord(kind, id) {
@@ -316,24 +323,24 @@ export function repository(ring, txFor = tx) {
         [tenant, kind, id],
       ));
       if (!r) return null;
-      return { ...JSON.parse(open(keys.get(r.version), [tenant, kind, id, r.version], r.ciphertext)), id, ...(includeUpdated && {updated:r.updated}) };
+      return { ...JSON.parse(open(keyFor(r.version), [tenant, kind, id, r.version], r.ciphertext)), id, ...(includeUpdated && {updated:r.updated}) };
     },
     async list(kind, lookup = null) {
       const { rows } = await txFor((c) =>
         c.query(
           "SELECT * FROM records WHERE tenant=$1 AND kind=$2 AND ($3::text IS NULL OR lookup=$3) ORDER BY updated DESC",
-          [tenant, kind, lookup ? index(key, lookup) : null],
+          [tenant, kind, lookup ? index(useKey(), lookup) : null],
         ),
       );
       return rows.map((r) => ({
-        ...JSON.parse(open(keys.get(r.version), [tenant, kind, r.id, r.version], r.ciphertext)),
+        ...JSON.parse(open(keyFor(r.version), [tenant, kind, r.id, r.version], r.ciphertext)),
         id: r.id,
         updated: r.updated,
       }));
     },
     async listRecent(kind, n) {
       const { rows } = await txFor(c => c.query("SELECT * FROM records WHERE tenant=$1 AND kind=$2 ORDER BY updated DESC LIMIT $3", [tenant, kind, n]));
-      return rows.map(r => ({ ...JSON.parse(open(keys.get(r.version), [tenant, kind, r.id, r.version], r.ciphertext)), id: r.id, updated: r.updated }));
+      return rows.map(r => ({ ...JSON.parse(open(keyFor(r.version), [tenant, kind, r.id, r.version], r.ciphertext)), id: r.id, updated: r.updated }));
     },
     async pruneAnonymousLogs(cap) {
       await txFor(c => c.query("DELETE FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' AND id IN (SELECT id FROM records WHERE tenant=$1 AND kind='instance-log-anonymous' ORDER BY updated DESC,id DESC OFFSET $2)", [tenant, cap]));

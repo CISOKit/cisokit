@@ -50,6 +50,7 @@ import { frictionFor } from "./friction";
 import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
 import { csvDocument } from "@/lib/csv-cell";
 import React, { Fragment, useState, useEffect, useRef } from "react";
+import { KeyLockedBanner } from "./uplift/customer-keys/KeyLockedBanner";
 import { createRoot } from "react-dom/client";
 import { InsurerLinks, InsurerReport } from "./uplift/insurer-link/InsurerLinks";
 import Surface from "@/components/primitives/Surface";
@@ -2021,4 +2022,4 @@ if (route === "supplier-response") {
   };
   window.addEventListener("hashchange",openReset);
   openReset();
-} else root.render(<App />);
+} else root.render(<><KeyLockedBanner /><App /></>);

@@ -1,14 +1,18 @@
 import { open, seal } from "./crypto.mjs";
+import { assertKeyUsable } from "./keyring.mjs";
 
 // Audit rows cannot be re-encrypted in place. Retain the writing key version,
 // as for sealed objects. Fields copied into lifecycle events retain their AAD.
 export function policyFields(tenant, ring) {
+  // Checked at each key use so a lock that lands while a write waits cannot seal under a zeroed key.
   function encode(id, field, value) {
+    assertKeyUsable();
     const {key,version} = ring;
     return version + ":" + seal(key,[tenant,"policy",id,field,version],value);
   }
   function decode(id,field,value) {
     if (value == null) return value;
+    assertKeyUsable();
     const [v,box] = value.split(":");
     const version = Number(v);
     return open(ring.keys.get(version),[tenant,"policy",id,field,version],box).toString();

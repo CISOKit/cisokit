@@ -64,7 +64,9 @@ export async function workerLoop(db, context, readDirectory, {collectNow = colle
     await pause(60000);
   }
 }
-if (import.meta.main) run().catch(() => {
-  log("failed");
+if (import.meta.main) run().catch((error) => {
+  // initialize() names a wrapping key mismatch with fixed text and no key id; show only that text.
+  const message = String(error?.message || "");
+  log("failed", console.error, /cannot unwrap tenant key version \d+/.test(message) ? { source: "startup", reason: message.slice(0, 200) } : { source: "startup" });
   process.exit(1);
 });
