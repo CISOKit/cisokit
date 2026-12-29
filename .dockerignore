@@ -44,6 +44,7 @@
 !src/components/ui/BulkBar.tsx
 !src/components/ui/SortHeader.tsx
 !src/components/ui/DataTable.tsx
+!src/components/ui/RecordOrder.tsx
 !src/components/controls/ControlPlaybookDrawer.tsx
 !src/components/controls/ControlInfoPopover.tsx
 !src/components/controls/ManualTestForm.tsx
