@@ -76,6 +76,7 @@ import { log, rotationEnabled } from "./crypto.mjs";
 import { mountCollaboration, mountSupplierResponse, summarizeRun } from "./uplift/supplier-questionnaires/routes.mjs";
 import { packs, packMetadata, importQuestions } from "./questionnaire-templates.mjs";
 import { mountAI } from "./ai-routes.mjs";
+import { mountAssurance, startAssuranceApiJobs } from "./uplift/assurance/registry.mjs";
 import { advisory } from "./ai-advisor.mjs";
 import { draftQuestions, polishStatus, polishDraft, exportApproved } from "./questionnaire-drafter.mjs";
 import { exportRecords } from "./archive.mjs";
@@ -2221,6 +2222,9 @@ export async function createApi(mailDeps = {}) {
   mountConnectorReviews(app, { db, adminOnly, actorOf, seal: (row, bytes) => sealFile(ring, row, bytes),
     read: id => download(ring, id) });
   mountTabletop(app, { db, actorOf });
+  // Evidence verdicts, policy monitoring, customer keys and owner evidence. See uplift/assurance/registry.mjs.
+  mountAssurance(app, { db, env, ring, actorOf, adminOnly, staffOnly, rateLimit, readObject: id => download(ring, id) });
+  startAssuranceApiJobs({ db, env, ring, actorOf, readObject: id => download(ring, id) });
   app.use(async (err, req, res, next) => {
     log("rejected");
     if (req.auditAI) {

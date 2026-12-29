@@ -12,6 +12,7 @@ import { collect } from "./monitor.mjs";
 import { collectorContext } from "./runtime.mjs";
 import { runDue, health } from "./uplift/scheduled-collection/schedule.mjs";
 import { verifyDirectory } from "./uplift/scheduled-collection/directory.mjs";
+import { runAssuranceWorkerJobs } from "./uplift/assurance/registry.mjs";
 
 async function runCollectionCycle(db, context, collectNow, heartbeat) {
   try {
@@ -37,7 +38,7 @@ async function run() {
   await workerLoop(db, context, readDirectory);
 }
 
-export async function workerLoop(db, context, readDirectory, {collectNow = collect, heartbeat = writeFileSync, pause = wait} = {}) {
+export async function workerLoop(db, context, readDirectory, {collectNow = collect, heartbeat = writeFileSync, pause = wait, assurance = runAssuranceWorkerJobs} = {}) {
   for (;;) {
     try { await db.policies?.sweep(); }
     catch { log("failed", console.info, {source:"policy-expiry"}); }
@@ -57,6 +58,8 @@ export async function workerLoop(db, context, readDirectory, {collectNow = colle
         log("failed", console.info, {source:job});
       }
     }
+    // Deterministic assurance jobs. Each job catches and logs its own failures.
+    await assurance(db, {context});
     await runCollectionCycle(db, context, collectNow, heartbeat);
     await pause(60000);
   }

@@ -7,6 +7,7 @@ import { COMPLIANCE_DISCLAIMER } from "./model.mjs";
 import { createHash, randomBytes, scryptSync } from "node:crypto";
 import { seal, open } from "./crypto.mjs";
 import { sections } from "./model.mjs";
+import { assuranceKindList } from "./uplift/assurance/kinds.mjs";
 import { MAX_FILE_BYTES, MAX_ENCODED } from "./attachment.mjs";
 import { ledgerKinds, supported } from "./uplift/portability/collections.mjs";
 
@@ -33,6 +34,8 @@ export const kinds = [
   "frameworks",
   "framework-requirements",
   "events",
+  // Assurance records: AI settings, verdicts, policy monitoring runs and suggestions, key rotations, owner guides.
+  ...assuranceKindList,
 ];
 // The Cloud exporter already appends this collection to its own inventory.
 export const localKinds = [...kinds, "executive-observations", "evidence-reviews", ...ledgerKinds];
