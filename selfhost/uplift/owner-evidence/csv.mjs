@@ -3,11 +3,13 @@
  * Every cell is quoted. A cell that starts with =, +, -, @, tab or carriage
  * return gets a leading single quote so spreadsheet tools never evaluate it.
  */
+import { formulaPrefix } from "../../inventory-import.mjs";
 import { STATUS_LABELS } from "./compare.mjs";
 
+/** The shared guard also catches leading whitespace, newlines and compatibility characters (NFKC). */
 export function csvCell(value) {
   let text = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  if (formulaPrefix(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
