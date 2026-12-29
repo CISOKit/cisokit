@@ -6,13 +6,13 @@ import { StatusChip } from "../../components/StatusChip";
 type Settings = { enabled: boolean; cadenceHours: number; useAI: boolean; lastRunAt: string | null;
   nextRunAt: string | null; pendingReason: string | null };
 type Result = { requirementId: string; title: string; status: "covered" | "partial" | "gap"; policyId: string | null;
-  policyTitle: string | null; passage: string | null; method: string };
+  pendingDraftId?: string; checkedAt?: string; policyTitle: string | null; passage: string | null; method: string };
 type Suggestion = { id: string; requirementId: string; summary: string; proposedText: string; source: string };
 type Target = { id: string; title: string; revision: string; state: string };
 type Counts = Record<Result["status"], number>;
 type Monitor = { settings: Settings; advisory: string; policies: Target[]; suggestions: Suggestion[];
   trend: { finishedAt: string; counts: Counts }[];
-  latest: null | { id: string; results: Result[]; counts: Counts; method: string; trigger: string;
+  latest: null | { id: string; checked: number; results: Result[]; counts: Counts; method: string; trigger: string;
     aiPending: boolean; aiReason?: string; total: number; requirementLimit: number;
     drift: { newGaps: string[]; resolvedGaps: string[]; regressions: string[] } } };
 
@@ -143,7 +143,7 @@ export function MonitoringPanel({ data, admin, writable, busy, error, notice, dr
         </dl>
         {latest?.aiPending && <p role="status">AI review pending. Results may change.</p>}
         {latest?.aiReason && <p>{latest.aiReason}</p>}
-        <p><strong>{data?.advisory}</strong>. Checks use the first 300 catalog and loaded requirements by ID.
+        <p><strong>{data?.advisory}</strong>. Each run checks up to 300 requirements. Catalog entries come first, followed by new, changed and least recently checked entries.
           The baseline compares terms in each title and code with current published policy passages.</p>
         {admin && <form key={[settings.enabled, settings.cadenceHours, settings.useAI].join("-")}
           className="grid gap-3 border-t pt-3" onSubmit={e => {
@@ -168,12 +168,13 @@ export function MonitoringPanel({ data, admin, writable, busy, error, notice, dr
     </Surface>
     {data && latest && <>
       <Surface className="grid gap-3">
-        <h2>Coverage since the previous run</h2>
+        <h2>Latest known coverage</h2>
         <div className="flex flex-wrap gap-2">
           <StatusChip label={latest.counts.covered + " covered"} />
           <StatusChip label={latest.counts.partial + " partial"} />
           <StatusChip label={latest.counts.gap + " gap" + (latest.counts.gap === 1 ? "" : "s")} tone={latest.counts.gap ? "danger" : "success"} />
         </div>
+        <p>Gaps by run and changes below use baseline results only. Counts include the last known result for each checked requirement.</p>
         <Trend trend={data.trend} />
         {data.trend.length < 2 ? <p>Changes appear after the second run.</p> :
           <div className="grid gap-3 md:grid-cols-3">
@@ -185,15 +186,19 @@ export function MonitoringPanel({ data, admin, writable, busy, error, notice, dr
       </Surface>
       <Surface className="grid min-w-0 gap-3">
         <h2>Requirement coverage</h2>
-        <p>Checked {latest.results.length} of {latest.total} requirements. {data.suggestions.length} open suggestions.</p>
+        <p>Checked {latest.checked} of {latest.total} requirements this run. {data.suggestions.length} open suggestions.</p>
+        {latest.results.length > latest.checked && <p>Earlier results may be out of date. Suggestions are available for the current batch only.</p>}
         <DataTable label="Policy coverage" rows={latest.results} rowKey={row => row.requirementId} columns={[
           { label: "Requirement", sortValue: r => r.title + " " + r.requirementId, render: r =>
             <><strong>{r.title}</strong><div className="break-all text-xs text-muted-foreground">{r.requirementId}</div></> },
           { label: "Status", facet: true, sortValue: r => r.status, render: r =>
-            <><StatusChip label={r.status} /><div className="text-xs">{r.method === "ai" ? "AI" : "Baseline"}</div></> },
+            <><StatusChip label={r.status} /><div className="text-xs">{r.method === "ai" ? "AI" : "Baseline"}</div>
+              {r.checkedAt && <div className="text-xs">Checked {date(r.checkedAt)}</div>}</> },
           { label: "Policy passage or suggestion", sortValue: r => [r.policyTitle, r.passage, byRequirement.get(r.requirementId)?.summary].join(" "),
             className: "whitespace-normal break-words", render: r => {
               const item = byRequirement.get(r.requirementId);
+              if (r.checkedAt && r.checkedAt !== settings?.lastRunAt && !r.policyId) return "Earlier gap. Awaiting recheck.";
+              if (r.pendingDraftId) return <a href={policyLink(r.pendingDraftId)}>Draft pending</a>;
               return r.policyId ? <><a href={policyLink(r.policyId)}>{r.policyTitle}</a><p>{r.passage}</p></> :
                 item ? <Proposal key={item.id} item={item} policies={data.policies} writable={writable} busy={busy} submit={submit} /> :
                 "No matching passage. Suggestion reviewed.";

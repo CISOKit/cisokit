@@ -4,6 +4,7 @@ import { protectionStatus } from "../../encryption-guard.mjs";
 import { can } from "../../policy.mjs";
 import { assuranceKinds as kinds } from "../assurance/kinds.mjs";
 import { draftFields, ensurePublication } from "../policies/routes.mjs";
+import { allResults } from "./baseline.mjs";
 import { enrichMonitor } from "./ai.mjs";
 import { configure, dataOf, iso, notePolicyChange, recent, runMonitor, saveSettings, scope, settingsOf } from "./schedule.mjs";
 
@@ -26,21 +27,28 @@ function access(action) {
   };
 }
 
+function publicSettings({ enabled, cadenceHours, useAI, lastRunAt, nextRunAt, pendingReason }) {
+  return { enabled, cadenceHours, useAI, lastRunAt, nextRunAt, pendingReason };
+}
+
 async function overview(store, writable) {
   const settings = await settingsOf(store);
   const runs = await recent(store, 10);
   const [run] = runs;
-  const trend = runs.map(({ finishedAt, counts }) => ({ finishedAt, counts })).reverse();
-  const suggestions = run ? (await store.list(kinds.policySuggestions))
-    .filter(s => s.runId === run.runId && s.state === "Open")
-    .map(s => ({ ...dataOf(s), id: s.suggestionId })) : [];
+  const trend = runs.filter(r => r.baselineCounts || r.method === "baseline")
+    .map(r => ({ finishedAt: r.finishedAt, counts: r.baselineCounts ?? r.counts })).reverse();
+  const current = run ? (await store.list(kinds.policySuggestions)).filter(s => s.runId === run.runId) : [];
+  const suggestions = current.filter(s => s.state === "Open").map(s => ({ ...dataOf(s), id: s.suggestionId }));
+  const accepted = new Map(current.filter(s => s.state === "Accepted").map(s => [s.requirementId, s.acceptedDraftPolicyId]));
+  const results = allResults(run).map(row => accepted.has(row.requirementId)
+    ? { ...row, pendingDraftId: accepted.get(row.requirementId) } : row);
   const policies = writable && suggestions.length ? (await store.list("policies"))
     .filter(p => p["Review state"] !== "In review")
     .map(p => ({ id: p.id, title: p.title, revision: p.revision ?? "", state: p["Review state"] || "Draft" })) : [];
   const latest = run && { id: run.runId, startedAt: run.startedAt, finishedAt: run.finishedAt, trigger: run.trigger,
-    counts: run.counts, drift: run.drift, results: run.results, method: run.method, aiPending: run.aiPending,
+    counts: run.counts, drift: run.drift, results, checked: run.results.length, method: run.method, aiPending: run.aiPending,
     aiReason: run.aiReason, requirementLimit: run.requirementLimit, total: run.total };
-  return { settings, trend, latest: latest || null, suggestions, policies };
+  return { settings: publicSettings(settings), trend, latest: latest || null, suggestions, policies };
 }
 
 // Use the lifecycle's field validation and immutable publication snapshot.
@@ -98,7 +106,7 @@ export function mount(app, { db, actorOf, rateLimit }) {
       await store.put("events", { kind: kinds.policyMonitor, title: "Update policy monitoring", actor, ...changes });
       return saved;
     });
-    response(res, 200, { settings });
+    response(res, 200, { settings: publicSettings(settings) });
   });
   app.post(base + "/run", access("admin"), rateLimit({ windowMs: 60000, limit: 2 }), async (req, res) => {
     if (Object.keys(req.body || {}).length) return res.sendStatus(400);

@@ -4,7 +4,7 @@ import { clip, invokeAssurance, PURPOSES, readAISettings } from "../../ai-invoke
 import { prepareText, redactContent } from "../../ai-content.mjs";
 import { protectionStatus } from "../../encryption-guard.mjs";
 import { assuranceKinds as kinds } from "../assurance/kinds.mjs";
-import { candidates, inputs, passages, summarize } from "./baseline.mjs";
+import { allResults, candidates, passages, snapshot, summarize } from "./baseline.mjs";
 import { dataOf, recent, saveSettings, scope, settingsOf } from "./schedule.mjs";
 
 const normalize = text => text.normalize("NFKC").replace(/\s+/g, " ").trim();
@@ -12,21 +12,29 @@ const exact = (object, keys) => object && typeof object === "object" && !Array.i
   Object.keys(object).length === keys.length && keys.every(key => Object.hasOwn(object, key));
 
 export function validateClaim(value, supplied) {
-  if (!exact(value, ["status", "policyId", "passage", "suggestion"]) ||
-      !["covered", "partial", "gap"].includes(value.status) ||
-      !exact(value.suggestion, ["summary", "proposedText"]) ||
+  if (exact(value, [])) return {};
+  const withSuggestion = exact(value, ["status", "policyId", "passage", "suggestion"]);
+  if (!withSuggestion && !exact(value, ["status", "policyId", "passage"])) return;
+  let suggestion;
+  if (withSuggestion) {
+    if (!exact(value.suggestion, ["summary", "proposedText"])) return;
+    const summary = clip(value.suggestion.summary, 300);
+    const proposedText = clip(value.suggestion.proposedText, 1500);
+    if (!summary || !proposedText) return;
+    suggestion = { summary, proposedText };
+  }
+  if (value.status === "gap" && value.policyId === null && value.passage === null && suggestion)
+    return { status: "gap", policyId: null, passage: null, suggestion };
+  if (!(["covered", "partial"].includes(value.status) || (value.status === "gap" && suggestion)) ||
       typeof value.passage !== "string" || value.passage.length > 300) return;
   const passage = normalize(value.passage);
-  const summary = clip(value.suggestion.summary, 300);
-  const proposedText = clip(value.suggestion.proposedText, 1500);
-  if (!summary || !proposedText || !/[\p{L}\p{N}]{3,}/u.test(passage) ||
-      passage.length > 300 || passage.includes("[redacted:")) return;
+  if (!/[\p{L}\p{N}]{3,}/u.test(passage) || passage.length > 300 || passage.includes("[redacted:")) return;
   const source = supplied.find(row => row.policyId === value.policyId &&
     normalize(row.sent).includes(passage) && normalize(row.passage).includes(passage) &&
     (!row.original || row.original.includes(passage)));
   if (!source) return;
   return { status: value.status, policyId: source.policyId, policyTitle: source.policyTitle,
-    passage, suggestion: { summary, proposedText } };
+    passage, ...(value.status === "gap" && { suggestion }) };
 }
 
 async function assess(db, env, row, rows, originals, record) {
@@ -39,8 +47,11 @@ async function assess(db, env, row, rows, originals, record) {
   const system = [
     "The first block is the requirement. Each subsequent block has a policy UUID as its first label after untrusted.",
     "Assess only these excerpts. Quote a contiguous relevant passage of up to 300 characters verbatim.",
-    'Return {"status":"covered|partial|gap","policyId":"supplied id","passage":"quote","suggestion":{"summary":"up to 300 characters","proposedText":"original proposed policy language up to 1500 characters"}}.',
-    "Do not reproduce framework language. If no passage is relevant, return an empty object.",
+    'For support return {"status":"covered|partial","policyId":"supplied id","passage":"quote"}.',
+    row.status === "gap"
+      ? 'For no support, including no supplied excerpts, return {"status":"gap","policyId":null,"passage":null,"suggestion":{"summary":"up to 300 characters","proposedText":"original proposed policy language up to 1500 characters"}}.'
+      : "For a partial match, assess support only. Do not suggest wording.",
+    "Do not reproduce framework language. Return {} for no change.",
     requirement.rule, ...supplied.map(s => s.part.rule),
   ].join(" ");
   const content = [requirement.block, ...supplied.map(s => s.part.block)].join("\n");
@@ -48,27 +59,27 @@ async function assess(db, env, row, rows, originals, record) {
     actor: "system:assurance", usesContent: true, validate: value => validateClaim(value, supplied) });
 }
 
-// Claim a short lease and commit before network I/O. A crashed API replica
-// leaves the same cursor available after the ten provider timeouts expire.
+const reviewQueue = run => run.results.filter(r => !r.pendingDraftId && (r.baselineStatus ?? r.status) !== "covered");
+const available = (run, settings, now) => run?.aiPending && !(run.lease?.until > now || run.retryAt > now || settings.nextBatchAt > now);
+
+// Commit the lease before network I/O so a crashed replica leaves the cursor
+// available after the ten provider timeouts expire.
 async function claim(db, env, now) {
   return db.withCollectionLock(async store => {
     const settings = await settingsOf(store, true);
     if (!settings.enabled || !settings.useAI) return;
     const [run] = await recent(store, 1);
-    if (!run?.aiPending || run.lease?.until > now || run.retryAt > now || settings.nextBatchAt > now) return;
+    if (!available(run, settings, now)) return;
     const stop = aiReason => store.put(kinds.policyRuns, { ...dataOf(run), aiPending: false, aiReason }, run.id);
     if (!(await readAISettings(store)).contentAccess) { await stop("Content access for AI is off."); return; }
     if (!aiStatus(env).enabled) { await stop("BYO AI is not configured."); return; }
-    const input = await inputs(store, now);
+    const input = await snapshot(store, now);
     if (input.inputHash !== run.inputHash) { await stop("Inputs changed before enrichment."); return; }
-    if (!input.policies.some(p => p["Policy text"]?.trim())) {
-      await stop("No eligible policy passages."); return;
-    }
     // Reserve before sending so staggered API replicas share the same ceiling.
     // A crash may consume a reservation, but cannot erase it by restarting.
     const hour = Math.floor(now / 3600000);
     const used = settings.aiHour === hour ? settings.aiReserved : 0;
-    const remaining = run.results.filter(r => r.status !== "covered" || r.method === "ai").length - run.cursor;
+    const remaining = reviewQueue(run).length - run.cursor;
     const limit = Math.min(10, remaining, PURPOSES[scope.purpose] - used);
     if (limit <= 0) {
       await store.put(kinds.policyRuns, { ...dataOf(run), retryAt: (hour + 1) * 3600000,
@@ -86,6 +97,7 @@ export async function enrichMonitor(db, { env, now = Date.now() }) {
   if ((await protectionStatus(scope)).protected) return;
   const settings = await settingsOf(db);
   if (!settings.enabled || !settings.useAI) return;
+  if (!available((await recent(db, 1))[0], settings, now)) return;
   const batch = await claim(db, env, now);
   if (!batch) return;
   const { run, policies, limit } = batch;
@@ -94,7 +106,7 @@ export async function enrichMonitor(db, { env, now = Date.now() }) {
   // be split across candidate boundaries. Fence and redact each excerpt again.
   const rows = passages(policies.map(p => ({ ...p, "Policy text": redactContent(
     (p["Policy text"] || "").normalize("NFKC").replace(/\p{Cf}/gu, ""), { secret: env.AI_API_KEY?.trim() }).text })));
-  const queue = run.results.filter(r => r.status !== "covered" || r.method === "ai");
+  const queue = reviewQueue(run);
   const changes = new Map();
   let cursor = run.cursor, retryAt = null, aiReason = null;
   for (; cursor < run.cursor + limit; cursor++) {
@@ -107,7 +119,8 @@ export async function enrichMonitor(db, { env, now = Date.now() }) {
     const row = queue[cursor];
     const reply = await assess(db, env, row, rows, originals, run.runId);
     if (reply.ok) {
-      if (row.status !== "partial" || reply.data.status !== "gap") changes.set(row.requirementId, reply.data);
+      if (reply.data.status && (row.status !== "partial" || reply.data.status !== "gap"))
+        changes.set(row.requirementId, reply.data);
     } else {
       aiReason = reply.reason;
       if (reply.outcome === "protected") return;
@@ -134,7 +147,7 @@ export async function enrichMonitor(db, { env, now = Date.now() }) {
       }
       latest.method = "baseline+ai";
     }
-    await store.put(kinds.policyRuns, { ...dataOf(latest), ...summarize(latest.results, previous),
+    await store.put(kinds.policyRuns, { ...dataOf(latest), ...summarize(allResults(latest), previous),
       lease: null, cursor, retryAt, aiReason, aiPending: cursor < queue.length }, latest.id);
   });
 }
