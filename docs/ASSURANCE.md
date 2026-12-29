@@ -14,6 +14,10 @@ The shared redactor targets the configured provider key, private key and certifi
 
 The provider receives instructions and randomly delimited data. The instructions tell it to ignore commands in the data. The server checks the reply structure, limits its size and discards extra fields. Advice is plain text. AI events record identifiers, actor, provider, model, outcome and whether content was involved. The audit event excludes prompts, file text and replies. A failed or invalid response may follow a successful transmission. The basis shown describes what contributed to the verdict.
 
+## Customer keys and assurance features
+
+All three AI features call the same encryption guard before reading content or calling the provider. The customer keys check registers with that guard when the API or worker starts. When the periodic key verification locks the data key (see [BYOK](BYOK.md)), every AI purpose is refused before any provider call, record reads and writes return HTTP 423, and nothing falls back to cached plaintext. When only the evidence key is locked, evidence verdict content reads and owner guides built from file content are refused, while policy monitoring and metadata views keep working. Recovery means restoring key access and restarting the processes.
+
 ## Evidence verdict
 
 In **Evidence Vault**, expand a row with **Show details**. Staff can see an advisory verdict and the human review state. Administrators and editors can save a rubric check or request AI assistance. Use **Start human review** or **Edit human review** to open the decision sheet when you have review access. A verdict never changes a review, accepts evidence or updates a control.
