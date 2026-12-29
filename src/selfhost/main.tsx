@@ -156,6 +156,7 @@ const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
   ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises" }),
+  ...(sample ? {} : { "policy-monitoring": "Policy monitoring" }),
   setup: "Set up your workspace",
   ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
   public: "Public Trust Center",
@@ -166,6 +167,7 @@ const pages: Record<string, string> = {
 };
 import { lastRequestId, api, RequestError, sample } from "./api";
 import { ConnectorReviews } from "./uplift/connectors/ConnectorReviews";
+import { PolicyMonitoring } from "./uplift/policy-monitoring/PolicyMonitoring";
 import { TabletopHub } from "./uplift/tabletop/TabletopHub";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
@@ -1014,7 +1016,7 @@ export function App() {
   const subtitle = login ? (config.tourOnly ? "This instance is ready for a read-only tour." : config.provider ? "Use your operator passphrase or sign in through your organization." : "Use the operator passphrase for your live workspace.") : known ? subtitles[route] : undefined;
   const trustNav = visible("trust") ? "trust" : visible("public") ? "public" : null;
   // Help and System health have no sample page, so the read-only sample workspace leaves them out.
-  const navKey = (k: string): string[] => k === "trust" ? (trustNav ? [trustNav] : []) :
+  const navKey = (k: string): string[] => k === "policies" && staff && !sample ? [k, "policy-monitoring"] : k === "trust" ? (trustNav ? [trustNav] : []) :
     ["help", "system"].includes(k) && sample ? [] : k in pages && visible(k) ? [k] : [];
   const navSections = groupNavigation(navKey);
   const trustTabs = ([["trust", admin ? "Settings" : "Statements"], ["trust-requests", "Requests"], ["public", "Public preview"]] as const)
@@ -1757,6 +1759,7 @@ export function App() {
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}
                 {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}
                 {route === "board-reports" && staff && !sample && <BoardReports />}
+                {route === "policy-monitoring" && staff && !sample && <PolicyMonitoring admin={admin} writable={canDraft} />}
                 {route === "tabletop" && staff && !sample && <TabletopHub />}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}

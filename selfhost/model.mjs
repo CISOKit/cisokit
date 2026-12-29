@@ -106,6 +106,7 @@ export const routes = [
   "board-reports",
   // Guided tabletop exercises and their after-action reports. Client route only; the API stores its own record kinds.
   "tabletop",
+  "policy-monitoring",
   "setup",
   ...Object.keys(sections),
   "system",
