@@ -12,7 +12,7 @@ import { requireRestrictedRole } from "./database-role.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from "node:crypto";
 import { wrapper, seal, open, index, log } from "./crypto.mjs";
-import { contact, indexedKinds } from "./keyring.mjs";
+import { contact, indexedKinds, assertKeyUsable, trackRing } from "./keyring.mjs";
 export { contact };
 const env = process.env;
 export const secret = (name) => readFileSync("/run/local/" + name, "utf8").trim();
@@ -87,8 +87,14 @@ export async function initialize() {
       [tenant],
     );
     const keys = new Map();
-    for (const row of rows)
-      keys.set(row.version, await wrappingKey(row.version).unwrap(row.wrapped));
+    for (const row of rows) {
+      try { keys.set(row.version, await wrappingKey(row.version).unwrap(row.wrapped)); }
+      catch {
+        // Names the mismatch without printing any key id or value.
+        throw Error((env.KMS_KEY_ID ? "KMS_KEY_ID" : "The local key") + " cannot unwrap tenant key version " + row.version +
+          ". Restore key access or set the wrapping key used by the last rewrap, then restart.");
+      }
+    }
     let created = rows[0]?.created;
     if (!keys.size) {
       const key = randomBytes(32);
@@ -131,7 +137,17 @@ export async function initialize() {
     return { keys, version, key, created: new Date(created).toISOString() };
   });
 }
+// Every repository call first checks the process key lock, so a revoked or mismatched
+// customer key fails closed with KeyLocked (HTTP 423) instead of using zeroed buffers.
+function guardRepository(store) {
+  for (const [name, value] of Object.entries(store))
+    if (typeof value === "function") store[name] = value.constructor.name === "AsyncFunction"
+      ? async function (...args) { assertKeyUsable(); return value.apply(this, args); }
+      : function (...args) { assertKeyUsable(); return value.apply(this, args); };
+  return store;
+}
 export function repository(ring, txFor = tx) {
+  trackRing(ring);
   const { key, keys, version: v } = ring;
   function parameters(kind, data, id, lookup) {
     lookup ??= contact(kind, data);
@@ -139,7 +155,7 @@ export function repository(ring, txFor = tx) {
     return [tenant, kind, id, v, lookup ? index(key, lookup) : null, ciphertext, recordTerms(key, kind, data)];
   }
   const bucket = (source) => "login:" + index(key, String(source || "unknown")).slice(0, 24);
-  return {
+  return guardRepository({
     policies: policyStore(txFor,tenant,ring),
     migrationSourceId: () => createHash("sha256").update("cisokit-cloud-migration-source:" + tenant).digest("hex"),
     async transaction(work) {
@@ -360,5 +376,5 @@ export function repository(ring, txFor = tx) {
       log("write");
       return id;
     },
-  };
+  });
 }

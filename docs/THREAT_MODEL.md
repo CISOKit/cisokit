@@ -168,6 +168,12 @@ Someone with database write access copies the ciphertext of one vendor record ov
 
 The runtime image is `FROM scratch`: Node, the musl loader, two C++ runtime libraries, CA certificates and the app. No shell or package manager for a payload to use. Containers run as UID 1000 with a read-only root filesystem, every capability dropped, `no-new-privileges`, a process limit and a `noexec` tmpfs. Base images are pinned by digest and npm installs use `--ignore-scripts` from the lockfile. That narrows what a malicious package can do. It does not stop code running inside the api process from reading the key ring in memory or calling out on the `default` network. On AWS, egress is limited to the HTTPS destinations you allow.
 
+### 13. The customer revokes key access from a running install
+
+A former hosting party or an insider keeps a running API after the customer removes the KMS grant or disables the key. Before this change the processes kept their unwrapped data keys until restart. Now `uplift/customer-keys/verify.mjs` re-reads the tenant key row in use every 5 minutes in both the API and the worker, unwraps it with the configured wrapper and compares it with the cached key using `timingSafeEqual`. AccessDenied, Disabled, invalid state, NotFound, a missing or changed local key, or two failed checks in a row lock the process: `lockKeys()` in `keyring.mjs` zeroes every cached key buffer, every repository call and object read or write throws `KeyLocked` (HTTP 423), and the encryption guard refuses all AI with code `key-locked`. There is no plaintext or cached fallback, and the lock never clears without a restart that can unwrap again. An S3 AccessDenied or KMS error on evidence download locks file reads only (`evidence-key-locked`).
+
+The window is up to 5 minutes plus one more interval when KMS calls time out instead of failing. Not covered: an attacker with live `kms:Decrypt` rights, or memory forensics on the host before the check runs. Rotation mistakes are covered by verify before retire and resumable progress. See [BYOK.md](BYOK.md).
+
 ## Residual risks
 
 Risks this release accepts, in plain words. Put the ones that matter to you in your own risk register.
@@ -177,6 +183,7 @@ Risks this release accepts, in plain words. Put the ones that matter to you in y
 | Operator credential has no second factor | Break-glass design in this release | Restrict network access to the sign-in page, use named SSO accounts with IdP MFA for daily work |
 | Operator lockout by an unauthenticated caller | The 20 per instance limit protects the passphrase at the cost of availability | Restrict who can reach the origin. Wait 15 minutes |
 | A compromised api process sees everything | It must hold the data key to work | Patch promptly, keep egress narrow, prefer KMS so key use is logged |
+| Key revocation takes effect within about 5 minutes, not instantly | Verification is periodic, and one transient failure is tolerated | Revoke the grant, then stop the services if you need an immediate cut off |
 | Database metadata is visible | Lookups and search need deterministic HMACs | Treat database backups as confidential anyway |
 | Events are not tamper-proof | The database owner can edit any row | Ship logs off the host. Keep the Postgres superuser credential with the operator only |
 | Stolen session cookie works until expiry | Bearer cookie design | 30 minute idle and 12 hour absolute limits. Deactivate in the IdP, which is checked every request |

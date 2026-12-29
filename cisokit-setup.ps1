@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+# Options pass through, including the BYOK step: --key-mode local|kms, --kms-key-id, --evidence-kms-key-id.
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
 try {

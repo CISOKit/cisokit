@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 set -eu
+# Options pass through, including the BYOK step: --key-mode local|kms, --kms-key-id, --evidence-kms-key-id.
 cd "$(dirname "$0")"
 [ ! -e STOP ] || { echo "STOP file present" >&2; exit 1; }
 exec node "scripts/cisokit-setup.mjs" "$@"

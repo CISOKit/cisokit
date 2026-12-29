@@ -1,22 +1,51 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { log, wrapper } from "./crypto.mjs";
-import { tx, tenant, wrappingKey } from "./db.mjs";
+import { tx, tenant, wrappingKey, repository } from "./db.mjs";
 import { requireRestrictedRole } from "./database-role.mjs";
-import { reencryptAllPending, rewrap, shredOrder } from "./keyring.mjs";
-import { objectIds, reseal, remove } from "./storage.mjs";
+import { reencryptAllPending, rewrap, shredOrder, resealPending, verifyRotation, retireAllowed } from "./keyring.mjs";
+import { objectIds, reseal, remove, download, objectVersion, headObjectKey, rawObject, putRawObject } from "./storage.mjs";
+import { keyLabel, validateKeyId } from "./key-ids.mjs";
+import { ROTATIONS_KIND, rekeyEvidence, retireEvidenceKey, validateEvidenceTarget } from "./uplift/customer-keys/evidence-rekey.mjs";
 
 // Offline operator tool. Input is JSON on stdin so nothing sensitive appears in arguments or logs:
 //   {"action":"rotate","confirm":"<tenant id>","version":<current version>}
+//   {"action":"resume","confirm":"<tenant id>","version":<current version>}
+//   {"action":"verify","confirm":"<tenant id>","version":<current version>}
+//   {"action":"retire","confirm":"<tenant id>","version":<current version>}
 //   {"action":"rewrap","confirm":"<tenant id>","version":<current version>,"nextKey":"<64 hex>"}
 //   {"action":"rewrap","confirm":"<tenant id>","version":<current version>,"nextKmsKeyId":"<key arn>"}
+//   {"action":"evidence-rekey","confirm":"<tenant id>","version":<current version>,"nextEvidenceKmsKeyId":"<key arn>"}
+//   {"action":"evidence-retire","confirm":"<tenant id>","version":<current version>,"nextEvidenceKmsKeyId":"<key arn>"}
 //   {"action":"shred","confirm":"<tenant id>","version":<current version>}
-// Output is counts only.
+// Data key rotation is rotate, then resume until objects are resealed, then verify, then retire.
+// Retire deletes older tenant key rows only after verify passed for the newest version.
+// Output is counts, states and key labels only (alias or last 6 characters).
+const actions = ["rotate", "resume", "verify", "retire", "rewrap", "evidence-rekey", "evidence-retire", "shred"];
+const resets = ["rotate", "resume", "rewrap"];
+
+async function latestProgress(db, kind, match = () => true) {
+  const rows = (await db.list(ROTATIONS_KIND)).filter(r => r.kind === kind && r.state !== "retired" && match(r));
+  return rows.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0] ?? null;
+}
+const saver = (db) => async (progress) => {
+  progress.id ??= randomUUID();
+  const { id, updated: _updated, ...data } = progress;
+  await db.put(ROTATIONS_KIND, { ...data, updatedAt: new Date().toISOString() }, id);
+};
+const currentKeyLabel = () => process.env.KMS_KEY_ID ? keyLabel(process.env.KMS_KEY_ID) : "local key";
+
 async function maintain() {
   const input = JSON.parse(readFileSync(0, "utf8"));
   const { action, confirm, version } = input;
-  if (confirm !== tenant || !["rotate", "resume", "rewrap", "shred"].includes(action)) throw Error("Confirmation mismatch");
-  let ring;
+  if (confirm !== tenant || !actions.includes(action)) throw Error("Confirmation mismatch");
+  if (action === "rewrap" && input.nextKmsKeyId && !validateKeyId(input.nextKmsKeyId).ok) throw Error("Invalid next KMS key id");
+  if (action.startsWith("evidence-")) {
+    if (!process.env.EVIDENCE_BUCKET) throw Error("Evidence key rotation requires S3 evidence storage");
+    const check = validateEvidenceTarget(input.nextEvidenceKmsKeyId);
+    if (!check.ok) throw Error("Invalid next evidence key id");
+  }
+  let ring, recordRows = [];
   const counts = await tx(async (c) => {
     await c.query("SELECT pg_advisory_xact_lock(728161)");
     await requireRestrictedRole(c);
@@ -27,7 +56,7 @@ async function maintain() {
     );
     if (!rows.length || version !== rows[0].version) throw Error("Version mismatch");
     // Every key change ends sessions and sign-in flows, which are sealed with the current key.
-    if (action !== "shred") await c.query("DELETE FROM transient WHERE tenant=$1", [tenant]);
+    if (resets.includes(action)) await c.query("DELETE FROM transient WHERE tenant=$1", [tenant]);
     if (action === "shred") {
       const result = {};
       const statements = {
@@ -44,22 +73,43 @@ async function maintain() {
     if (action === "rewrap") {
       const local = input.nextKey ? Buffer.from(String(input.nextKey), "hex") : null;
       if (!input.nextKmsKeyId && local?.length !== 32) throw Error("Next wrapping key required");
+      // rewrap unwraps every new wrapping with the new wrapper before this transaction commits.
       const wrapped = await rewrap(rows, wrappingKey, (v) =>
         wrapper(tenant, v, input.nextKmsKeyId ? null : local, input.nextKmsKeyId),
       );
-      for (const w of wrapped)
-        await c.query("UPDATE tenant_keys SET wrapped=$1 WHERE tenant=$2 AND version=$3", [
+      for (const w of wrapped) {
+        const result = await c.query("UPDATE tenant_keys SET wrapped=$1 WHERE tenant=$2 AND version=$3", [
           w.wrapped,
           tenant,
           w.version,
         ]);
+        if (result.rowCount !== 1) throw Error("Incomplete rewrap");
+      }
+      local?.fill(0);
+      const keys = new Map();
+      for (const r of rows) keys.set(r.version, await wrappingKey(r.version).unwrap(r.wrapped));
+      ring = { keys, key: keys.get(version), version };
       return { keyRows: wrapped.length };
     }
     const keys = new Map();
     for (const r of rows) keys.set(r.version, await wrappingKey(r.version).unwrap(r.wrapped));
-    if (action === "resume") {
-      ring = {keys, key:keys.get(version), version};
-      return {records:0,version};
+    if (action === "verify" || action === "retire") {
+      ring = { keys, key: keys.get(version), version };
+      const { rows: records } = await c.query("SELECT kind,id,version,ciphertext FROM records WHERE tenant=$1", [tenant]);
+      recordRows = records;
+      if (action === "retire") {
+        const progress = await latestProgress(repository(ring, fn => fn(c)), "dek");
+        if (!retireAllowed(progress, version)) throw Error("Verify required before retire");
+        if (records.some(r => r.version !== version)) throw Error("Records remain on older key versions");
+        const deleted = await c.query("DELETE FROM tenant_keys WHERE tenant=$1 AND version<$2", [tenant, version]);
+        await saver(repository(ring, fn => fn(c)))({ ...progress, retiredAt: new Date().toISOString(), state: "retired" });
+        return { retiredKeyRows: deleted.rowCount, version };
+      }
+      return { version };
+    }
+    if (action !== "rotate") {
+      ring = { keys, key: keys.get(version), version };
+      return { records: 0, version };
     }
     const nextKey = randomBytes(32),
       nextVersion = version + 1;
@@ -73,15 +123,53 @@ async function maintain() {
     ring = { keys, key: nextKey, version: nextVersion };
     return { records, version: nextVersion };
   });
-  // Objects move after the database commit. Older key rows remain, so a partial run stays readable
-  // and can be repeated.
+  const db = ring ? repository(ring) : null;
+  const save = db ? saver(db) : async () => {};
+  // Objects move after the database commit. Older key rows remain until retire, so a partial run
+  // stays readable and resume skips objects already at the newest version.
   if (action === "rotate" || action === "resume") {
-    let objects = 0;
-    for (const id of await objectIds()) {
-      await reseal(ring, id);
-      objects++;
+    const prior = action === "resume" ? await latestProgress(db, "dek", p => p.toVersion === ring.version) : null;
+    const progress = prior ?? { kind: "dek", fromVersion: action === "rotate" ? version : null, toVersion: ring.version,
+      fromKeyLabel: currentKeyLabel(), toKeyLabel: currentKeyLabel(), startedAt: new Date().toISOString(),
+      objectsDone: 0, objectsTotal: 0, verifiedAt: null, retiredAt: null, state: "running" };
+    const result = await resealPending({ ids: await objectIds(), objectVersion, reseal: id => reseal(ring, id),
+      version: ring.version, progress, save });
+    Object.assign(counts, { objects: result.objectsDone, objectsTotal: result.objectsTotal, state: result.state });
+  }
+  if (action === "verify") {
+    const ids = await objectIds();
+    const result = await verifyRotation({ tenant, rows: recordRows, keys: ring.keys, version: ring.version, ids,
+      objectVersion, readObject: id => download(ring, id) });
+    const progress = await latestProgress(db, "dek", p => p.toVersion === ring.version) ?? { kind: "dek", fromVersion: null,
+      toVersion: ring.version, fromKeyLabel: currentKeyLabel(), toKeyLabel: currentKeyLabel(), startedAt: new Date().toISOString(),
+      objectsDone: 0, objectsTotal: ids.length, verifiedAt: null, retiredAt: null, state: "running" };
+    await save({ ...progress, objectsTotal: ids.length, objectsDone: ids.length - result.objectsStale - result.objectsFailed,
+      verifiedAt: result.ok ? new Date().toISOString() : null, state: result.ok ? "verified" : "verify-failed" });
+    const { ok: _ok, ...rest } = result;
+    Object.assign(counts, rest, { state: result.ok ? "verified" : "verify-failed" });
+  }
+  if (action === "rewrap") {
+    await save({ kind: "kek", fromVersion: version, toVersion: version, fromKeyLabel: currentKeyLabel(),
+      toKeyLabel: input.nextKmsKeyId ? keyLabel(input.nextKmsKeyId) : "local key", startedAt: new Date().toISOString(),
+      objectsDone: 0, objectsTotal: 0, verifiedAt: new Date().toISOString(), retiredAt: null, state: "verified" });
+    counts.next = input.nextKmsKeyId
+      ? "Set KMS_KEY_ID to the new key id in the protected env file, then restart the API and worker."
+      : "Replace the local key file with the new key, then restart the API and worker.";
+  }
+  if (action === "evidence-rekey" || action === "evidence-retire") {
+    const target = input.nextEvidenceKmsKeyId;
+    const ids = await objectIds();
+    const progress = await latestProgress(db, "evidence", p => p.toKeyLabel === keyLabel(target));
+    if (action === "evidence-rekey") {
+      const result = await rekeyEvidence({ ids, head: headObjectKey, getRaw: rawObject, putRaw: putRawObject, target,
+        fromKeyId: process.env.EVIDENCE_KMS_KEY_ID || null, progress, save });
+      Object.assign(counts, { objects: result.objectsDone, objectsTotal: result.objectsTotal, moved: result.objectsMoved,
+        skipped: result.objectsSkipped, state: result.state });
+    } else {
+      const result = await retireEvidenceKey({ ids, head: headObjectKey, target, progress, save });
+      Object.assign(counts, result.ok ? { state: "retired", next: "Disable the old evidence key only after backups that reference it expire." }
+        : { state: "refused", remaining: result.remaining ?? null, reason: result.reason });
     }
-    counts.objects = objects;
   }
   if (action === "shred") {
     let objects = 0;
@@ -95,12 +183,16 @@ async function maintain() {
     }
     counts.objects = objects;
   }
+  for (const value of ring?.keys?.values?.() ?? []) value.fill(0);
   log(action === "shred" ? "shred" : "rotation", console.info, { action, ...counts });
   process.stdout.write(JSON.stringify({ action, ...counts }) + "\n");
 }
 maintain()
   .then(() => process.exit(0))
-  .catch(() => {
+  .catch((error) => {
     log("failed");
+    // Only fixed messages from this tool are shown; provider errors may carry identifiers.
+    const safe = /^(Confirmation mismatch|Version mismatch|Invalid next KMS key id|Invalid next evidence key id|Evidence key rotation requires S3 evidence storage|Next wrapping key required|Rewrap verification failed|Incomplete rewrap|Verify required before retire|Records remain on older key versions)$/;
+    if (safe.test(error?.message || "")) process.stderr.write(error.message + "\n");
     process.exit(1);
   });
