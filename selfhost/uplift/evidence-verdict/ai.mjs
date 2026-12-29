@@ -29,6 +29,8 @@ async function fileBlock({ db, readObject }, row, secret) {
   const filename = String(row.filename || "").trim();
   if (!filename.includes(".") || !TEXT_EXTENSIONS.includes(filename.toLowerCase().split(".").pop()))
     return prepareContent(null, { filename });
+  if (!Number.isSafeInteger(row.fileBytes) || row.fileBytes < 0) return metadata("File size is unknown.");
+  if (!row.digest) return metadata("No fingerprint recorded.");
   if (row.fileBytes > CONTENT_LIMITS.maxBytes) return metadata("File exceeds the 512 KiB reading limit.");
   await assertNotProtected(scopeFor(row.id));
   let bytes;
@@ -39,7 +41,7 @@ async function fileBlock({ db, readObject }, row, secret) {
     return metadata("The file could not be read.");
   }
   if (bytes?.length > CONTENT_LIMITS.maxBytes) return metadata("File exceeds the 512 KiB reading limit.");
-  if (bytes && row.digest && createHash("sha256").update(bytes).digest("hex") !== row.digest)
+  if (bytes && createHash("sha256").update(bytes).digest("hex") !== row.digest)
     return metadata("The file fingerprint could not be verified.");
   return prepareContent(bytes, { filename, secret });
 }

@@ -26,7 +26,9 @@ function problem(error: unknown) {
   return "Could not load the verdict. Reopen this item to retry.";
 }
 
-export function VerdictPanel({ row, onReview }: { row: Record<string, string>; onReview?: () => void }) {
+type PanelProps = { row: Record<string, string>; onReview?: () => void };
+
+export function VerdictPanel({ row, onReview }: PanelProps) {
   const [result, setResult] = useState<Verdict>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,13 @@ export function VerdictPanel({ row, onReview }: { row: Record<string, string>; o
   }
 
   if (!result) return <p role="status" className="text-sm">{error || "Checking evidence..."}</p>;
-  if (result.atVersion !== row.updated || result.revision !== (row.revision || ""))
+  return <VerdictResult row={row} onReview={onReview} result={result} busy={busy} error={error} run={run}/>;
+}
+
+export function VerdictResult({ row, onReview, result, busy, error, run }: PanelProps & {
+  result: Verdict; busy: boolean; error: string; run: (useAI: boolean) => void;
+}) {
+  if (Date.parse(result.atVersion) !== Date.parse(row.updated) || result.revision !== (row.revision || ""))
     return <p role="alert">This evidence changed. Refresh the vault to see its current verdict.</p>;
   const label = result.verdict[0].toUpperCase() + result.verdict.slice(1);
   return <section aria-label="Evidence sufficiency" aria-busy={busy}

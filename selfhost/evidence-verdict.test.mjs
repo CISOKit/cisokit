@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { EvidenceVault } from "../src/selfhost/pages/Evidence";
+import { VerdictResult } from "../src/selfhost/uplift/evidence-verdict/VerdictPanel";
+import { exportRecords, unpack } from "./archive.mjs";
+import { vaultMetadata } from "./uplift/evidence-storage/transport.mjs";
 import { mountAISettings, resetBudget } from "./ai-invoke.mjs";
 import { registerProtectionCheck } from "./encryption-guard.mjs";
 import { assuranceKinds } from "./uplift/assurance/kinds.mjs";
@@ -21,7 +27,7 @@ const digest = input => createHash("sha256").update(input).digest("hex");
 const daysAgo = days => new Date(Date.now() - days * 86400000).toISOString();
 const evidence = () => ({ id, title: "Access report", filename: "roster.csv", Description: "Access approval for staff",
   Owner: "Operations", uploadedBy: testAddress("collector"), uploadedAt: daysAgo(1), updated: new Date(),
-  digest: digest(bytes), revision: randomUUID(), object: randomUUID(), Control: control.id });
+  fileBytes: bytes.length, digest: digest(bytes), revision: randomUUID(), object: randomUUID(), Control: control.id });
 const finding = { severity: "major", title: "Missing timestamp", why: "Cannot date this export", fix: "Include export time" };
 const advice = { findings: [finding], satisfies: ["Shows a roster"] };
 const response = text => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }));
@@ -47,20 +53,31 @@ beforeEach(async () => {
   provider = vi.fn(async () => response(JSON.stringify(advice)));
   vi.stubGlobal("fetch", provider);
   readObject = vi.fn(async () => bytes);
-  const deps = { db, rateLimit, actorOf: user => user.email, readObject, env };
+  await startServer();
+});
+
+async function startServer(ring) {
+  const deps = { db, ring, rateLimit, actorOf: user => user.email, readObject, env,
+    adminOnly: (_req, res) => res.sendStatus(403), staffOnly: (_req, res) => res.sendStatus(403) };
   const app = express();
   app.use(express.json(), (req, _res, next) => {
     const role = req.get("x-role");
     req.user = { role, email: testAddress(role) };
     next();
   });
-  mountAISettings(app, deps);
-  mount(app, deps);
+  if (ring) {
+    const { mountAssurance } = await import("./uplift/assurance/registry.mjs");
+    mountAssurance(app, deps);
+  } else {
+    mountAISettings(app, deps);
+    mount(app, deps);
+  }
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   origin = "http://127.0.0.1:" + server.address().port;
-});
+}
 afterEach(async () => {
+  vi.unstubAllEnvs();
   unregister?.();
   unregister = undefined;
   vi.unstubAllGlobals();
@@ -94,6 +111,26 @@ describe("public rubric", () => {
     expect((await call()).verdict).toBe("sufficient");
   });
 
+  it("rejects blank attestations even when a sealed object exists", async () => {
+    row.form = "attestation";
+    row.Description = "   ";
+    const list = vi.spyOn(db, "list");
+    expect(await assess()).toMatchObject({ verdict: "missing", score: 0, findings: [{ severity: "blocker" }] });
+    expect(provider).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("does not restart a legacy artifact's cadence on metadata edits", async () => {
+    delete row.uploadedAt;
+    row.updated = new Date();
+    await db.put("history", { kind: "evidence-vault", previous: { ...row, object: randomUUID(), updated: daysAgo(500) } });
+    expect(await call()).toMatchObject({ verdict: "partial", score: 80, findings: [{ title: "Upload date unknown" }] });
+    row.versionedAt = daysAgo(10);
+    expect((await call()).verdict).toBe("sufficient");
+    await db.put("history", { kind: "evidence-vault", previous: { ...row, versionedAt: daysAgo(400) } });
+    expect((await call()).verdict).toBe("stale");
+  });
+
   it("uses the shortest mapping cadence and refreshes a cached assessment when due", async () => {
     const second = { id: randomUUID(), title: "Access", "Cadence days": 10 };
     await db.put("controls", second, second.id);
@@ -114,6 +151,25 @@ describe("public rubric", () => {
     expect(result.satisfies[0]).toContain("version 2");
     const item = { ...row, "Period start": daysAgo(120).slice(0, 10), "Period end": audit["Period end"], uploadedAt: daysAgo(40) };
     expect(rubricVerdict(item, { controls: [control], audits: [{ ...audit, Control: control.id }] }).score).toBe(80);
+  });
+
+  it("prefers the stated reporting range to a late upload and flags invalid ranges", async () => {
+    const audit = { Control: control.id, "Period start": daysAgo(120).slice(0, 10), "Period end": daysAgo(30).slice(0, 10) };
+    await db.put("audits", audit);
+    row["Period start"] = daysAgo(100).slice(0, 10);
+    row["Period end"] = audit["Period end"];
+    expect(await call()).toMatchObject({ verdict: "sufficient", score: 100, findings: [] });
+    delete row["Period end"];
+    expect((await call()).findings).toMatchObject([{ severity: "major", title: "Invalid reporting period" }]);
+  });
+
+  it("allows seven complete UTC days after the audit for uploads with no stated range", () => {
+    const audits = [{ Control: control.id, "Period start": "2025-10-01", "Period end": "2025-12-31" }];
+    const check = uploadedAt => rubricVerdict({ ...row, uploadedAt },
+      { controls: [control], audits, now: Date.parse("2026-01-09") });
+    expect(check("2026-01-07T23:59:59.999Z").findings).toEqual([]);
+    for (const date of ["2026-01-08", "2025-09-30"])
+      expect(check(date).findings).toMatchObject([{ title: "Outside the audit period" }]);
   });
 
   it("deducts for missing metadata, unmapped and unsigned uploads, practice and weak relevance", () => {
@@ -185,13 +241,24 @@ describe("AI advice", () => {
     expect(JSON.stringify([events, result])).not.toContain("Account roster");
   });
 
+  it("withholds file text without a known size or fingerprint", async () => {
+    await enable();
+    delete row.fileBytes;
+    expect(await assess()).toMatchObject({ basis: "metadata", basisReason: "File size is unknown." });
+    row.fileBytes = bytes.length;
+    delete row.digest;
+    expect(await assess()).toMatchObject({ basis: "metadata", basisReason: "No fingerprint recorded." });
+    expect(readObject).not.toHaveBeenCalled();
+    for (const [, options] of provider.mock.calls) expect(options.body).not.toContain("Account roster");
+  });
+
   it("skips oversized, binary and mismatched files", async () => {
     await enable();
     row.fileBytes = 512 * 1024 + 1;
     expect((await assess()).basisReason).toMatch(/512/);
     expect(readObject).not.toHaveBeenCalled();
-    delete row.fileBytes;
     const binary = Buffer.from([1, 0, 3]);
+    row.fileBytes = binary.length;
     readObject.mockResolvedValueOnce(binary);
     row.digest = digest(binary);
     expect((await assess()).basisReason).toMatch(/binary/);
@@ -202,6 +269,7 @@ describe("AI advice", () => {
   it("caps text and labels an AI blocker without altering the human decision", async () => {
     await enable();
     const text = Buffer.from("visible ".repeat(1500) + "outside the window");
+    row.fileBytes = text.length;
     row.digest = digest(text);
     readObject.mockResolvedValueOnce(text);
     provider.mockResolvedValueOnce(response(JSON.stringify({
@@ -245,6 +313,62 @@ describe("AI advice", () => {
 });
 
 describe("access and persistence", () => {
+  it("round-trips a registry-mounted verdict through encrypted records, the panel and an archive", async () => {
+    const tenant = randomUUID(), key = randomBytes(32);
+    const ring = { key, keys: new Map([[1, key]]), version: 1 };
+    vi.stubEnv("TENANT_ID", tenant);
+    vi.stubEnv("DATABASE_URL", "postgres://localhost/unused");
+    const { repository } = await import("./db.mjs");
+    // Only the SQL transport is simulated. Seal, open, version binding and archive checks are real.
+    const records = new Map();
+    async function query(sql, [scope, collection, recordId, version, , ciphertext]) {
+      expect(scope).toBe(tenant);
+      const slot = collection + "/" + recordId;
+      if (sql.startsWith("INSERT INTO records")) {
+        records.set(slot, { kind: collection, id: recordId, version, ciphertext, updated: new Date() });
+        return { rows: [] };
+      }
+      if (sql.startsWith("SELECT version,ciphertext,updated"))
+        return { rows: records.has(slot) ? [records.get(slot)] : [] };
+      if (sql.startsWith("SELECT * FROM records"))
+        return { rows: [...records.values()].filter(r => r.kind === collection) };
+      throw Error("Unexpected repository query");
+    }
+    await new Promise(resolve => server.close(resolve));
+    db = repository(ring, work => work({ query }));
+    await db.put("evidence-vault", row, id);
+    await db.put("controls", control, control.id);
+    await startServer(ring);
+    const [listed] = await db.list("evidence-vault");
+    const file = JSON.parse(JSON.stringify(vaultMetadata(listed)));
+    vi.stubGlobal("location", { pathname: "/evidence-vault", hash: "#" + id, search: "" });
+    const expanded = renderToStaticMarkup(createElement(EvidenceVault, {
+      rows: [file], controls: [control], versions: [], audits: [], downloadable: true, writable: true,
+    }));
+    expect(expanded).toContain("Hide details");
+    expect(expanded).toContain("Checking evidence...");
+    const saved = await assess(false);
+    expect(saved).toMatchObject({ stored: true, verdict: "sufficient" });
+    const result = await call("viewer");
+    expect(result).toMatchObject(saved);
+    const render = item => renderToStaticMarkup(createElement(VerdictResult, {
+      row: item, result, busy: false, error: "", run: vi.fn(), onReview: vi.fn(),
+    }));
+    const html = render(file);
+    expect(html).toContain("Save rubric check");
+    expect(html).toContain("100/100");
+    expect(html).not.toContain("This evidence changed");
+    expect(render({ ...file, updated: file.updated.replace("Z", "+00:00") })).toContain("100/100");
+    expect(render({ ...file, updated: daysAgo(2) })).toContain("This evidence changed");
+    await enable();
+    expect(await assess()).toMatchObject({ basis: "content", ai: { used: true } });
+    expect(readObject).toHaveBeenCalledWith(row.object);
+    expect(records.get(kind + "/" + id).ciphertext).not.toContain(finding.title);
+    const phrase = randomUUID();
+    const archive = unpack(phrase, await exportRecords(db, readObject, phrase));
+    expect(archive.records[kind]).toMatchObject([{ evidenceId: id, findings: [finding], score: 80 }]);
+  });
+
   it("allows staff reads, restricts generation and reserves the content switch for admins", async () => {
     await call("viewer");
     await call("viewer", { useAI: true }, 403);
@@ -256,6 +380,42 @@ describe("access and persistence", () => {
     await call("admin", { useAI: false });
     expect(provider).not.toHaveBeenCalled();
     expect((await call("viewer")).stored).toBe(true);
+  });
+
+  it("reads individual records by ID and skips requests when no dated audit exists", async () => {
+    const list = vi.spyOn(db, "list"), read = vi.spyOn(db, "lockRecord");
+    await call("viewer");
+    for (const collection of ["evidence-vault", "controls", "evidence-reviews", kind, "auditor"])
+      expect(list).not.toHaveBeenCalledWith(collection);
+    expect(read).toHaveBeenCalledWith("evidence-vault", id, true);
+    expect(read).toHaveBeenCalledWith("evidence-reviews", id);
+    expect(read).toHaveBeenCalledWith(kind, id, true);
+    expect(read).toHaveBeenCalledWith("controls", control.id);
+  });
+
+  it("limits reads per user before decrypting more records", async () => {
+    for (let i = 0; i < 60; i++) await call("viewer");
+    const read = vi.spyOn(db, "lockRecord");
+    await call("viewer", undefined, 429);
+    expect(read).not.toHaveBeenCalled();
+    await call("admin");
+    await call("guest", undefined, 403);
+  });
+
+  it.each(["archivedAt", "supersededBy"])("refuses saves before reading retired evidence with %s", async field => {
+    await enable();
+    row[field] = field === "archivedAt" ? daysAgo(1) : randomUUID();
+    await call("viewer");
+    for (const useAI of [false, true]) await call("editor", { useAI }, 409);
+    expect(readObject).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
+    expect(await db.list(kind)).toEqual([]);
+  });
+
+  it("rechecks retirement before saving a provider result", async () => {
+    provider.mockImplementationOnce(async () => { row.archivedAt = daysAgo(0); return response(JSON.stringify(advice)); });
+    await call("editor", { useAI: true }, 409);
+    expect(await db.list(kind)).toEqual([]);
   });
 
   it("rejects malformed IDs, unexpected fields and excess requests", async () => {

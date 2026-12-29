@@ -29,13 +29,54 @@ function periodsFor(row, controls, audits, requests) {
     (requested.has(a.id) || ids.has(a.Control)));
 }
 
+// Legacy uploads may lack a collection date. Only consider dates for the same sealed object.
+function artifactDate(row, history) {
+  if (row.uploadedAt) return row.uploadedAt;
+  if (!row.object) return row.versionedAt;
+  let earliest = row.versionedAt;
+  for (const { kind, previous } of history) {
+    if (kind !== "evidence-vault" || previous?.id !== row.id || previous.object !== row.object) continue;
+    const date = previous.uploadedAt || previous.versionedAt || previous.updated;
+    if (date && (!earliest || Date.parse(date) < Date.parse(earliest))) earliest = date;
+  }
+  return earliest;
+}
+
+const graceDays = 7;
+function checkPeriod(row, periods, uploadedAt, issue, satisfies) {
+  if (!periods.length) return;
+  const stated = row["Period start"] || row["Period end"];
+  if (stated && !validPeriod(row)) {
+    issue("major", "Invalid reporting period", "The reporting dates are incomplete or out of order.",
+      "Record both dates in chronological order.");
+    return;
+  }
+  const time = uploadedAt ? new Date(uploadedAt).getTime() : NaN;
+  if (!stated && !Number.isFinite(time)) return;
+  const outside = periods.find(a => {
+    const start = a["Period start"], end = a["Period end"];
+    if (stated) return row["Period start"] < start || row["Period end"] > end;
+    return time < Date.parse(start) || time >= Date.parse(end) + (graceDays + 1) * 86400000;
+  });
+  if (outside) issue("major", "Outside the audit period",
+    (stated ? "The reporting period" : "The upload date") + " falls outside " +
+      outside["Period start"] + " through " + outside["Period end"] + (stated ? " (UTC)." : " including the seven-day upload grace period (UTC)."),
+    "Provide a dated export for that period or select the matching historical version.");
+  else satisfies.push(stated ? "Reporting dates fit the linked audit periods." :
+    "Upload timing fits the audit windows including the seven-day grace period. Confirm coverage separately.");
+}
+
+export function hasArtifact(row) {
+  return row?.form === "attestation" ? present(row.Description) : !!row?.object;
+}
+
 /** Public rubric v1. All inputs are tenant-scoped, and only the current review counts. */
 export function rubricVerdict(row, { controls = [], mapping = [], audits = [], requests = [],
   history = [], review, now = Date.now() } = {}) {
   const findings = [], satisfies = [];
   const issue = (severity, title, why, fix) => findings.push({ severity, title, why, fix, source: "rubric" });
   const result = state => ({ rubricVersion: "1", ...grade(findings, state), findings, satisfies });
-  if (!row?.object && row?.form !== "attestation") {
+  if (!hasArtifact(row)) {
     issue("blocker", "No artifact attached", "There is no artifact to inspect.",
       "Attach the source export or seal a written attestation.");
     return result("missing");
@@ -46,30 +87,20 @@ export function rubricVerdict(row, { controls = [], mapping = [], audits = [], r
     : "File attached" + (version ? " (version " + version.Version + ")" : "") + ".");
 
   // A written statement can have its own clock even on older rows without an object.
-  const dated = row.object ? row : { ...row, object: true };
+  const uploadedAt = artifactDate(row, history);
+  const dated = { ...row, object: true, uploadedAt, updated: undefined };
   const [{ freshness }] = fileDeadlines([dated], linked, mapping, now);
   const { cadenceDays } = freshnessBasis(row, linked, mapping);
   const window = cadenceDays + "-day cadence";
-  if (freshness === "Stale") issue("blocker", "Older than the required cadence",
+  if (!uploadedAt) issue("major", "Upload date unknown", "The age of the artifact cannot be established.",
+    "Upload a dated export or seal a new statement.");
+  else if (freshness === "Stale") issue("blocker", "Older than the required cadence",
     "The upload date is invalid or outside the " + window + ".", "Collect a new dated artifact and upload it as a new version.");
   else if (freshness === "Due soon") issue("minor", "Renewal due soon",
     "The last quarter of the " + window + " has started.", "Schedule a new export before the deadline.");
   else satisfies.push("Within the " + window + ".");
 
-  const periods = periodsFor(row, linked, audits, requests);
-  if (periods.length) {
-    const time = new Date(row.uploadedAt || row.updated).getTime();
-    const day = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : "";
-    const outside = periods.find(a => {
-      const start = a["Period start"], end = a["Period end"];
-      return day < start || day > end || ((row["Period start"] || row["Period end"]) &&
-        (!validPeriod(row) || row["Period start"] < start || row["Period end"] > end));
-    });
-    if (outside) issue("major", "Outside the audit period",
-      "The upload or stated dates do not fit " + outside["Period start"] + " through " + outside["Period end"] + " (UTC).",
-      "Provide a dated export for that period or select the matching historical version.");
-    else satisfies.push("Dates fall within the linked audit periods.");
-  }
+  checkPeriod(row, periodsFor(row, linked, audits, requests), uploadedAt, issue, satisfies);
 
   for (const [key, label, fix] of [
     ["Description", "description", "Describe the source, scope and reporting period."],
@@ -102,5 +133,5 @@ export function rubricVerdict(row, { controls = [], mapping = [], audits = [], r
     issue("major", "Unverified manual upload", "No signature or fingerprint ties the file to its source.",
       "Upload a fresh export and verify its recorded fingerprint.");
   else if (present(row.digest)) satisfies.push("A fingerprint is recorded.");
-  return result(freshness === "Stale" ? "stale" : undefined);
+  return result(uploadedAt && freshness === "Stale" ? "stale" : undefined);
 }
