@@ -23,6 +23,10 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   );
   lastRequestId = response.headers.get("X-Request-Id") || lastRequestId;
   if (!response.ok) {
+    if (response.status === 423 && typeof window !== "undefined") {
+      const locked = await response.clone().json().catch(() => null) as { code?: string } | null;
+      window.dispatchEvent(new CustomEvent("cisokit-key-locked", { detail: locked?.code === "evidence-key-locked" ? "evidence-key-locked" : "key-locked" }));
+    }
     const problem = response.status === 409 || path === "questionnaires" ? await response.json().catch(()=>null) : null;
     throw new RequestError(response.status, problem?.fix?.href?.startsWith("/") && !problem.fix.href.startsWith("//") ? problem : undefined);
   }

@@ -31,6 +31,7 @@ import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorS
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
 import { AISettings } from "./uplift/evidence-verdict/AISettings";
+import { CustomerKeys } from "./uplift/customer-keys/CustomerKeys";
 import { MyItems } from "./pages/MyItems";
 import { BoardReports } from "./uplift/reports/BoardReports";
 import { actionSort, linkedTo } from "@/lib/remediation";
@@ -50,6 +51,7 @@ import { frictionFor } from "./friction";
 import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
 import { csvDocument } from "@/lib/csv-cell";
 import React, { Fragment, useState, useEffect, useRef } from "react";
+import { KeyLockedBanner } from "./uplift/customer-keys/KeyLockedBanner";
 import { createRoot } from "react-dom/client";
 import { InsurerLinks, InsurerReport } from "./uplift/insurer-link/InsurerLinks";
 import Surface from "@/components/primitives/Surface";
@@ -1820,6 +1822,7 @@ export function App() {
                 {(route==="system" || location.pathname==="/help") && <a href="/hosting">Hosting and support</a>}
                 {route === "hosting" && admin && !sample && <AIAdvice settings/>}
                 {route === "hosting" && admin && !sample && <AISettings/>}
+                {route === "hosting" && admin && !sample && <CustomerKeys/>}
                 {route === "hosting" && (
                   <Surface as="section" aria-labelledby="hosting-compare-title" className="grid gap-4" data-hosting-compare="">
                     <div className="grid gap-1">
@@ -2024,4 +2027,4 @@ if (route === "supplier-response") {
   };
   window.addEventListener("hashchange",openReset);
   openReset();
-} else root.render(<App />);
+} else root.render(<><KeyLockedBanner /><App /></>);

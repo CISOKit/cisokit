@@ -3,6 +3,7 @@
  * Public routes precede the session gate. Protected handlers still need to
  * check the requested action and any invite scope before returning records.
  */
+import { keyLockState } from "./keyring.mjs";
 import { responseSource, revokeAttachment, selectAttachment, verifiedBytes } from "./auditor-attachments.mjs";
 import { ticketSample } from "./inventory-import.mjs";
 import { sendWebhook } from "./siem-audit.mjs";
@@ -2236,13 +2237,21 @@ export async function createApi(mailDeps = {}) {
     if (status >= 500) req.logError = redact(String(err?.name || "Error") + ": " + String(err?.message || "Server error")).slice(0, 300);
     if (err instanceof GroupOverage)
       return res.status(403).type("text/plain").send("Too many groups in the token. Use app roles or filter groups for this app.");
+    // A key lock can be raised before authorization (session lookup is sealed). Return a fixed,
+    // structured body the shell can render; the lock reason goes only to the operator log.
+    if (err?.name === "KeyLocked") {
+      log("failed", console.error, { source: "customer-key", lock: keyLockState().code || "locked" });
+      return res.status(423).json({ error: "Customer key unavailable", code: err.scope === "evidence" ? "evidence-key-locked" : "key-locked" });
+    }
     res.status(status).json({ error: "Request failed" });
   });
   return app;
 }
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  createApi().then(api=>api.listen(3000, () => log("ready"))).catch(() => {
-    log("failed");
+  createApi().then(api=>api.listen(3000, () => log("ready"))).catch((error) => {
+    // initialize() names a wrapping key mismatch with fixed text and no key id; show only that text.
+    const message = String(error?.message || "");
+    log("failed", console.error, /cannot unwrap tenant key version \d+/.test(message) ? { source: "startup", reason: message.slice(0, 200) } : { source: "startup" });
     process.exit(1);
   });
 }

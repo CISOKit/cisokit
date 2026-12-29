@@ -4,9 +4,12 @@
  * Every feature that reads record or file content for inference asks this
  * guard first. A protected answer means the caller must refuse, fall back to
  * nothing (not to metadata from a cached copy) and record a refused outcome.
- * The keys slice owns the real checks (key access verified recently, ring not
- * locked after a failed KMS or local key check). Until it registers a check,
- * the guard reports "not protected".
+ * The real check is registered by uplift/customer-keys/routes.mjs when the
+ * assurance registry loads: it reports protected (code key-locked) once the
+ * periodic key verification has locked the ring after a failed KMS or local key
+ * check, and protected (code evidence-key-locked) for evidence-vault content once
+ * the evidence SSE key failed on download. With no check registered (for example
+ * in isolated unit tests) the guard reports "not protected".
  *
  * One install is one tenant, so the scope is the instance plus an optional
  * record kind and id.
