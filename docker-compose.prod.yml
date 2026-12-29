@@ -47,6 +47,7 @@ services:
       QUESTIONNAIRE_LLM_URL: ${QUESTIONNAIRE_LLM_URL:-}
       QUESTIONNAIRE_LLM_MODEL: ${QUESTIONNAIRE_LLM_MODEL:-}
       KMS_KEY_ID: ${KMS_KEY_ID:-}
+      EVIDENCE_BUCKET: ${EVIDENCE_BUCKET:-}
       EVIDENCE_KMS_KEY_ID: ${EVIDENCE_KMS_KEY_ID:-}
       SIEM_AUDIT_STDOUT: ${SIEM_AUDIT_STDOUT:-off}
       SIEM_SINK: ${SIEM_SINK:-off}
@@ -62,6 +63,18 @@ services:
   worker:
     <<: *limits
     restart: unless-stopped
+    # The worker unwraps the same tenant data keys and reads the same evidence store as the API,
+    # so it needs the same wrapping key, region, evidence settings and workload credentials.
+    environment:
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: ${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:-}
+      AWS_CONTAINER_CREDENTIALS_FULL_URI: ${AWS_CONTAINER_CREDENTIALS_FULL_URI:-}
+      KMS_KEY_ID: ${KMS_KEY_ID:-}
+      EVIDENCE_BUCKET: ${EVIDENCE_BUCKET:-}
+      EVIDENCE_KMS_KEY_ID: ${EVIDENCE_KMS_KEY_ID:-}
   web:
     <<: *limits
     restart: unless-stopped

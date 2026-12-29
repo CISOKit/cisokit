@@ -1,7 +1,8 @@
-﻿import {sourceNetworks} from "./scim-gate.mjs";
+import {sourceNetworks} from "./scim-gate.mjs";
 import {requiredConfig, presets, scimConfigured, scimProviders, groupMapping} from "./sso-presets.mjs";
 import {mkdirSync, writeFileSync, readFileSync, existsSync} from "node:fs";
 import {pathToFileURL} from "node:url";
+import {isKeyId} from "./key-ids.mjs";
 
 const admission = ["SSO_GROUP_ROLES","SSO_GROUPS_CLAIM","SSO_DEFAULT_ROLE","SSO_JIT","SCIM_TOKEN_HASH","SCIM_SOURCE_CIDRS"];
 function secureUrl(value, originOnly = false) {
@@ -17,6 +18,9 @@ export function checkConfig(env, selection) {
   const protocol = provider === "local" ? null : env.SSO_PROTOCOL;
   const missing = requiredConfig(provider, protocol, env.SSO_JIT === "true").filter(k=>!env[k]?.trim());
   if (env.EVIDENCE_BUCKET && !env.EVIDENCE_KMS_KEY_ID?.trim()) missing.push("EVIDENCE_KMS_KEY_ID");
+  // Key ids must be a key ARN, alias ARN, key id or alias/name. Only the name is reported.
+  if (env.KMS_KEY_ID?.trim() && !isKeyId(env.KMS_KEY_ID)) missing.push("KMS_KEY_ID");
+  if (env.EVIDENCE_KMS_KEY_ID?.trim() && !isKeyId(env.EVIDENCE_KMS_KEY_ID)) missing.push("EVIDENCE_KMS_KEY_ID");
   if (scimProviders.includes(provider) && env.SCIM_TOKEN_HASH && !scimConfigured(env)) missing.push("SCIM_TOKEN_HASH");
   if (scimProviders.includes(provider) && (env.SCIM_TOKEN_HASH || env.SCIM_SOURCE_CIDRS)) {
     try {

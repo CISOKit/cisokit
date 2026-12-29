@@ -253,6 +253,23 @@ Output is one JSON line, for example `{"action":"rotate","records":412,"version"
 
 Re-wrap under a new wrapping key: action `rewrap` with `nextKey` (64 hex characters, local) or `nextKmsKeyId` (AWS). After it succeeds, replace the local key file in the `local` volume or set `KMS_KEY_ID` to the new key, then start the services. On AWS, KMS automatic rotation already rotates the backing key material yearly without a rewrap.
 
+`rewrap` now validates `nextKmsKeyId` (key ARN, alias ARN, key id or `alias/name`) and unwraps every newly wrapped data key with the new wrapper before the transaction commits. A key policy that allows `Encrypt` but not `Decrypt` aborts the rewrap and leaves the old wrapping in place. The output names the setting to change but never prints it. If startup later fails with "KMS_KEY_ID cannot unwrap tenant key version N", the running configuration does not match the last rewrap.
+
+### Guided data key rotation (rotate, resume, verify, retire)
+
+1. `rotate` adds a version, re-encrypts every record in one transaction, then reseals files and writes a progress record (kind `key-rotations`, key labels only).
+2. If file resealing was interrupted, run `resume`. Files already at the newest version are skipped, so repeat it until the output shows `"state":"resealed"`.
+3. `verify` opens every record and every file with the newest version. It reports `stale` and `failed` counts and records `verified` only when both are zero.
+4. `retire` deletes older `tenant_keys` rows. It is refused unless the latest verify passed for the current version and no record remains on an older version. Older database backups still carry their own key rows, so they stay restorable with the same wrapping key.
+
+### Evidence key change (S3 SSE-KMS)
+
+`EVIDENCE_KMS_KEY_ID` is server side encryption on top of app sealing. Change it in this order: grant the API and worker the new key while keeping the old grant; on the Terraform module, first update the `DenyIncorrectKey` bucket policy statement, the bucket default key in `deploy/aws/main.tf` and the task setting and permissions in `deploy/aws/service.tf` so PUTs under the new key are allowed; run `evidence-rekey` with `nextEvidenceKmsKeyId` (canary round trip first, then each file is put under the new key, checked by HeadObject and read back, and restored under the old key if a check fails); set `EVIDENCE_KMS_KEY_ID` to the new key ARN and restart both services; run `evidence-rekey` again; then `evidence-retire`, which is refused unless `EVIDENCE_KMS_KEY_ID` already names the new key and every file reports and reads with it. Roll back before retire by restoring the old setting and restarting. Disable the old key only after backups that reference it expire. On the Terraform module the data key also protects RDS storage and Secrets Manager; check those, their snapshots and backup vaults before disabling it. Stop the API and worker before DEK `retire`; it re-verifies every record and file and keeps key versions referenced by policy audit history. The tool exits 2 for interrupted, verify-failed or refused steps and 3 for an uncertain rewrap commit; stop on any nonzero status. See [BYOK.md](BYOK.md).
+
+### Customer key revoked or locked
+
+The API and worker re-check the wrapping key every 5 minutes. On AccessDenied, Disabled, invalid state, NotFound, a missing or changed local key, or two failed checks in a row, each process erases its cached data keys and answers 423 to every data request. Hosting and support shows "Locked" with the reason code. The lock never clears by itself: restore the key grant or key file, confirm with a test decrypt in your AWS account, then restart the API and worker.
+
 Crypto-shred a tenant: action `shred`. It deletes sessions, records and wrapped keys in one transaction, then the tenant's objects when the role may delete them. It cannot erase backups, earlier exports or snapshots; record each copy and its retention separately.
 
 Rehearse every key operation on a restored copy first.

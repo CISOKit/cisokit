@@ -15,8 +15,11 @@ it("keeps the heartbeat and collects again after a redacted failure", async () =
   try {
     const stop = Error("end test after retry");
     const pause = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(stop);
-    await expect(workerLoop({}, {}, null, {collectNow:collect, heartbeat, pause})).rejects.toBe(stop);
+    // The assurance jobs have their own suites; here they are a stub that must run every loop.
+    const assurance = vi.fn().mockResolvedValue(undefined);
+    await expect(workerLoop({}, {}, null, {collectNow:collect, heartbeat, pause, assurance})).rejects.toBe(stop);
     expect(pause.mock.calls).toEqual([[60000],[60000]]);
+    expect(assurance).toHaveBeenCalledTimes(2);
     expect(collect).toHaveBeenCalledTimes(2);
     expect(heartbeat).toHaveBeenCalledWith("/tmp/heartbeat", expect.stringMatching(/^\d+$/));
     expect(heartbeat.mock.invocationCallOrder[0]).toBeLessThan(pause.mock.invocationCallOrder[0]);

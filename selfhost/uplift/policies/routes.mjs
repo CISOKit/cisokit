@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { can } from "../../policy.mjs";
+import { notePolicyChange } from "../policy-monitoring/schedule.mjs";
 import { choices } from "../../model.mjs";
 import { policyTypes } from "../../libraries.mjs";
 import { requirementCatalog } from "../../catalog.mjs";
@@ -139,6 +140,7 @@ export function mountPolicyLifecycle(app, { db, actorOf }) {
     const revision = randomUUID();
     const id = await store.put("policies", { ...strip(next), revision }, previous?.id);
     await store.put("events", { title: event.title, kind: "policies", record: id, actor, ...event });
+    await notePolicyChange(store, "policy-change");
     return { status: 200, body: { id, revision, "Review state": next["Review state"], version: next.version } };
   };
 

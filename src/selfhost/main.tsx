@@ -30,6 +30,8 @@ import { Overview, OVERVIEW_ACTIONS, type OverviewLists } from "./pages/Overview
 import { AuditorShell, reviewPeriod } from "@/components/auditor-portal/AuditorShell";
 import { AuditorRequestList } from "@/components/auditor/AuditorRequestList";
 import { AIAdvice } from "./components/AIAdvice";
+import { AISettings } from "./uplift/evidence-verdict/AISettings";
+import { CustomerKeys } from "./uplift/customer-keys/CustomerKeys";
 import { MyItems } from "./pages/MyItems";
 import { BoardReports } from "./uplift/reports/BoardReports";
 import { actionSort, linkedTo } from "@/lib/remediation";
@@ -49,6 +51,7 @@ import { frictionFor } from "./friction";
 import { Guides, SHORTCUTS_EVENT, WorkspaceSearch, helpFor, type QuickAction } from "./Guides";
 import { csvDocument } from "@/lib/csv-cell";
 import React, { Fragment, useState, useEffect, useRef } from "react";
+import { KeyLockedBanner } from "./uplift/customer-keys/KeyLockedBanner";
 import { createRoot } from "react-dom/client";
 import { InsurerLinks, InsurerReport } from "./uplift/insurer-link/InsurerLinks";
 import Surface from "@/components/primitives/Surface";
@@ -154,7 +157,8 @@ const pageKind = vaultKind(route);
 const pages: Record<string, string> = {
   ...(sample ? {sample:"Sample workspace"} : {}),
   overview: "Overview",
-  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises" }),
+  ...(sample ? {} : { "my-items": "My open items", "board-reports": "Board reports", tabletop: "Tabletop exercises", "owner-evidence": "Owner evidence" }),
+  ...(sample ? {} : { "policy-monitoring": "Policy monitoring" }),
   setup: "Set up your workspace",
   ...Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[0]])),
   public: "Public Trust Center",
@@ -165,7 +169,9 @@ const pages: Record<string, string> = {
 };
 import { lastRequestId, api, RequestError, sample } from "./api";
 import { ConnectorReviews } from "./uplift/connectors/ConnectorReviews";
+import { PolicyMonitoring } from "./uplift/policy-monitoring/PolicyMonitoring";
 import { TabletopHub } from "./uplift/tabletop/TabletopHub";
+import { OwnerEvidence } from "./uplift/owner-evidence/OwnerEvidence";
 const referenceKinds: Record<string, string> = {
   Audit: "audits",
   Control: "controls",
@@ -198,6 +204,7 @@ const subtitles: Record<string, string> = {
   "my-items": "Open actions, failed tests, stale evidence and due reviews in one queue.",
   "board-reports": "Sealed period snapshots, movement since the last one and the decisions leadership needs to make.",
   tabletop: "Rehearse incident decisions against the clock, then assign and track what the team learned.",
+  "owner-evidence": "Last year's evidence beside this year's for each control owner, with guides to produce it again.",
   setup: "Connect sign-in, storage and keys, then add the starter program.",
   controls: "Owners, test procedures and the latest result for each control.",
   "control-crosswalk": "Map each control to the requirements it satisfies.",
@@ -1013,7 +1020,7 @@ export function App() {
   const subtitle = login ? (config.tourOnly ? "This instance is ready for a read-only tour." : config.provider ? "Use your operator passphrase or sign in through your organization." : "Use the operator passphrase for your live workspace.") : known ? subtitles[route] : undefined;
   const trustNav = visible("trust") ? "trust" : visible("public") ? "public" : null;
   // Help and System health have no sample page, so the read-only sample workspace leaves them out.
-  const navKey = (k: string): string[] => k === "trust" ? (trustNav ? [trustNav] : []) :
+  const navKey = (k: string): string[] => k === "policies" && staff && !sample ? [k, "policy-monitoring"] : k === "trust" ? (trustNav ? [trustNav] : []) :
     ["help", "system"].includes(k) && sample ? [] : k in pages && visible(k) ? [k] : [];
   const navSections = groupNavigation(navKey);
   const trustTabs = ([["trust", admin ? "Settings" : "Statements"], ["trust-requests", "Requests"], ["public", "Public preview"]] as const)
@@ -1756,7 +1763,9 @@ export function App() {
                 {!sample && canDraft && route === "overview" && <AIAdvice/>}
                 {!sample && !archivedVault && canDraft && route === "evidence-vault" && <AIAdvice controls={references.Control || []}/>}
                 {route === "board-reports" && staff && !sample && <BoardReports />}
+                {route === "policy-monitoring" && staff && !sample && <PolicyMonitoring admin={admin} writable={canDraft} />}
                 {route === "tabletop" && staff && !sample && <TabletopHub />}
+                {route === "owner-evidence" && staff && !sample && <OwnerEvidence />}
                 {route === "my-items" && <MyItems email={config?.email} people={myLists.people} lists={myLists} today={today} href={pageHref} />}
                 {/* One playbook drawer serves every page that links to a control. Rows open it on Controls only. */}
                 {(staff || sample) && playbookRoutes.includes(route) && <ControlPlaybookHost packs={activePacks} frameworkNames={sample || frameworkData?.loadedFrameworks.length ? frameworkNames : undefined} rowClicks={route === "controls"} />}
@@ -1815,6 +1824,8 @@ export function App() {
                 {route === "help" && <Guides />}
                 {(route==="system" || location.pathname==="/help") && <a href="/hosting">Hosting and support</a>}
                 {route === "hosting" && admin && !sample && <AIAdvice settings/>}
+                {route === "hosting" && admin && !sample && <AISettings/>}
+                {route === "hosting" && admin && !sample && <CustomerKeys/>}
                 {route === "hosting" && (
                   <Surface as="section" aria-labelledby="hosting-compare-title" className="grid gap-4" data-hosting-compare="">
                     <div className="grid gap-1">
@@ -2019,4 +2030,4 @@ if (route === "supplier-response") {
   };
   window.addEventListener("hashchange",openReset);
   openReset();
-} else root.render(<App />);
+} else root.render(<><KeyLockedBanner /><App /></>);
