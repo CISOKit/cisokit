@@ -42,6 +42,7 @@ export const packageFiles = [
   "tailwind.config.ts",
   "postcss.config.js",
   "scripts/selfhost-check.mjs",
+  "scripts/check-dockerignore.mjs",
   "scripts/selfhost-release.mjs",
   "scripts/selfhost-review.mjs",
   "scripts/runtime-sbom.mjs",

@@ -56,6 +56,8 @@ jobs:
       - working-directory: ${{ env.REVIEW_DIR }}
         run: npm run build
       - working-directory: ${{ env.REVIEW_DIR }}
+        run: node scripts/check-dockerignore.mjs
+      - working-directory: ${{ env.REVIEW_DIR }}
         run: npm audit --audit-level=high
       - working-directory: ${{ env.REVIEW_DIR }}
         run: npm audit --omit=dev --audit-level=high
