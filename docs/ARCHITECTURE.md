@@ -68,7 +68,7 @@ The SPA is built from `src/selfhost` and reuses CISOKit primitives (`Surface`, `
 
 Each choice below trades something away. Here is what and why.
 
-**Express 5 for the API and the web proxy.** The whole server side is plain Node modules on one framework. Express 5 forwards rejected promises from async handlers to the error handler, so a failed query cannot leave a request hanging or leak a stack trace. The single error handler logs `rejected` and answers `400 {"error":"Request failed"}` with no detail. The newer path syntax is visible in `app.get("/{*path}")` in web.mjs and `app.all("/scim/v2/:kind{/:id}")` in api.mjs. Dependencies stay short on purpose: `express`, `express-rate-limit`, `cookie-parser`, `pg`, `openid-client`, `@node-saml/node-saml` and the AWS SDK clients for KMS, S3 and the read-only checks. That is the whole runtime list in `package.json`.
+**Express 5 for the API and the web proxy.** The whole server side is plain Node modules on one framework. Express 5 forwards rejected promises from async handlers to the error handler, so a failed query cannot leave a request hanging or leak a stack trace. The single error handler logs `rejected` and answers `400 {"error":"Request failed"}` with no detail. The newer path syntax is visible in `app.get("/{*path}")` in web.mjs and `app.all("/scim/v2/:kind{/:id}")` in api.mjs. Dependencies stay short on purpose: `express`, `express-rate-limit`, `cookie`, `pg`, `openid-client`, `@node-saml/node-saml` and the AWS SDK clients for KMS, S3 and the read-only checks. That is the whole runtime list in `package.json`.
 
 **React 18 and Vite 6 for the SPA.** Vite builds a static bundle (`npm run build`, config in `selfhost/vite.config.mjs`) that web serves as files. The guides in `docs/manifest.json` are bundled at build time and rendered as text, never as HTML, so a hostile Markdown block cannot inject script. The SPA never decides access. It asks `/api/config` for the role and hides what that role cannot use, and the API checks again on every call.
 
@@ -78,7 +78,7 @@ Each choice below trades something away. Here is what and why.
 
 ## Request flow
 
-1. The browser calls `/api/*` on the same origin. State changing requests must carry the configured Origin.
+1. The browser calls `/api/*` on the same origin. Writes require the configured Origin and, when present, a same-origin Sec-Fetch-Site header.
 2. The API loads the session from `transient` by an HMAC of the cookie token, resolves the role on every request (local operator, invite, or SSO with directory and group mapping) and checks the action server-side.
 3. Each database call runs in a transaction that sets `app.tenant`. Forced row level security limits every table to that tenant, so the browser can never select one.
 4. Records are JSON sealed with AES-256-GCM under the tenant data key. The AAD is `[tenant, kind, id, key version]`, so a ciphertext copied to another row, tenant or version fails to open.
@@ -113,7 +113,7 @@ sequenceDiagram
 A few details worth knowing:
 
 - **Where the client address comes from.** web never trusts an incoming `X-Forwarded-For`. It overwrites the header with the socket peer address, or, only when `TRUST_ALB=true`, with the last entry the AWS load balancer appended. The API sets `trust proxy` to one hop, so `req.ip` is exactly what web decided. Every rate limit and the operator lockout key on that value.
-- **Ordering matters.** `/api/health`, `/api/sample`, `/scim/v2/*`, `/sso/start` and `/sso/callback` are mounted before the Origin check, because SAML posts back from the identity provider and SCIM clients send no browser Origin. SCIM has its own gate (source network, rate limit, then bearer digest). Everything after the Origin check (operator login, logout, public Trust Center routes, invite acceptance, then the session middleware) requires a matching Origin on writes.
+- **Ordering matters.** `/api/health`, `/api/sample`, `/scim/v2/*`, `/sso/start`, `/sso/callback` and machine ingest run before the Origin check. Machine ingest requires a scoped bearer token. The admin test link requires same-origin navigation. The callback checks OIDC state or SAML RelayState against the browser's flow before consuming it and verifying the identity response. SCIM has its own gate (source network, rate limit, then bearer digest). Everything after the Origin check (operator login, logout, public Trust Center routes, invite acceptance, then the session middleware) requires a matching Origin on writes.
 - **Sessions slide.** Reading a session extends `expires` to the lesser of now plus 30 minutes and `started` plus 12 hours, in the same `UPDATE`. An idle session dies after 30 minutes, and no session outlives 12 hours.
 - **Each call is its own short transaction.** `tx()` in `selfhost/db.mjs` checks out a pooled connection, runs `BEGIN`, sets `app.tenant` with `set_config(..., true)` (transaction-local, so it cannot leak to the next user of that pooled connection), runs the work and commits. Where two writes must commit together, for example a Trust Center approval and the guest invite it creates, handlers use `repository.transaction()` so both run on one locked connection.
 

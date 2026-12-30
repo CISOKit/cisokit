@@ -44,7 +44,7 @@ import { mountVendorExposure, VENDOR_KEYS, RISK_LINK_KEYS } from "./uplift/vendo
 import { GUEST_AGREEMENT_VERSION, guestAgreementText } from "./guest-agreement.mjs";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
-import cookieParser from "cookie-parser";
+import { parse as parseCookies } from "cookie";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { initialize, repository, tenant, tx } from "./db.mjs";
@@ -245,7 +245,6 @@ export async function createApi(mailDeps = {}) {
   const urlencoded = express.urlencoded({ extended: false, limit: "512kb" });
   app.use(
     rateLimit({ windowMs: 60000, limit: 300 }),
-    cookieParser(),
     (req, res, next) => { if (req.path !== "/api/client-errors") return next(); if (!req.is("application/json")) return res.sendStatus(415); return express.json({ limit: "8kb" })(req, res, next); },
     // Machine ingest authenticates the bearer token before it reads any body.
     (req,res,next) => vaultPost(req) || ingestPath(req) ? next() : parseJson(req,res,next),
@@ -261,10 +260,16 @@ export async function createApi(mailDeps = {}) {
   app.all("/scim/v2/:kind{/:id}", scim(env, db));
   // Scoped machine credentials: evidence and test result pushes only. No session, no Origin header.
   mountMachineIngest(app, {db, rateLimit, seal:(row, bytes) => sealFile(ring, row, bytes)});
+  const sessionId = req => parseCookies(req.get("cookie") || "").sid;
   app.get("/sso/start", async (req, res) => {
     const test = req.query.test === "1";
     if (test) {
-      const current = await db.recall("session", req.cookies.sid);
+      // This admin-only link opens a new tab. GET navigations can omit Origin.
+      const site = req.get("sec-fetch-site");
+      const source = req.get("origin");
+      if ((site ?? "same-origin") !== "same-origin" || (source ?? origin) !== origin ||
+          (!site && !source)) return res.sendStatus(403);
+      const current = await db.recall("session", sessionId(req), false, false);
       if (!current || current.invite || (current.local && !localEnabled()) || (!current.local &&
           await roleFor(env, db, current.email, current.groups) !== "admin")) return res.sendStatus(403);
     }
@@ -282,7 +287,13 @@ export async function createApi(mailDeps = {}) {
     res.cookie("flow", id, { ...cookie, sameSite: "none", maxAge: 300000 }).redirect(location);
   });
   app.all("/sso/callback", async (req, res) => {
-    const flow = await db.recall("flow", req.cookies.flow, true);
+    // The IdP returns cross-site. Bind its response to this browser before
+    // consuming the one-time flow, without accepting a session as authority.
+    const id = parseCookies(req.get("cookie") || "").flow;
+    const state = env.SSO_PROTOCOL === "saml" && req.method === "POST" ? req.body?.RelayState :
+      env.SSO_PROTOCOL === "oidc" && req.method === "GET" ? req.query.state : undefined;
+    const pending = typeof state === "string" && state && await db.recall("flow", id, false, false);
+    const flow = pending && equal(state, pending.state) && await db.recall("flow", id, true);
     if (
       !flow ||
       flow.provider !== env.SSO_PROVIDER ||
@@ -320,7 +331,11 @@ export async function createApi(mailDeps = {}) {
     res.redirect(303, resolved === "guest" ? "/trust" : resolved === "auditor" ? "/auditor" : "/");
   });
   app.use((req, res, next) => {
-    if (req.method !== "GET" && req.get("origin") !== origin) return res.sendStatus(403);
+    // Require the configured Origin even for clients without Fetch Metadata.
+    // A sibling site is not trusted to make requests with session cookies.
+    const site = req.get("sec-fetch-site");
+    if (req.method !== "GET" && (req.get("origin") !== origin ||
+        (site !== undefined && site !== "same-origin"))) return res.sendStatus(403);
     next();
   });
   const localEnabled = () => env.LOCAL_PASSWORD_LOGIN !== "off" && /^s1:[a-f0-9]{32}:[a-f0-9]{64}$/.test(env.ADMIN_HASH);
@@ -397,7 +412,7 @@ export async function createApi(mailDeps = {}) {
     res.json({ ok: true });
   });
   app.post("/api/logout", async (req, res) => {
-    const prior = await db.recall("session", req.cookies.sid, true);
+    const prior = await db.recall("session", sessionId(req), true);
     if (prior?.local) req.logActor = { role: "admin" };
     else if (prior) req.logActor = { email: prior.email || null, role: "authenticated" };
     if (prior) authLog(req, "auth.logout", 200);
@@ -458,7 +473,7 @@ export async function createApi(mailDeps = {}) {
     res.json({ role: scoped.role });
   });
   app.use(async (req, res, next) => {
-    const user = await db.recall("session", req.cookies.sid);
+    const user = await db.recall("session", sessionId(req));
     if (user) {
       let role = null,
         email = user.email,
@@ -639,7 +654,7 @@ export async function createApi(mailDeps = {}) {
   app.post("/api/trust/acknowledge", async (req, res) => {
     if (req.user.role!=="guest" || !req.user.invite || req.body?.version!==GUEST_AGREEMENT_VERSION) return res.sendStatus(403);
     await db.transaction(async store=>{
-      if (!await store.recall("session",req.cookies.sid,true)) throw Error("Expired session");
+      if (!await store.recall("session",sessionId(req),true)) throw Error("Expired session");
       // Record the version, a hash of the exact text shown, the requester, the document scope and the time.
       const company=(await store.list("company"))[0]?.title;
       const textSha256=createHash("sha256").update(guestAgreementText(company)).digest("hex");

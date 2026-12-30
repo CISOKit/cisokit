@@ -234,3 +234,58 @@ describe("evidence and test pushes", ()=>{
     expect(statuses[30]).toBe(429);
   });
 });
+
+describe("browser and bearer authentication boundaries", () => {
+  it("requires exact Origin and rejects conflicting Fetch Metadata before logout", async () => {
+    const cookie = as("admin");
+    for (const headers of [{}, {origin:"null"}, {origin:origin+".invalid"}, {origin,"sec-fetch-site":"cross-site"},
+      {origin,"sec-fetch-site":"same-site"}]) {
+      expect((await fetch(base+"logout",{method:"POST",headers:{cookie,...headers}})).status).toBe(403);
+      expect(await db.recall("session",sid.admin)).toEqual({local:true});
+    }
+    for (const method of ["POST","PUT","PATCH","DELETE"]) {
+      expect((await fetch(base+"machine-credentials",{method,headers:{cookie}})).status).toBe(403);
+    }
+    expect((await fetch(base+"logout",{method:"POST",headers:{cookie,origin,"sec-fetch-site":"same-origin"}})).status).toBe(200);
+    expect(await db.recall("session",sid.admin)).toBeUndefined();
+  });
+
+  it("requires same-origin evidence for the admin SSO test link", async () => {
+    for (const headers of [{}, {"sec-fetch-site":"cross-site"}, {origin:"https://other.invalid"}]) {
+      const response = await fetch(origin+"/sso/start?test=1",{headers:{cookie:as("admin"),...headers}});
+      expect(response.status).toBe(403);
+      expect(response.headers.has("set-cookie")).toBe(false);
+    }
+  });
+
+  it("never substitutes an admin cookie for a bearer credential", async () => {
+    for (const path of ["/scim/v2/Users","/api/machine/v1/evidence","/api/machine/v1/controls/"+randomUUID()+"/test"]) {
+      expect((await fetch(origin+path,{method:"POST",headers:{cookie:as("admin")}})).status).toBe(401);
+    }
+  });
+
+  it.each(["saml","oidc"])("rejects forged %s callbacks without consuming the flow", async protocol => {
+    const previous = process.env.SSO_PROTOCOL;
+    vi.stubEnv("SSO_PROTOCOL",protocol);
+    try {
+      const id=randomUUID(), state=randomUUID();
+      const flow={provider:"local",protocol,state,until:Date.now()+300000,test:true};
+      await db.remember("flow",id,flow);
+      const callback = value => fetch(origin+"/sso/callback"+(protocol==="oidc" ? "?state="+value : ""),{
+        method:protocol==="oidc" ? "GET" : "POST",redirect:"manual",
+        headers:{cookie:as("admin")+"; flow="+id,origin:"https://idp.invalid"},
+        body:protocol==="saml" ? new URLSearchParams({RelayState:value}) : undefined,
+      });
+      expect((await callback(randomUUID())).status).toBe(403);
+      expect(await db.recall("flow",id)).toEqual(flow);
+      // Matching state reaches the adapter. The synthetic provider cannot sign in.
+      const response=await callback(state);
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe("/help/identity?test=failed");
+      expect(await db.recall("flow",id)).toBeUndefined();
+      expect((await callback(state)).status).toBe(403);
+    } finally {
+      vi.stubEnv("SSO_PROTOCOL",previous);
+    }
+  });
+});
