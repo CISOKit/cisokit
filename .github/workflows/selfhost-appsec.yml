@@ -84,8 +84,11 @@ jobs:
         run: |
           # npm ci installs dependencies into the release package before this scan. Their READMEs and
           # type definitions contain example connection strings, which are not repository secrets.
-          # Skip only node_modules; every packaged source file is still scanned.
-          printf '(^|/)node_modules/\n' > "$RUNNER_TEMP/trufflehog-exclude.txt"
+          # deploy/aws/.terraform is the provider plugin cache that terraform init downloads during the
+          # mocked plan check. The AWS provider binary contains a protocols.io URL that the URI-style
+          # detector flags. Skip only node_modules and that generated cache; every packaged source file,
+          # including the Terraform sources, is still scanned.
+          printf '(^|/)node_modules/\n(^|/)deploy/aws/[.]terraform/\n' > "$RUNNER_TEMP/trufflehog-exclude.txt"
           docker run --rm -v "$PWD:/scan:ro" -v "$RUNNER_TEMP/trufflehog-exclude.txt:/trufflehog-exclude.txt:ro" ghcr.io/trufflesecurity/trufflehog@sha256:47a84bc18a0d04a165498bbbd3bacfd84176661cbc91f8e0f85467f6a771e99a filesystem /scan --no-verification --fail --no-update --exclude-paths /trufflehog-exclude.txt > /dev/null 2>&1
       - working-directory: ${{ env.REVIEW_DIR }}
         run: docker run --rm -v "$PWD:/scan:ro" aquasec/trivy@sha256:91bcccab7cb503127b0d792db7c652c4e556c9ff30eeb0908b6ae1980d7727ad config --severity HIGH,CRITICAL --exit-code 1 /scan/deploy/aws
