@@ -158,7 +158,9 @@ try {
     const report={};
     for(const check of [awsChecks.find(c=>c.id==="aws-root-mfa"),githubChecks.find(c=>c.id==="github-mfa")]){
       const rows={controls:[{id:"c",check:check.id,title:"Access"}]};
-      const db={list:async k=>rows[k]||[],put:async(k,row,id)=>{
+      const db={list:async k=>rows[k]||[],
+        // Population files are sealed only through a store that can lock and read back a record.
+        lockRecord:async (k,id)=>(rows[k]||[]).find(r=>r.id===id) ?? null,put:async(k,row,id)=>{
         rows[k]=[...((rows[k]||[]).filter(r=>!id||id!==r.id)),{...row,id}];
       }};
       const runs=[];
