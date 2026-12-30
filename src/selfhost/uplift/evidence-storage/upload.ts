@@ -56,12 +56,13 @@ export async function runQueue(items:Item[], fields:FormData, pending:Map<number
   update:(id:number,patch:Partial<Item>)=>void) {
   const queued = items.filter(item => item.status === "queued");
   for (const item of queued) pending.set(item.id,new AbortController());
-  let saved = 0, failed = 0;
+  const failures = items.filter(item => item.status === "failed").map(item => item.reason || "Upload failed");
+  let saved = 0, cancelled = 0;
   for (const [index,{id,file}] of items.entries()) {
     const controller = pending.get(id);
     if (!controller) continue;
     try {
-      if (controller.signal.aborted) continue;
+      if (controller.signal.aborted) { cancelled++; continue; }
       update(id,{status:"uploading",progress:0});
       const Owner = String(fields.get("owner-"+index) || "").trim() || fields.get("Owner");
       const Control = fields.get("control-"+index) || fields.get("Control");
@@ -70,12 +71,14 @@ export async function runQueue(items:Item[], fields:FormData, pending:Map<number
       update(id,{status:"saved"});
       saved++;
     } catch (error) {
-      if (controller.signal.aborted) update(id,{status:"cancelled"});
+      if (controller.signal.aborted) { cancelled++; update(id,{status:"cancelled"}); }
       else {
         update(id,{status:"failed",reason:uploadError(error)});
-        failed++;
+        failures.push(uploadError(error));
       }
     } finally { pending.delete(id); }
   }
-  return [saved+" saved",failed+" failed",(queued.length-saved-failed)+" cancelled"].join(", ");
+  return saved + (saved === 1 ? " file saved" : " files saved") +
+    (failures.length ? ", " + failures.length + " failed: " + [...new Set(failures)].join(", ") : "") +
+    (cancelled ? ", " + cancelled + " cancelled" : "");
 }

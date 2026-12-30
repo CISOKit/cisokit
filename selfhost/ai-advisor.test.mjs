@@ -58,7 +58,7 @@ it("fails closed on missing config, unofficial destinations and URL credentials"
     for (const AI_BASE_URL of ["https://localhost","https://127.0.0.1","https://10.0.0.1","https://169.254.169.254",
       "https://[::1]","https://api.openai.com.invalid","http://api.openai.com"])
       invalid.push({...config,AI_PROVIDER,AI_BASE_URL});
-  for (const AI_BASE_URL of ["file:///tmp/model","ftp://localhost","http://169.254.169.254","http://[fe80::1]","https://user:pass@host","bad url"])
+  for (const AI_BASE_URL of ["file:///tmp/model","ftp://localhost","http://169.254.169.254","http://[fe80::1]","https://user:pass@host","bad url"]) // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
     invalid.push({...local,AI_BASE_URL});
   for (const env of invalid) {
     expect(aiStatus(env)).toEqual({enabled:false,provider:null,model:null});
@@ -69,7 +69,7 @@ it("fails closed on missing config, unofficial destinations and URL credentials"
 
 it("removes credential fields, connection strings, private keys and email", () => {
   for (const text of ["session=hidden","token=hidden","API key: hidden","Bearer hidden","password='hidden phrase'",
-    "sk-hidden","postgres://user:hidden@host/db","Server=db;Pwd=hidden","hidden@example.invalid",
+    "sk-hidden","postgres://user:hidden@host/db","Server=db;Pwd=hidden","hidden@example.invalid", // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
     "-----BEGIN " + "PRIVATE KEY-----\nhidden\n-----END PRIVATE KEY-----"])
     expect(redactText(text)).not.toContain("hidden");
 });

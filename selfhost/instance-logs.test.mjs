@@ -8,7 +8,7 @@ describe('instance logs', () => {
     for (const secret of ['hidden-value', 'private-value', 'abcdef', 'secret-value', 'short-secret', '0123456789abcdef0123456789abcdef']) expect(result).not.toContain(secret);
   });
   it('redacts common embedded secrets', () => {
-    const cases = ['callback#access_token=SECRETA1', '/sso/callback?code=AUTHCODE123&state=STATE456', 'client_secret=SECRETB2', '{"password":"hunter2pw"}', 'Authorization: Basic dXNlcjpwYXNzd29yZA==', 'postgres://cisokit:DBPASSWORD9@db:5432/cisokit', 'token%3DSECRETC3', 'session 3f1c2d4e-1111-4222-8333-444455556666 expired'];
+    const cases = ['callback#access_token=SECRETA1', '/sso/callback?code=AUTHCODE123&state=STATE456', 'client_secret=SECRETB2', '{"password":"hunter2pw"}', 'Authorization: Basic dXNlcjpwYXNzd29yZA==', 'postgres://cisokit:DBPASSWORD9@db:5432/cisokit', 'token%3DSECRETC3', 'session 3f1c2d4e-1111-4222-8333-444455556666 expired']; // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
     const output = JSON.stringify(redact(cases));
     for (const secret of ['SECRETA1', 'AUTHCODE123', 'STATE456', 'SECRETB2', 'hunter2pw', 'dXNlcjpwYXNzd29yZA==', 'DBPASSWORD9', 'SECRETC3', '3f1c2d4e-1111-4222-8333-444455556666']) expect(output).not.toContain(secret);
   });

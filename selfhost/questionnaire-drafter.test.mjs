@@ -70,7 +70,7 @@ it("makes no request without an explicit HTTP endpoint", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch",fetch);
   const row = draft({controls:[control]});
-  for (const url of [undefined,"","  ","file:///private","https://user:password@host"])
+  for (const url of [undefined,"","  ","file:///private","https://user:password@host"]) // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
     expect(await polishDraft(row,{QUESTIONNAIRE_LLM_URL:url})).toBe(row.reply);
   expect(fetch).not.toHaveBeenCalled();
 });

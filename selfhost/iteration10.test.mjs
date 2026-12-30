@@ -68,7 +68,7 @@ vi.mock("./db.mjs",()=>({
   tenant,secret:()=>randomUUID(),auditDelivery:()=>({failed:0,dropped:0}),
   initialize:async()=>({version:1,key,keys:new Map([[1,key]])}),repository:()=>db,
   tx:async work=>work({query:async (sql,args)=>({rows:[await db.lockRecord(
-    ...(sql.includes("kind='vendors'") ? ["vendors",args[0]] : args))]})}),
+    ...(sql.includes("kind='vendors'") ? ["vendors",args[0]] : args))].filter(row=>row!==undefined)})}),
 }));
 vi.mock("./runtime.mjs",()=>({collectorContext:()=>({})}));
 vi.mock("./monitor.mjs",()=>({collect:async()=>{}}));
@@ -1288,6 +1288,8 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it("separates customer drafts from 
       page.waitForEvent("load"),
       page.getByRole("button",{name:"Start questionnaire"}).click(),
     ]);
+    await page.getByTestId("page-ready").waitFor();
+    await page.getByRole("button",{name:"Hide details",exact:true}).first().click();
     await page.getByRole("button",{name:"Show details"}).first().click();
     await page.getByText("Download questionnaire",{exact:true}).waitFor();
     expect((await db.list("questionnaire-runs"))[0].rows[0].reply).toBe("Revised customer reply");
@@ -1411,9 +1413,11 @@ async function exerciseWorkspace() {
     await page.goto(origin+"/vendors");
     await expand();
     await Promise.all([page.waitForEvent("load"),page.getByRole("button",{name:"Start questionnaire"}).click()]);
+    await page.getByRole("button",{name:"Hide details",exact:true}).first().click();
     await expand();
-    const answers=page.locator(".record-detail fieldset textarea");
+    const answers=page.getByRole("textbox",{name:"Answer",exact:true});
     await answers.first().waitFor();
+    expect(await answers.count()).toBe(10);
     for (const answer of await answers.all()) await answer.fill("Confirmed for practice");
     for (const status of await page.getByLabel("Item status").all()) await status.selectOption("Accepted");
     await Promise.all([page.waitForEvent("load"),page.getByRole("button",{name:"Save answers and review"}).click()]);
@@ -1615,6 +1619,10 @@ if (process.env.CISOKIT_BROWSER_TEST==="on") it.each([320,390,1366])("fits works
       await page.locator('a[href*="freshness=Missing"]').first().click();
       await page.getByTestId("page-ready").waitFor();
       expect(await page.locator("[data-record-list] tbody[data-record]").innerText()).toContain("Needs attachment");
+      // The extra dashboard drills and full navigation sweep exceed one IP window.
+      const resetAt = Number((await call("config")).headers.get("x-ratelimit-reset"));
+      expect(resetAt).toBeGreaterThan(0);
+      await new Promise(resolve=>setTimeout(resolve,Math.max(0,resetAt*1000-Date.now())));
     }
     if (width === 390) {
       await call("frameworks/load",{frameworks:["soc2"]});
