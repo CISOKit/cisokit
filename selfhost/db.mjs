@@ -362,8 +362,10 @@ export function repository(ring, txFor = tx) {
           const values = [];
           const tuples = rows.slice(start, start + 150).map(({ data, id }) =>
             "(" + parameters(kind, data, id).map(value => "$" + values.push(value)).join(",") + ")");
-          const { rowCount } = await c.query("INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES " +
-            tuples.join(",") + " ON CONFLICT (tenant,kind,id) DO NOTHING", values);
+          // Placeholder numbers are generated here; every value is bound separately.
+          const sql = "INSERT INTO records(tenant,kind,id,version,lookup,ciphertext,search_terms) VALUES " +
+            tuples.join(",") + " ON CONFLICT (tenant,kind,id) DO NOTHING";
+          const { rowCount } = await c.query(sql, values);
           inserted += rowCount;
           for (let i = 0; i < rowCount; i++) log("write");
         }
