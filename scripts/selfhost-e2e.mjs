@@ -275,7 +275,7 @@ try {
    checks.push({name,sql,expect:0,observed})
  }
  const tables = (await bare.query("SELECT relname AS name, relrowsecurity AS rls, relforcerowsecurity AS forced FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p') ORDER BY relname")).rows
- assert.deepEqual(tables.map(t=>t.name),["records","tenant_keys","transient"])
+ assert.deepEqual(tables.map(t=>t.name),["policy_check_audit_log","policy_exceptions","records","tenant_keys","transient"])
  assert(tables.every(t=>t.rls && t.forced))
  const appRole = (await bare.query("SELECT rolsuper AS superuser, rolbypassrls AS bypassrls FROM pg_roles WHERE rolname=current_user")).rows[0]
  appRole.ownsTables = (await bare.query("SELECT 1 FROM pg_tables WHERE schemaname='public' AND tableowner=current_user")).rowCount > 0
@@ -289,7 +289,7 @@ try {
        AND has_table_privilege(current_user,oid,'TRUNCATE,TRIGGER')
    ) AS unsafe\`)).rows[0].unsafe
  assert.equal(canEscalate,false)
- for(const table of ["records","tenant_keys","transient"])
+ for(const table of ["policy_check_audit_log","policy_exceptions","records","tenant_keys","transient"])
    await expectEmpty(bare,"unset tenant","SELECT 1 FROM "+table)
  await assert.rejects(bare.query("INSERT INTO tenant_keys VALUES(gen_random_uuid(),1,uuid_send(gen_random_uuid()),now())"),{code:"42501"})
  // PostgreSQL resets a transaction-local custom setting to an empty string on reuse.
@@ -309,7 +309,7 @@ try {
    await bare.query("ROLLBACK TO SAVEPOINT no_bypass")
  }
  await bare.query("ROLLBACK")
- for(const table of ["records","tenant_keys","transient"])
+ for(const table of ["policy_check_audit_log","policy_exceptions","records","tenant_keys","transient"])
    await expectEmpty(bare,"reused connection","SELECT 1 FROM "+table)
  await bare.end()
  import assert from 'node:assert/strict'
@@ -329,7 +329,7 @@ try {
  for(const sql of queries) await expectEmpty(c,"migration 002",sql)
  assert.equal((await c.query(riskQuery)).rowCount,0)
  assert.equal((await c.query("UPDATE records SET search_terms=NULL WHERE kind IN ('risks','actions') AND tenant=$1",[tenant])).rowCount,0)
- for(const table of ["records","tenant_keys","transient"]) await expectEmpty(c,"other tenant","SELECT 1 FROM "+table)
+ for(const table of ["policy_check_audit_log","policy_exceptions","records","tenant_keys","transient"]) await expectEmpty(c,"other tenant","SELECT 1 FROM "+table)
  await c.query("INSERT INTO tenant_keys(tenant,version,wrapped) SELECT current_setting('app.tenant')::uuid,1,uuid_send(gen_random_uuid())")
  await c.query(session,[other])
  assert.equal((await c.query("SELECT 1 FROM transient WHERE purpose='isolation'")).rowCount,1)

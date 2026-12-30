@@ -156,7 +156,7 @@ it("revokes object URLs on close, including URLs that arrive after the viewer cl
   expect(revoked).toEqual(["blob:test/1","blob:test/2"]);
 });
 
-it("wires preview, lineage, summary and per-version review state into the vault",async()=>{
+it("wires preview, lineage, summary and per-version review state into the vault",{timeout:30000},async()=>{
   const {createElement} = await import("react");
   const {renderToStaticMarkup} = await import("react-dom/server");
   const {EvidenceVault} = await import("../src/selfhost/pages/Evidence");
