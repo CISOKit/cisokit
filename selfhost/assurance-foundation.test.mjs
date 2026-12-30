@@ -32,7 +32,7 @@ describe("content extraction", () => {
     const input = [
       "password = hunter2-very-secret", "contact ops.lead@example.test", "AKIA" + "ABCDEFGHIJKLMNOP",
       "Authorization: Bearer abcdefghijklmnop12345", "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIE\n-----END RSA " + "PRIVATE KEY-----",
-      "eyJhbGciOi.eyJzdWIiOiIx.c2lnbmF0dXJl", "host 10.1.2.3", "call +1 555 010 0199", "postgres://app:pw@db/x",
+      "eyJhbGciOi.eyJzdWIiOiIx.c2lnbmF0dXJl", "host 10.1.2.3", "call +1 555 010 0199", "postgres://app:pw@db/x", // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
       "the provider sk-test-provider-key-123456 leaked",
     ].join("\n");
     const { text, redactions } = redactContent(input, { secret: env.AI_API_KEY });

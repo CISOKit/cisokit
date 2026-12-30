@@ -65,7 +65,7 @@ it("keeps delivery explicit, omits record contents and rejects unsafe destinatio
   const payload = send.mock.calls[0][2];
   expect(payload).not.toContain("private");
   expect(JSON.parse(payload)).toMatchObject({overdue:2,upcoming:0,items:[{title:"Review"},{title:"[redacted]"}]});
-  for (const url of ["http://example.invalid","https://127.0.0.1","https://user:pass@example.invalid","https://169.254.169.254"])
+  for (const url of ["http://example.invalid","https://127.0.0.1","https://user:pass@example.invalid","https://169.254.169.254"]) // trufflehog:ignore synthetic credential fixture for redaction and URL rejection tests
     await expect(deliverReminders(url,[])).rejects.toThrow();
 });
 
