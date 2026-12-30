@@ -51,6 +51,9 @@ jobs:
         run: docker run --rm --network none -v "$PWD:/src:ro" --entrypoint semgrep semgrep/semgrep@sha256:4372a1de903521f9f10f877b6caf15d150d17e1ca592582682c8d02b77cbd4f6 scan --disable-version-check --metrics off --error --config /src/tooling/selfhost-semgrep.yml /src/selfhost /src/src
       - working-directory: ${{ env.REVIEW_DIR }}
         run: npm run typecheck
+      - name: Install the browser the self-host tests launch
+        working-directory: ${{ env.REVIEW_DIR }}
+        run: npx --no-install playwright install --with-deps chromium
       - working-directory: ${{ env.REVIEW_DIR }}
         run: npm run test:selfhost
       - working-directory: ${{ env.REVIEW_DIR }}
