@@ -119,6 +119,8 @@ try {
       list:async()=>users.map(u=>({userName:u.profile.email,active:true}))},idpChecks)
     const records=new Map()
     const db={
+      // Population files are sealed only through a store that can lock and read back a record.
+      lockRecord:async (kind,id)=>records.get(kind)?.get(id),
       list:async kind=>[...(records.get(kind)?.values() ?? [])],
       put:async (kind,row,id=randomUUID())=>{
         if (!records.has(kind)) records.set(kind,new Map())
