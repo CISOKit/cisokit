@@ -15,6 +15,7 @@ BEGIN;
 \i /opt/cisokit/migrations/002-search-and-session.sql
 \i /opt/cisokit/migrations/003-instance-log-index.sql
 \i /opt/cisokit/migrations/004-policy-exceptions-audit.sql
+\i /opt/cisokit/migrations/005-evidence-capture-integrity.sql
 GRANT SELECT, INSERT, UPDATE ON policy_exceptions TO app;
 GRANT SELECT, INSERT ON policy_check_audit_log TO app;
 GRANT EXECUTE ON FUNCTION sweep_policy_exceptions() TO app;
