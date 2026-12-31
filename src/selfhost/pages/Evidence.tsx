@@ -7,6 +7,7 @@ import { EvidencePreview } from "../uplift/evidence-preview/EvidencePreview";
 import { EvidenceLineage } from "../uplift/evidence-preview/Lineage";
 import { ReviewSheet } from "../uplift/evidence-preview/ReviewSheet";
 import { VerdictPanel } from "../uplift/evidence-verdict/VerdictPanel";
+import { CaptureRecordPanel } from "../uplift/evidence-integrity/CaptureRecordPanel";
 import { InventorySummary } from "../uplift/evidence-preview/InventorySummary";
 import { runQueue, sendFile, uploadError, type Item } from "../uplift/evidence-storage/upload";
 import { checkFile, queueFiles } from "@/lib/evidence-upload";
@@ -293,6 +294,7 @@ export function EvidenceVault({ archived = false, downloadable = false, rows, co
         {file.Tags && <p><strong>Tags</strong> {file.Tags}</p>}
         {file.note && <p className="whitespace-pre-wrap"><strong>Review note</strong> {file.note}</p>}
         {downloadable && <VerdictPanel key={[file.id,file.updated,file.reviewId].join(":")} row={file} onReview={writable && !archived ? () => setReview(file) : undefined}/>}
+        {downloadable && <CaptureRecordPanel key={["capture",file.id,file.updated,file.revision].join(":")} evidenceId={file.id} writable={writable} archived={archived}/>}
         {downloadable && <EvidencePreview key={file.revision || file.id} row={file}/>}
         {downloadable && <EvidenceLineage key={"lineage-" + (file.revision || file.id)} row={file}/>}
         <Evidence file={file} versions={versions} audits={audits}/>
