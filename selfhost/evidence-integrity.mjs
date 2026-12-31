@@ -60,8 +60,7 @@ async function append(client, store, input, type) {
     if (local) capture = local.findLast(row => row.evidence_id === evidenceId &&
       row.record_type === "capture" && (!input.captureId || row.id === input.captureId));
     else [capture] = (await client.query(
-      "SELECT id,content_sha256 FROM evidence_capture_records WHERE tenant=$1 AND evidence_id=$2 " +
-      "AND record_type='capture' AND ($3::uuid IS NULL OR id=$3) ORDER BY seq DESC LIMIT 1",
+      "SELECT id,content_sha256 FROM evidence_capture_records WHERE tenant=$1 AND evidence_id=$2 AND record_type='capture' AND ($3::uuid IS NULL OR id=$3) ORDER BY seq DESC LIMIT 1",
       [tenant,evidenceId,input.captureId ?? null])).rows;
     if (!capture || (input.digest && capture.content_sha256 !== input.digest)) return null;
   }
@@ -84,8 +83,7 @@ async function append(client, store, input, type) {
   row.id = randomUUID();
   row.record_hash = computeRecordHash(row);
   if (local) await store.put("evidence-capture-records",row,row.id);
-  else await client.query("INSERT INTO evidence_capture_records (" + fields.join(",") + ") VALUES (" +
-    fields.map((_,i) => "$" + (i+1)).join(",") + ")", fields.map(k => row[k]));
+  else await client.query("INSERT INTO evidence_capture_records (tenant,id,seq,evidence_id,record_type,capture_id,content_sha256,content_bytes,actor_id,actor_name,policy_rules_hash,rubric_version,signoff_decision,note,metadata,captured_at,prev_hash,record_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)", fields.map(k => row[k]));
   return publicRecord(row);
 }
 
@@ -100,8 +98,7 @@ export function appendSignoffRecord(client, store, input) {
 }
 
 async function chain(client, tenant) {
-  const {rows} = await client.query("SELECT " + fields.join(",") +
-    " FROM evidence_capture_records WHERE tenant=$1 ORDER BY seq ASC", [tenant]);
+  const {rows} = await client.query("SELECT tenant,id,seq,evidence_id,record_type,capture_id,content_sha256,content_bytes,actor_id,actor_name,policy_rules_hash,rubric_version,signoff_decision,note,metadata,captured_at,prev_hash,record_hash FROM evidence_capture_records WHERE tenant=$1 ORDER BY seq ASC", [tenant]);
   return rows.map(row => ({...payload(row),id:row.id,record_hash:row.record_hash}));
 }
 
