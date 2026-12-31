@@ -1609,7 +1609,7 @@ export async function createApi(mailDeps = {}) {
   const evidenceKind = "evidence-vault";
   const validCadence = row => !row["Cadence days"] || (/^[1-9]\d{0,3}$/.test(row["Cadence days"]) && Number(row["Cadence days"]) <= 3660);
   const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
-  const canReadIntegrity = role => ["viewer","auditor","owner","editor","admin"].includes(role);
+  const canReadIntegrity = role => can(role, "read", evidenceKind);
   const integrityRead = (req,res,next) => {
     if (req.query.evidenceId !== undefined && !validId(req.query.evidenceId)) return res.sendStatus(400);
     res.set("Cache-Control","private, no-store");
@@ -1644,7 +1644,7 @@ export async function createApi(mailDeps = {}) {
     res.json(await verifyEvidenceChain(reader,tenant,{evidenceId,expectedHeadHash,verifyFiles,loadFileBytes}));
   });
   app.post("/api/evidence/:id/signoff", async (req,res) => {
-    if (!["admin","editor","owner"].includes(req.user.role)) return res.sendStatus(403);
+    if (!can(req.user.role, "write", evidenceKind)) return res.sendStatus(403);
     const {captureId,decision,note = ""} = req.body ?? {};
     const evidenceId = req.params.id;
     if (!validId(evidenceId) || (captureId !== undefined && !validId(captureId)) ||

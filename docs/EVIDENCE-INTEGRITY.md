@@ -4,6 +4,12 @@
 
 During a self-hosted audit, a reviewer may need to check which file was available when someone approved it. The capture records the file digest. A sign-off links a decision to a capture. The tenant's chain lets the reviewer check the order of those events and compare the history with a checkpoint saved outside CISOKit.
 
+## Access and upgrades
+
+Workspace staff (`admin`, `editor`, and `viewer`) can list records, retrieve the anchor, verify the chain, and export it. Only admins and editors can sign off. Auditors and guests cannot access these endpoints. Staff can give external auditors the full JSON export for offline verification and a CSV copy for spreadsheet review.
+
+Fresh databases apply migration 005 automatically. Before starting this version on an existing installation, follow the [database owner procedure](UPGRADE.md#database-ownership) to apply `selfhost/migrations/005-evidence-capture-integrity.sql` after all earlier migrations in filename order.
+
 ## Capture and sign-off
 
 Each row describes one event. To correct a file, add another capture. To correct a decision, append a sign-off for the relevant capture and explain the change in the note. Keep the earlier rows so the reviewer can follow the correction.

@@ -165,7 +165,12 @@ it("serves uploads, reviews and integrity routes with session, origin and role c
     });
     const path = "evidence/integrity";
     expect((await call("",path)).status).toBe(401);
-    expect((await call("guest",path)).status).toBe(403);
+    for (const role of ["auditor","guest","owner"]) {
+      expect((await call(role,path)).status).toBe(403);
+      expect((await call(role,path+"/anchor")).status).toBe(403);
+      expect((await call(role,path+"/verify",{})).status).toBe(403);
+      expect((await call(role,path+"/export")).status).toBe(403);
+    }
     const file = Buffer.from("access review");
     const {id} = await (await call("editor","data/evidence-vault",{
       title:"Report",filename:"report.txt",file:file.toString("base64")})).json();
@@ -175,19 +180,19 @@ it("serves uploads, reviews and integrity routes with session, origin and role c
     const review = {decision:"Adequate",note:"Checked",revision:item.revision,updated:item.updated,reviewId:""};
     expect((await call("admin","evidence/"+id+"/review",review)).status).toBe(200);
     const sign = "evidence/"+id+"/signoff", body = {decision:"rejected",note:"Expired"};
-    for (const role of ["viewer","auditor"]) expect((await call(role,sign,body)).status).toBe(403);
+    for (const role of ["viewer","auditor","guest","owner"]) expect((await call(role,sign,body)).status).toBe(403);
     expect((await call("editor",sign,body,"https://other.example.test")).status).toBe(403);
     expect((await call("editor",sign,{...body,captureId:randomUUID()})).status).toBe(409);
-    expect((await call("owner",sign,body)).status).toBe(201);
-    const anchor = await (await call("auditor",path+"/anchor")).json();
+    expect((await call("admin",sign,body)).status).toBe(201);
+    const anchor = await (await call("viewer",path+"/anchor")).json();
     expect(anchor.headSeq).toBe(3);
     const verify = {verifyFiles:true,expectedHeadHash:anchor.headHash};
     expect((await call("viewer",path+"/verify",verify,"https://other.example.test")).status).toBe(403);
     expect(await (await call("viewer",path+"/verify",verify)).json()).toMatchObject({ok:true,checkedFiles:1});
     objects.set(item.object,Buffer.from("changed"));
-    expect(await (await call("auditor",path+"/verify",verify)).json()).toMatchObject({
+    expect(await (await call("viewer",path+"/verify",verify)).json()).toMatchObject({
       ok:false,breaks:[{reason:"file_hash_mismatch"}]});
-    const bundle = await (await call("auditor",path+"/export")).json();
+    const bundle = await (await call("admin",path+"/export")).json();
     expect(bundle.records.map(r => r.signoff_decision)).toEqual([null,"approved","rejected"]);
     expect(await (await call("viewer",path+"/export?format=csv")).text()).toContain("content_sha256");
   } finally {
