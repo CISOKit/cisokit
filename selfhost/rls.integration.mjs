@@ -11,6 +11,12 @@ const sql=`
   GRANT CREATE, USAGE ON SCHEMA public TO cisokit_owner;
   SET ROLE cisokit_owner;
   ${migrations}
+  DO $$ BEGIN
+    IF has_table_privilege('app','evidence_capture_records','UPDATE,DELETE,TRUNCATE')
+      THEN RAISE EXCEPTION 'Excess evidence privileges'; END IF;
+  END $$;
+  -- Exercise the trigger even if a future grant accidentally permits changes.
+  GRANT UPDATE,DELETE,TRUNCATE ON evidence_capture_records TO app;
   GRANT SELECT,INSERT,UPDATE ON policy_exceptions TO app;
   GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON policy_check_audit_log TO app;
   GRANT EXECUTE ON FUNCTION sweep_policy_exceptions() TO app;
@@ -44,6 +50,34 @@ const sql=`
     BEGIN
       INSERT INTO records(tenant,kind,id,version,ciphertext) VALUES(a,'actions',gen_random_uuid(),1,'fixture');
       RAISE EXCEPTION 'Foreign POAM insert allowed';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END $$;
+  DO $$
+  DECLARE a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); command text; h text:=repeat('0',64);
+  BEGIN
+    PERFORM set_config('app.tenant',a::text,true);
+    IF NOT row_security_active('evidence_capture_records') THEN RAISE EXCEPTION 'Inactive evidence RLS'; END IF;
+    INSERT INTO evidence_capture_records(tenant,seq,evidence_id,record_type,content_sha256,content_bytes,
+      actor_id,actor_name,policy_rules_hash,rubric_version,prev_hash,record_hash)
+    VALUES(a,1,gen_random_uuid(),'capture',h,1,'actor','Actor',h,'1',h,h);
+    IF NOT EXISTS(SELECT FROM evidence_capture_records) THEN RAISE EXCEPTION 'Missing capture'; END IF;
+    FOREACH command IN ARRAY ARRAY['UPDATE evidence_capture_records SET note=''changed''',
+      'DELETE FROM evidence_capture_records','TRUNCATE evidence_capture_records'] LOOP
+      BEGIN
+        EXECUTE command;
+        RAISE EXCEPTION 'Evidence change allowed';
+      EXCEPTION WHEN raise_exception THEN
+        IF SQLERRM <> 'Evidence capture history is append-only' THEN RAISE; END IF;
+      END;
+    END LOOP;
+    PERFORM set_config('app.tenant',b::text,true);
+    IF EXISTS(SELECT FROM evidence_capture_records) THEN RAISE EXCEPTION 'Evidence tenant leak'; END IF;
+    BEGIN
+      INSERT INTO evidence_capture_records(tenant,seq,evidence_id,record_type,content_sha256,content_bytes,
+        actor_id,actor_name,policy_rules_hash,rubric_version,prev_hash,record_hash)
+      VALUES(a,2,gen_random_uuid(),'capture',h,1,'actor','Actor',h,'1',h,h);
+      RAISE EXCEPTION 'Foreign capture allowed';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END $$;
