@@ -178,6 +178,11 @@ it("rejects duplicate blank CSV answers and preserves unchanged reviews",()=>{
 import {packageFiles} from "../scripts/source-digest.mjs";
 import {libraries} from "./libraries.mjs";
 
+it("ships the evidence chain verifier and its documentation",()=>{
+  expect(packageFiles).toContain("scripts/verify-evidence-chain.mjs");
+  expect(packageFiles).toContain("docs/EVIDENCE-INTEGRITY.md");
+});
+
 it("excludes internal drafts, review output and unapproved tooling from the release",()=>{
   const tools = ["tooling/selfhost-semgrep.yml","tooling/sast-allowlist.json","tooling/reserved-domains.json"];
   expect(packageFiles.filter(path=>/^(docs\/(ollama-drafts|xai-reviews|claude-design)|iterations|\.local-review|tooling)\//.test(path) && !tools.includes(path))).toEqual([]);

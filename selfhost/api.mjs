@@ -115,6 +115,8 @@ import {
   revocationAction,
 } from "./workflows.mjs";
 import { attachment, receiveEvidence, vaultPost, vaultMetadata, sendEvidence } from "./uplift/evidence-storage/transport.mjs";
+import { appendCaptureRecord, appendSignoffRecord, canonicalJson, listEvidenceIntegrity, getAnchorSummary,
+  verifyEvidenceChain, exportAuditorBundle, formatAuditorCsv } from "./evidence-integrity.mjs";
 import { reviewFields } from "./uplift/evidence-storage/review.mjs";
 import { mountEvidencePreview } from "./uplift/evidence-preview/routes.mjs";
 import { inventoryFields } from "./uplift/evidence-preview/inventory.mjs";
@@ -125,6 +127,7 @@ import { mountIdentityAdmin } from "./uplift/identity-performance/routes.mjs";
 import { mountMachineCredentials, mountMachineIngest, ingestPath } from "./machine-credentials.mjs";
 import { mountCollectionAccess, collectionSample, collectionPack } from "./collection-access.mjs";
 
+const sealedContent = new WeakMap();
 async function sealFile(ring, row, bytes) {
   row.object = randomUUID();
   row.uploadedAt = new Date().toISOString();
@@ -132,6 +135,7 @@ async function sealFile(ring, row, bytes) {
   row.fileBytes = bytes.length;
   row.digest = digest(bytes).toString("hex");
   await upload(ring, row.object, bytes);
+  sealedContent.set(row,{contentSha256:row.digest,contentBytes:bytes.length});
 }
 
 // Only explicitly submitted statements can leave the workspace in a draw.
@@ -146,6 +150,7 @@ async function sealStatement(ring, row, previous, editor) {
   const bytes = Buffer.from(JSON.stringify({...statement,editedBy:editor,savedAt:row.uploadedAt}));
   row.digest = digest(bytes).toString("hex");
   await upload(ring, row.object, bytes);
+  sealedContent.set(row,{contentSha256:row.digest,contentBytes:bytes.length});
 }
 
 const actorOf = (user) => user.email || "Operator";
@@ -159,6 +164,34 @@ export async function createApi(mailDeps = {}) {
   const app = express();
   const ring = await initialize(),
     db = repository(ring);
+  // Keep the chain on the repository connection, including machine and connector writes.
+  function evidenceStore(c, store, actor) {
+    return {...store, async put(kind,data,id,...args) {
+      const saved = await store.put(kind,data,id,...args);
+      if (kind === "evidence-vault" && (sealedContent.has(data) || !id)) {
+        await capture(c,store,saved,data,actor || data.uploadedBy);
+      }
+      if (kind === "evidence-reviews" && ["Adequate","Needs changes"].includes(data.decision)) {
+        await appendSignoffRecord(c,store,{tenant,evidenceId:saved,actorId:data.reviewer,actorName:data.reviewer,
+          decision:data.decision === "Adequate" ? "approved" : "needs_revision",note:data.note,digest:data.digest,
+          metadata:{reviewId:data.reviewId}});
+      }
+      return saved;
+    }};
+  }
+  function capture(c,store,evidenceId,data,actorName) {
+    const metadata = {form:data.form || "metadata",objectId:data.object,revision:data.revision};
+    const content = sealedContent.get(data);
+    return appendCaptureRecord(c,store,{tenant,evidenceId,actorName,actorId:data.machineCredential || actorName,
+      metadata,...(content || {bytes:Buffer.from(canonicalJson(data))})});
+  }
+  function evidenceDb(actor) {
+    return {...db,
+      transaction:work => tx(c => work(evidenceStore(c,repository(ring,fn => fn(c)),actor))),
+      withCollectionLock:work => tx(c => repository(ring,fn => fn(c)).withCollectionLock(
+        store => work(evidenceStore(c,store,actor))))
+    };
+  }
   const logs = createInstanceLogger({ put: (...args) => db.put(...args), prune: cap => db.pruneInstanceLogs(cap) }, { emit: entry => {
     if (entry.actorRole !== "unknown" && (entry.kind === "error" || entry.action?.startsWith("auth.")))
       emitInstanceAudit({ action: entry.action, actor: entry.actor, actorRole: entry.actorRole, kind: entry.resourceType, outcome: entry.kind === "error" || entry.status >= 400 ? "failure" : "success", correlationId: entry.requestId });
@@ -259,7 +292,7 @@ export async function createApi(mailDeps = {}) {
   });
   app.all("/scim/v2/:kind{/:id}", scim(env, db));
   // Scoped machine credentials: evidence and test result pushes only. No session, no Origin header.
-  mountMachineIngest(app, {db, rateLimit, seal:(row, bytes) => sealFile(ring, row, bytes)});
+  mountMachineIngest(app, {db:evidenceDb(), rateLimit, seal:(row, bytes) => sealFile(ring, row, bytes)});
   const sessionId = req => parseCookies(req.get("cookie") || "").sid;
   app.get("/sso/start", async (req, res) => {
     const test = req.query.test === "1";
@@ -583,7 +616,7 @@ export async function createApi(mailDeps = {}) {
     const age = value => value && Number.isFinite(Date.parse(value)) ? (Date.now() - Date.parse(value)) / DAY : null;
     let dbHealthy = false, rlsSecured;
     try { await tx(c => c.query("SELECT 1")); dbHealthy = true; } catch { /* Report failed connectivity. */ }
-    try { const result = await tx(c => c.query("SELECT count(*)::int AS secured FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN ('records','tenant_keys','transient') AND relrowsecurity AND relforcerowsecurity")); rlsSecured = result.rows[0].secured === 3; } catch { /* Report an unmeasured result. */ }
+    try { const result = await tx(c => c.query("SELECT count(*)::int AS secured FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN ('records','tenant_keys','transient','policy_exceptions','policy_check_audit_log','evidence_capture_records') AND relrowsecurity AND relforcerowsecurity")); rlsSecured = result.rows[0].secured === 6; } catch { /* Report an unmeasured result. */ }
     let evidenceCmk, evidenceKeyRotation, evidenceSseEnforced;
     if (env.EVIDENCE_BUCKET && env.EVIDENCE_KMS_KEY_ID) {
       try { const result = await inspect(); evidenceCmk = result?.encrypted; evidenceSseEnforced = result?.sseEnforced; } catch { /* Leave unavailable checks unmeasured. */ }
@@ -1245,7 +1278,8 @@ export async function createApi(mailDeps = {}) {
   app.post("/api/auditor/:id/accept", async (req, res) => {
     if (!["admin", "auditor"].includes(req.user.role)) return res.sendStatus(403);
     if (req.user.role === "admin" && (typeof req.body?.reason !== "string" || req.body.reason.length > 16000 || !req.body.reason.trim())) return res.status(400).json({code:"reason-required", message:"Enter a reason for accepting this evidence."});
-    const result = await db.transaction(async store => {
+    const result = await tx(async c => {
+      const store = repository(ring,fn => fn(c));
       const row = await store.lockRecord("auditor", req.params.id);
       if (!row || (req.user.role === "auditor" && !assignedRequest(req.user, row))) return 404;
       const audit = row.Audit && await store.lockRecord("audits",row.Audit);
@@ -1260,6 +1294,12 @@ export async function createApi(mailDeps = {}) {
       const {id, updated, ...data} = row;
       await store.put("history", {kind:"auditor", previous:row});
       await store.put("auditor", {...data, Status:"Accepted", acceptedBy:actorOf(req.user), acceptedAt:new Date().toISOString(), acceptedDigest:row.evidenceDigest}, id);
+      if (row.evidenceId && row.evidenceDigest) {
+        const actorName = actorOf(req.user);
+        await appendSignoffRecord(c,store,{tenant,evidenceId:row.evidenceId,digest:row.evidenceDigest,
+          actorId:req.user.id || actorName,actorName,decision:"approved",metadata:{requestId:id},
+          note:req.user.role === "admin" ? req.body.reason.trim() : ""});
+      }
       await store.put("events", {title:"accept auditor", action:"accept", kind:"auditor", record:id, actor:actorOf(req.user), ...(req.user.role === "admin" && {reason:req.body.reason.trim()})});
       return 200;
     });
@@ -1515,7 +1555,7 @@ export async function createApi(mailDeps = {}) {
           evidence.Description="Synthetic exercise only. A reviewer compared two sample accounts with a test roster. No live access was checked.";
           await sealStatement(ring, evidence, null, "Practice exercise");
         }
-        await db.withCollectionLock(async store=>{
+        await evidenceDb(actorOf(req.user)).withCollectionLock(async store=>{
           if (await store.lockRecord("evidence-vault", Evidence) || await store.lockRecord("audits", stableId("practice-audit"))) return;
           await store.put("evidence-vault",evidence,Evidence);
           await logEvidence(store, actorOf(req.user), Evidence, "create");
@@ -1569,6 +1609,68 @@ export async function createApi(mailDeps = {}) {
   const evidenceKind = "evidence-vault";
   const validCadence = row => !row["Cadence days"] || (/^[1-9]\d{0,3}$/.test(row["Cadence days"]) && Number(row["Cadence days"]) <= 3660);
   const validId = id => typeof id === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+  const canReadIntegrity = role => can(role, "read", evidenceKind);
+  const integrityRead = (req,res,next) => {
+    if (req.query.evidenceId !== undefined && !validId(req.query.evidenceId)) return res.sendStatus(400);
+    res.set("Cache-Control","private, no-store");
+    next();
+  };
+  app.get("/api/evidence/integrity", integrityRead, async (req,res) => {
+    if (!canReadIntegrity(req.user.role)) return res.sendStatus(403);
+    res.json(await tx(c => listEvidenceIntegrity(c,tenant,req.query.evidenceId)));
+  });
+  app.get("/api/evidence/integrity/anchor", integrityRead, async (req,res) => {
+    if (!canReadIntegrity(req.user.role)) return res.sendStatus(403);
+    res.json(await tx(c => getAnchorSummary(c,tenant)));
+  });
+  app.post("/api/evidence/integrity/verify", integrityRead, async (req,res) => {
+    if (!canReadIntegrity(req.user.role)) return res.sendStatus(403);
+    const {evidenceId,expectedHeadHash,verifyFiles} = req.body ?? {};
+    if ((evidenceId !== undefined && !validId(evidenceId)) ||
+        (verifyFiles !== undefined && typeof verifyFiles !== "boolean") ||
+        (expectedHeadHash !== undefined && (typeof expectedHeadHash !== "string" ||
+          !/^[a-f0-9]{64}$/i.test(expectedHeadHash.trim())))) return res.sendStatus(400);
+    const loadFileBytes = async row => {
+      if (!validId(row.metadata.objectId)) return null;
+      try { return await download(ring,row.metadata.objectId); }
+      catch (error) {
+        if (error.name === "NoSuchKey" || error.message === "Invalid sealed value" || error.code === "ERR_OSSL_BAD_DECRYPT" ||
+            error.message === "Unsupported state or unable to authenticate data") return null;
+        throw error;
+      }
+    };
+    // Release the database connection before downloading historical objects.
+    const reader = {query:(sql,values) => tx(c => c.query(sql,values))};
+    res.json(await verifyEvidenceChain(reader,tenant,{evidenceId,expectedHeadHash,verifyFiles,loadFileBytes}));
+  });
+  app.post("/api/evidence/:id/signoff", async (req,res) => {
+    if (!can(req.user.role, "write", evidenceKind)) return res.sendStatus(403);
+    const {captureId,decision,note = ""} = req.body ?? {};
+    const evidenceId = req.params.id;
+    if (!validId(evidenceId) || (captureId !== undefined && !validId(captureId)) ||
+        !["approved","rejected","needs_revision"].includes(decision) ||
+        typeof note !== "string" || note.length > 4000 || note.includes("\0")) return res.sendStatus(400);
+    const result = await tx(async c => {
+      const store = repository(ring,fn => fn(c));
+      if (!await store.lockRecord(evidenceKind,evidenceId)) return {status:404};
+      const actorName = actorOf(req.user);
+      const record = await appendSignoffRecord(c,store,{tenant,evidenceId,captureId,decision,note,
+        actorId:req.user.id || actorName,actorName});
+      return record ? {record} : {status:409};
+    });
+    if (result.status) return res.sendStatus(result.status);
+    res.status(201).json(result);
+  });
+  app.get("/api/evidence/integrity/export", integrityRead, async (req,res) => {
+    if (!canReadIntegrity(req.user.role)) return res.sendStatus(403);
+    const {format = "json",evidenceId} = req.query;
+    if (!["json","csv"].includes(format)) return res.sendStatus(400);
+    const bundle = await tx(c => exportAuditorBundle(c,tenant,evidenceId));
+    res.attachment("cisokit-evidence-chain."+format);
+    if (format === "csv") return res.type("text/csv").send(formatAuditorCsv(bundle.records));
+    res.json(bundle);
+  });
+
   const logEvidence = (store, actor, record, action, details = {}) =>
     store.put("events", {title:action+" evidence-vault", action, kind:evidenceKind, record, actor, ...details});
 
@@ -1665,7 +1767,7 @@ export async function createApi(mailDeps = {}) {
       seen.add(id);
       try {
         // Each decision and its audit event commit together, independently of other items.
-        const status = await db.transaction(async store => {
+        const status = await evidenceDb(actor).transaction(async store => {
           const file = await store.lockRecord(evidenceKind, id, true);
           if (!file) return "missing";
           if (file.supersededBy || await evidenceLocked(store, evidenceKind, file)) {
@@ -1730,7 +1832,7 @@ export async function createApi(mailDeps = {}) {
     if (!validId(req.params.id) || bytes === null || !await validLinks(body)) return res.sendStatus(400);
     if (!bytes && !["title","links",...sections[evidenceKind].slice(1)].some(field => Object.hasOwn(body,field))) return res.sendStatus(400);
     if (body.Control && !(await db.list("controls")).some(c => c.id === body.Control)) return res.sendStatus(400);
-    const result = await db.transaction(async store => {
+    const result = await evidenceDb(actorOf(req.user)).transaction(async store => {
       const original = await store.lockRecord("evidence-vault", req.params.id, true);
       if (!original) return {status:404};
       if (!await matchesSnapshot(store, original, body)) return {status:409};
@@ -2184,6 +2286,7 @@ export async function createApi(mailDeps = {}) {
       await scoped.put(kind, data, id);
       if (kind === "policies") await syncPublication(scoped, {...data, id}, previous, actorOf(req.user));
       if (kind === evidenceKind) {
+        if (!previous || sealedContent.has(data)) await capture(c,scoped,id,data,actorOf(req.user));
         if (req.body.links !== undefined) await syncLinks(scoped, {...data,id}, req.body.links);
         if (previous && data.object && previous.object !== data.object) {
           await logEvidence(scoped, actorOf(req.user), id, "version");
@@ -2217,7 +2320,7 @@ export async function createApi(mailDeps = {}) {
   mountMachineCredentials(app, {db, adminOnly, actorOf, rateLimit});
   mountCollectionAccess(app, {db, actorOf});
   mountSchedules(app, {db,adminOnly,actorOf,env});
-  mountReviews(app, {db: certificationStore(confirmedReviews(db)), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
+  mountReviews(app, {db: certificationStore(confirmedReviews(evidenceDb())), actorOf, evidenceLocked, readEvidence:id=>download(ring,id), returned:async (control,requester) => {
     const owner = control && (await db.list("controls")).find(row=>row.id===control)?.Owner;
     return emailOwners(db,[{owner:owner || requester}],notify,"returned",origin+"/auditor");
   }});
@@ -2235,7 +2338,7 @@ export async function createApi(mailDeps = {}) {
   mountVendorExposure(app, { db, actorOf });
   mountBoardReports(app, { db, actorOf });
   mountPortability(app, {db,adminOnly,actorOf,rateLimit,tx:work=>tx(work),repository,ring,getTenant:()=>tenant,event});
-  mountConnectorReviews(app, { db, adminOnly, actorOf, seal: (row, bytes) => sealFile(ring, row, bytes),
+  mountConnectorReviews(app, { db:evidenceDb(), adminOnly, actorOf, seal: (row, bytes) => sealFile(ring, row, bytes),
     read: id => download(ring, id) });
   mountTabletop(app, { db, actorOf });
   // Evidence verdicts, policy monitoring, customer keys and owner evidence. See uplift/assurance/registry.mjs.
